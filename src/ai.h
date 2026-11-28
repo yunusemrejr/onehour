@@ -102,8 +102,10 @@ enum AiFeat2 { F2_CHOSEN = 1,     // The Chosen (ai_chosen.cpp): trained once a 
                F2_FIRE = 4194304,   // forest fires (ai_fire.cpp, Normal and up): Waymaker firebreaks ahead of a fire the wind drives at the base, and
                                   // two cheap infantry set alight a forest that runs downwind into the enemy
                F2_GHOSTS = 8388608, // Ghosts, Ghost2 and Bunkers from Hell (ai_ghosts.cpp, Normal and up)
+               F2_CUNNING = 16777216, // hard to read (ai_cunning.cpp, Normal and up): a temper that changes with the war, approaches round known guns and used lanes,
+                                  // attacks while the enemy's army is seen elsewhere, raids on unguarded haulers, uneven timing
                F2_ALL = 7 | 16 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096,
-               F2_DEFAULT = F2_CHOSEN | F2_HELIHUNT | F2_SHARP | F2_VARY | F2_RELIC | F2_SUBS | F2_GAMBIT | F2_COMMAND | F2_EXPAND | F2_SPLIT | F2_PUSH | F2_PHANTOM | F2_WARY | F2_SPREAD | F2_FORTIFY | F2_TRAP | F2_FIRE | F2_GHOSTS };   // (feints are not on: Hard 42-51 with them, 51-40 without, against a 50-42 baseline; no gain on Brutal)
+               F2_DEFAULT = F2_CHOSEN | F2_HELIHUNT | F2_SHARP | F2_VARY | F2_RELIC | F2_SUBS | F2_GAMBIT | F2_COMMAND | F2_EXPAND | F2_SPLIT | F2_PUSH | F2_PHANTOM | F2_WARY | F2_SPREAD | F2_FORTIFY | F2_TRAP | F2_FIRE | F2_GHOSTS | F2_CUNNING };   // (feints are not on: Hard 42-51 with them, 51-40 without, against a 50-42 baseline; no gain on Brutal)
                // (Nov 2026, Hard, 48 games each against the defaults: null control 21-26, F2_GAMBIT 21-23 (on: no loss of strength, more variety between
                // matches), F2_PINCER 22-25 (off: most flanks time out at 45 s and lose units on the way round), F2_SOFTSPOT 19-27 (off))
                // (Nov 2026, new side with one bit against the defaults, 48 games per seed, wins-losses, seeds 1 and 2 pooled; the null control is the same masks on both sides:
@@ -295,6 +297,17 @@ struct AiPlayer {
     void launchPincer(std::vector<Ref>& waveUnits, Entity* mainTarget);   // F2_PINCER: the flank share of a wave sets off round to its waypoint
     void pincerOps(Entity* mainTarget);                                    // F2_PINCER: the flank goes in once it is in place (or after 45 seconds)
     bool flankWaiting(Ref r) const;                                        // F2_PINCER: a unit of the flank that is still on its way to the waypoint
+    // ---- F2_CUNNING (ai_cunning.cpp)
+    enum Temper { TM_STEADY = 0, TM_PRESS, TM_BIDE, TM_RAID, TM_AIR, TM_ARMOUR, TM_COUNT };
+    int temper = TM_STEADY; float temperUntil = 0, whim = 1.0f, opening = 1.0f, nextDoor = 0, raidGap = 1.0f;   // the temper and its end; this wave's size, the first wave's time, the next look for an open door, the next raid's delay
+    Vec2 lane[2]; float laneT[2] = { -1000, -1000 };   // the middles of the last two waves' routes
+    int detours = 0, doors = 0;                        // (statistics)
+    bool cunning() const { return on2(F2_CUNNING) && g_sim.players[player].difficulty >= 1; }
+    void updateTemper(float armyValue, float enemyArmyValue);
+    float temperThreshold() const;
+    Vec2 approachPoint(const std::vector<Ref>& units, const Entity& tgt);
+    Entity* openDoor(const std::vector<Ref>& army);
+    Entity* raidTarget(float guardMax);
     void init(int p, u64 seed);
     void endWave(float remainingValue);
     void learnOutcomes();

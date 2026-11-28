@@ -289,6 +289,7 @@ void AiPlayer::init(int p, u64 seed) {
         gambits++;
         if (aiDebug()) fprintf(stderr, "[ai%d] GAMBIT: emphasis on %s for the first 12 minutes\n", p, gambit == 0 ? "air" : gambit == 1 ? "armour" : "navy");
     }
+    if (cunning()) { opening = 0.82f + 0.3f * varyRng.f(); whim = 0.85f + 0.3f * varyRng.f(); }
     tu = tuneFor(g_sim.players[p].difficulty);
     nextThink = 2.0f + p * 0.37f;
     if (smart) {
@@ -700,6 +701,7 @@ int AiPlayer::chooseUnit(BuildRole role, int enemyInf, int enemyVeh, int enemyAi
             w *= clampf(0.7f + 0.6f * (eff / avgEff), 0.5f, 1.8f);
         }
         if (gambit >= 0 && g_sim.time < GAMBIT_SPAN) { const UnitType& ut = UNITS[c.type]; if ((ut.kind == UK_AIR ? 0 : ut.kind == UK_INF ? -1 : ut.naval ? 2 : 1) == gambit) w *= 1.4f; }   // F2_GAMBIT: the emphasised class, 40% up
+        if (cunning() && (temper == TM_AIR || temper == TM_ARMOUR)) { const UnitType& ut = UNITS[c.type]; if (!ut.naval && ut.kind == (temper == TM_AIR ? UK_AIR : UK_VEH)) w *= 1.25f; }   // F2_CUNNING: the temper's favourite class
         if (pl.money < UNITS[c.type].cost) continue;
         if (w > best) { best = w; pick = c.type; }
     }
@@ -809,7 +811,7 @@ Entity* AiPlayer::pickAttackTarget(const Vec2* from) {
         if (Sim::districtRuin(e) || e.owner == RIOT_PLAYER) continue;   // (a razed town block is rubble; rioters are met on the way, never an objective)
         if (!(g_sim.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && g_sim.visibleTo(e, player))) continue;
         float s = dist(e.pos, from ? *from : (hasFront ? humanFront : base)) / TILE;   // (with a teammate's push under way, near their front rather than near home)
-        if (on2(F2_VARY)) { u32 h = (u32)(&e - &g_sim.ents[0]) * 2654435761u ^ waveTaste ^ e.gen * 40503u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; s += (h & 1023) / 1023.0f * 7.0f; }   // (this wave's taste: up to 7 tiles' worth)
+        if (on2(F2_VARY)) { u32 h = (u32)(&e - &g_sim.ents[0]) * 2654435761u ^ waveTaste ^ e.gen * 40503u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; s += (h & 1023) / 1023.0f * (cunning() ? 12.0f : 7.0f); }   // (this wave's taste: up to 7 tiles' worth, 12 for a cunning one)
         // F2_SOFTSPOT: lower scores are better, so an objective far from where the enemy's army was last seen (90 seconds ago at most) is subtracted from: up to
         // 6 tiles' worth for one 35 tiles or more from it. The enemy's army guards what it has, so the wave goes where it is not
         if (on2(F2_SOFTSPOT) && e.isBuilding() && g_sim.time - armyAtT < 90.0f) s -= clampf(dist(e.pos, armyAt) / TILE - 15.0f, 0.0f, 20.0f) * 0.3f;
@@ -825,6 +827,7 @@ Entity* AiPlayer::pickAttackTarget(const Vec2* from) {
                 for (int k = 0; k < (keen ? 2 : 1); k++) if (g_sim.time - brokeT[k] < (keen ? 360.0f : 240.0f) && dist(e.pos, brokeAt[k]) < 13 * TILE) s += 10;
             }
             if (smart) for (auto& f : g_sim.fallouts) if (f.t < f.life - 15.0f && dist(e.pos, f.pos) < f.r) s += 30;   // radiation: come back when it has faded
+            if (cunning() && temper == TM_RAID && (r == BR_INCOME || r == BR_SUPPLY || r == BR_POWER)) s -= 6;   // F2_CUNNING: a raider's eye for the economy
             if (on(FEAT_TEAM) && e.owner == focus) s -= 8;   // the enemy the whole team is after
             if (on(FEAT_PERSONA) && e.owner >= 0 && e.owner < MAX_PLAYERS) s -= 6.0f * pers().finisher * (1.0f - g_sim.control[e.owner]);   // an army fighting its own people is a softer target than it looks
             if (s >= bs) continue;
@@ -2040,8 +2043,10 @@ void AiPlayer::think() {
     float waveThreshold = 3200.0f + minutes * 320.0f;
     if (pl.difficulty == 0) waveThreshold *= 1.7f; else if (pl.difficulty == 2) waveThreshold *= 0.85f; else if (pl.difficulty == 3) waveThreshold *= 0.6f;
     waveThreshold = std::min(waveThreshold * style.thr * tu[TU_THR] * (on(FEAT_PERSONA) ? pers().patience : 1.0f), 11000.0f);
-    float firstWaveAt = (pl.difficulty >= 3 ? 165.0f : (pl.difficulty == 2 ? 270.0f : (pl.difficulty == 1 ? 360.0f : 480.0f))) * style.first * tu[TU_FIRST] * (on2(F2_VARY) ? pace : 1.0f);
+    float firstWaveAt = (pl.difficulty >= 3 ? 165.0f : (pl.difficulty == 2 ? 270.0f : (pl.difficulty == 1 ? 360.0f : 480.0f))) * style.first * tu[TU_FIRST] * (on2(F2_VARY) ? pace : 1.0f) * (cunning() ? opening : 1.0f);
     if (on2(F2_COMMAND) && pl.difficulty >= 1) waveThreshold = std::min(waveThreshold * (1.0f + 0.12f * failStreak), 12500.0f);   // beaten back: the next wave is heavier
+    updateTemper(armyValue, enemyArmyValue);
+    waveThreshold *= temperThreshold();
     if (S.time < surgeUntil) { waveThreshold *= 0.7f; firstWaveAt = 0; }   // its difficulty was just raised: it presses now, with what it has
 
     // medics keep up with the army (the healer's own AI handles the last few tiles: it drifts to wounded friends)
@@ -2183,7 +2188,7 @@ void AiPlayer::think() {
         prof.mark("wave_votes"); if (exhausted || stale || !tgt) {
             if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] %s value=%.0f/%.0f units=%d\n", player, S.time, exhausted ? "RETREAT" : "REGROUP", waveNow, waveValue, (int)wave.size());
             endWave(waveNow);
-            attacking = false; regroupUntil = S.time + (exhausted ? 40.0f : 10.0f);
+            attacking = false; regroupUntil = S.time + (exhausted ? 40.0f : 10.0f) * (cunning() ? (temper == TM_PRESS ? 0.6f : 0.8f) + 0.5f * varyRng.f() : 1.0f);
             if (exhausted && tgt) { failedTarget = attackTarget; failedAt = S.time; brokeAt[1] = brokeAt[0]; brokeT[1] = brokeT[0]; brokeAt[0] = tgt->pos; brokeT[0] = S.time; }
             groupMove(wave, rally, true);
             wave.clear();
@@ -2266,8 +2271,10 @@ void AiPlayer::think() {
         const bool braceFor = opp && opp->firstHit < 600.0f && S.time > opp->firstHit - 40.0f && S.time < opp->firstHit + 25.0f && obsFirstHit < 0;
         bool waveModel = useBrain && ablate() != 1;
         bool joined = !helpingAlly && S.time > regroupUntil && S.time > firstWaveAt * 0.7f && teamJoin(army, armyValue, waveThreshold);   // a teammate's attack under way: go in beside it
-        prof.mark("team_join"); if (!joined && S.time > regroupUntil && (S.time > firstWaveAt || punish) && eligible && mainEnemy >= 0) {
-            Entity* tgt = pickAttackTarget(); prof.mark("wave_target");
+        prof.mark("team_join"); Entity* door = nullptr;
+        if (!joined && !recovering && !helpingAlly && S.time > regroupUntil && S.time > firstWaveAt && armyCount >= 6 && armyValue >= waveThreshold * 0.4f && mainEnemy >= 0) door = openDoor(army);   // F2_CUNNING
+        if (!joined && S.time > regroupUntil && (S.time > firstWaveAt || punish) && (eligible || door) && mainEnemy >= 0) {
+            Entity* tgt = door && !eligible ? door : pickAttackTarget(); prof.mark("wave_target");
             float defense = tgt ? enemyStrengthNear(tgt->pos, 11) : 0;
             float x[WAVE_F]; Brain::waveFeatures(armyValue, defense, enemyArmyValue, minutes, armyCount, x);
             bool go = true;
@@ -2282,6 +2289,7 @@ void AiPlayer::think() {
                 bool explore = useBrain && brain->learning && Rt > 0.8f && rng.f() < 0.12f;
                 go = explore || (useBrain ? p >= 0.5f : Rt >= 1.35f) || (armyCount >= armyCap && Rt >= 1.0f);
                 if (punish && Ra >= tu[TU_PUNISH_RA] && Rt >= 0.9f) go = true;
+                if (door) { if (!eligible) go = true; else if (!go) { tgt = door; go = true; } else door = nullptr; }   // (a full army whose own objective is too strong takes the open door)
                 if (braceFor && Ra < 1.6f) go = false;
                 if (aiDebug() && !go && (int)S.time % 30 == 0) fprintf(stderr, "[ai%d t=%.0f] holding: R=%.2f (all %.2f) p=%.2f, army %.0f x%d vs the field %.0f, idle %.0f s\n", player, S.time, Rt, Ra, p, armyValue, armyCount, enemyArmyValue, S.time - idleSince);
             } else if (tgt) {
@@ -2307,8 +2315,10 @@ void AiPlayer::think() {
                 }
             }
             prof.mark("launch_rule"); if (tgt && go) {
+                if (door) { doors++; if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] OPEN DOOR: the enemy's army is away\n", player, S.time); }
                 if (punish) { punishUntil = -1; punishes++; if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] COUNTERATTACK after the raid\n", player, S.time); }
                 attacking = true; waveValue = armyValue; attackStarted = S.time; attackTarget = S.refOf(*tgt); reassessed = false;
+                if (cunning()) whim = 0.85f + 0.3f * varyRng.f();
                 waveTaste = (u32)varyRng.next();   // (the next wave weighs its objectives anew)
                 if (wavesLogged < 4) { waveLog[wavesLogged] = tgt->pos; waveRole[wavesLogged] = tgt->isBuilding() ? (int)tgt->bt().role : 100; waveAt[wavesLogged] = S.time; wavesLogged++; }
                 if (firstWaveT < 0) firstWaveT = S.time;
@@ -2333,7 +2343,14 @@ void AiPlayer::think() {
                 if (on2(F2_PINCER) && pl.difficulty >= 2) launchPincer(wave, tgt);   // (its fastest third walks round to the flank; the rest go straight in)
                 memcpy(waveX, x, sizeof x); waveHasSample = true; beginWaveLearning();
                 if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] WAVE value=%.0f units=%d (home guard %d) -> %s at %d,%d\n", player, S.time, waveValue, (int)wave.size(), (int)(army.size() - wave.size()), tgt->isUnit() ? tgt->ut().name : tgt->bt().name, tileOf(tgt->pos.x), tileOf(tgt->pos.y));
-                { std::vector<Ref> mainGo; for (Ref r : wave) if (!flankWaiting(r)) mainGo.push_back(r); groupMove(mainGo, tgt->pos, true); }
+                { std::vector<Ref> mainGo; for (Ref r : wave) if (!flankWaiting(r)) mainGo.push_back(r); const Vec2 via = approachPoint(mainGo, *tgt);
+                  if (via.x != tgt->pos.x || via.y != tgt->pos.y) {   // ships, and whoever stands on other ground, keep to their own way
+                      std::vector<Ref> round, straight;
+                      for (Ref r : mainGo) { const Entity* e = S.get(r); if (e) (e->isAir() || (!e->ut().naval && g_map.sameGround(e->pos, via)) ? round : straight).push_back(r); }
+                      if (!straight.empty()) groupMove(straight, tgt->pos, true);
+                      groupMove(round, via, true);
+                  } else groupMove(mainGo, tgt->pos, true);
+                }   // (F2_CUNNING: whoever reaches the corner of a way round falls idle there and is sent on to the objective in the groups of nextOrderTime)
                 nextOrderTime = S.time + 6;
                 if (on(FEAT_COMBO) && pl.difficulty >= 2 && S.strikesReady(player) > 0) {   // combined arms: the Air Strike goes in on the objective's guns as the wave sets off
                     Vec2 c; float w = 0;
@@ -2368,12 +2385,13 @@ void AiPlayer::think() {
             groupMove(army, huntPoint, true);
         }
         // harassment: hard AIs send a small fast squad after enemy harvesters (a raider by nature does it on Normal too, more often and in force)
-        const float raid = on(FEAT_PERSONA) ? pers().raid : 1.0f;
-        if ((pl.difficulty >= 2 || (raid >= 1.5f && pl.difficulty >= 1)) && minutes > (pl.brutal() ? 3 : 4) && S.time - lastHarass > (pl.brutal() ? 55 : 90) / raid && armyCount >= 5) {
-            Entity* h = nullptr; float bd = 1e18f;
-            for (auto& e : S.ents) if (e.alive && e.isUnit() && S.enemies(player, e.owner) && e.ut().role == UR_HARVESTER && (S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) { float d = dist2(e.pos, pl.basePos); if (d < bd) { bd = d; h = &e; } }
+        const float raid = (on(FEAT_PERSONA) ? pers().raid : 1.0f) * (cunning() && temper == TM_RAID ? 1.6f : 1.0f);
+        if ((pl.difficulty >= 2 || (raid >= 1.5f && pl.difficulty >= 1)) && minutes > (pl.brutal() ? 3 : 4) && S.time - lastHarass > (pl.brutal() ? 55 : 90) / raid * (cunning() ? raidGap : 1.0f) && armyCount >= 5) {
+            Entity* h = cunning() ? raidTarget((pl.brutal() ? 4 : 2) * raid * 800.0f) : nullptr; float bd = 1e18f;
+            if (!cunning()) for (auto& e : S.ents) if (e.alive && e.isUnit() && S.enemies(player, e.owner) && e.ut().role == UR_HARVESTER && (S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) { float d = dist2(e.pos, pl.basePos); if (d < bd) { bd = d; h = &e; } }
             if (h) {
                 lastHarass = S.time;
+                if (cunning()) raidGap = 0.75f + 0.6f * varyRng.f();
                 std::vector<Ref> squad;
                 for (auto r : army) { Entity* e = S.get(r); if (e && e->ut().kind == UK_VEH && e->ut().speed >= 70) { squad.push_back(r); if ((int)squad.size() >= (int)((pl.brutal() ? 4 : 2) * raid + 0.5f)) break; } }
                 if (!squad.empty()) S.cmdAttack(squad, S.refOf(*h));

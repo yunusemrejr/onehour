@@ -11,6 +11,16 @@ One map, two armies, you against one to three AI opponents, with an optional com
 Requirements: g++, make, and the SDL2 runtime (`libsdl2-2.0-0`). SDL2 headers are vendored
 under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of the box.
 
+## The Cunning update: computer armies that are harder to read
+Normal and up (`F2_CUNNING`, `src/ai_cunning.cpp`).
+- **Tempers.** Every two to five minutes a commander changes its temper, never to the same one twice in a row: steady, pressing (smaller waves, sooner back), biding (bigger waves), raiding (more raids, waves that go for hubs, power and income), or leaning on aircraft or armour. Beaten armies tend to raid or bide, stronger ones to press.
+- **Approach routes.** A wave with a long walk ahead weighs the straight way against a way round on either side: the length, the enemy fighters and guns it can see along it, the places where it lost structures or men, and the routes its last two waves took (which count for more after a defeat).
+- **Open doors.** When it has seen most of your army more than 40 tiles from something soft, it attacks with less than a full wave, if its own force is strong enough for what is left there.
+- **Raids** pick haulers that are near and lightly guarded instead of always the nearest one, and leave those whose guards are too strong. The gaps between raids, the size of each wave and the pause after one all vary.
+- **Openings** vary: the first wave's time has a much wider spread (0.75 to 1.21 times the usual, it was 0.92 to 1.08), and a wave's choice among near-equal objectives is freer.
+- **Strength** on Hard is unchanged: 32-36 in 72 games against the commander without it, where the same commander on both sides gave 33-37.
+- **Tools:** `ONEHOUR_DEBUG=1` prints `TEMPER`, `APPROACH` and `OPEN DOOR`; the bit can be switched off for evaluation like every other one.
+
 ## The Ghosts update: a stealth pair nothing can see, the drone that hunts it, and the Bunker from Hell
 - **The Ghosts** (both armies; bought at the Airfield, hotkey `G`, $15000, 60 s; you need a finished Airfield **and** a finished Naval Yard; **one pair at a time**, and the button greys out with the reason). A stealth submarine that never surfaces and a stealth jet that flies so high almost nothing can reach it. They appear together on open sea far from every base (at least 60 tiles), and they stay together: an order to either one moves both, and the jet always flies over the submarine, so it never crosses land.
   - **Unseen.** Nothing finds them (not snipers, drones, aircraft, bunkers, sonar or scans) except a Ghost2 drone. Even when found, the jet takes only 30% of any damage.
