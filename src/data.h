@@ -603,6 +603,7 @@ static const float BUNKER_LASER_CIWS_CHANCE = 0.70f;
 static const float BUNKER_LASER_CIWS_GAP = 0.12f;
 // Bunker from Hell (hellBunker): its free garrison, its warhead hardening, its own mending and its heavy anti-nuke battery.
 static const int   HELL_GARRISON_INF = 24, HELL_GARRISON_SNIPERS = 6, HELL_GARRISON_COMMANDOS = 3, HELL_GARRISON_DOZERS = 2, HELL_GARRISON_TANKS = 6;
+static const int   HELL_MAX = 10;                 // per army, construction sites included (see Sim::atBuildLimit)
 static const float HELL_NUKE_DAMAGE = 0.08f;      // share of the damage every warhead kind does to it
 static const float HELL_REGEN = 0.015f;           // fraction of max health it mends per second ...
 static const float HELL_REGEN_DELAY = 3.0f;       // ... once left alone this long (and not at all before)

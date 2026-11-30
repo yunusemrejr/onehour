@@ -103,7 +103,7 @@ static bool hellTest(u64 seed) {
     bool ok = true;
     auto check = [&](bool pass, const char* text) { printf("ghosttest %s: %s\n", pass ? "PASS" : "FAIL", text); ok &= pass; };
 
-    // 1. at most two per army, a construction site counting
+    // 1. at most HELL_MAX per army, a construction site counting
     {
         setup(seed);
         const Faction f = g_sim.players[0].faction;
@@ -112,8 +112,13 @@ static bool hellTest(u64 seed) {
         check(g_sim.get(placeNear(0, tech, g_sim.players[0].basePos)) && g_sim.get(placeNear(0, barracks, g_sim.players[0].basePos)),
               "a tech structure and a barracks were placed for the limit check");
         check(!g_sim.atBuildLimit(0, hell) && g_sim.buildAvailable(0, hell), "with its prerequisites a Bunker from Hell is available");
-        check(g_sim.get(placeNear(0, hell, g_sim.players[0].basePos)) != nullptr, "the first Bunker from Hell was placed");
-        check(g_sim.buildAvailable(0, hell), "one standing Bunker from Hell still leaves room for another");
+        bool placed = true, room = true;
+        for (int i = 0; i < HELL_MAX - 1; i++) {
+            placed &= g_sim.get(placeNear(0, hell, g_sim.players[0].basePos)) != nullptr;
+            room &= g_sim.buildAvailable(0, hell);
+        }
+        check(placed, "all but the last Bunker from Hell were placed");
+        check(room, "below the limit there is still room for another Bunker from Hell");
         Ref site = NOREF;
         const int cx = tileOf(g_sim.players[0].basePos.x), cy = tileOf(g_sim.players[0].basePos.y);
         for (int r = 1; r <= 40 && !g_sim.get(site); ++r)
@@ -121,9 +126,9 @@ static bool hellTest(u64 seed) {
                 if (std::max(std::abs(dx), std::abs(dy)) != r) continue;
                 if (g_sim.canPlace(0, hell, cx + dx, cy + dy)) { site = g_sim.placeBuilding(hell, 0, cx + dx, cy + dy, false); break; }
             }
-        check(g_sim.get(site) && !g_sim.get(site)->constructed, "a second Bunker from Hell is under construction");
+        check(g_sim.get(site) && !g_sim.get(site)->constructed, "the last Bunker from Hell is under construction");
         check(g_sim.atBuildLimit(0, hell) && !g_sim.buildAvailable(0, hell),
-              "a site counts: with two the third Bunker from Hell is refused");
+              "a site counts: at the limit one more Bunker from Hell is refused");
     }
 
     // 2. the garrison at completion, every upgrade fitted, and no refill after it is let out

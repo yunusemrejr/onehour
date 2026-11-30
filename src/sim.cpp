@@ -363,7 +363,7 @@ bool Sim::atIncomeLimit(int player, int buildType) const {
 // a dozer may found or rebuild a Command Core / Post any time it can pay for one; up to HQ_MAX stand (or rise) at once
 bool Sim::atBuildLimit(int player, int buildType) const {
     if (atIncomeLimit(player, buildType)) return true;
-    if (hellBunker(buildType)) return countBuildings(player, B_C_HELLBUNKER) + countBuildings(player, B_K_HELLBUNKER) >= 2;   // at most two Bunkers from Hell per army, construction sites included
+    if (hellBunker(buildType)) return countBuildings(player, B_C_HELLBUNKER) + countBuildings(player, B_K_HELLBUNKER) >= HELL_MAX;   // construction sites included
     BuildRole r = BUILDS[buildType].role;
     if (r == BR_NAVAL) return countRole(player, BR_NAVAL, false) >= 3;
     if (buildType == B_R_COMMAND) return countBuildings(player, B_R_COMMAND) >= RELIC_COMMAND_MAX;
