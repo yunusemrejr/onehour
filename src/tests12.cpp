@@ -169,9 +169,25 @@ static bool launcherTest() {
     const float rhp = re->maxHp;
     run12(8.0f);
     re = g_sim.get(rif);
-    CHECK12(re && re->hp < rhp, "a Bastion Wall's laser never fired at an intruder");
-    CHECK12(re->hp > rhp * 0.5f, "a Bastion Wall's laser is not weak");
+    CHECK12(!re || re->hp < rhp * 0.5f, "a Bastion Wall's laser did not wear an intruder down");
     g_sim.players[0].upg[UPG_GUNS] = false; g_sim.players[0].upg[UPG_ANTIROCKET] = false;
+    clearUnits12();
+    // wall sensors and infiltrators: a Bastion Wall finds one beside it; so does an ordinary wall, which finds nothing else
+    we = g_sim.get(w);
+    Ref spyB = g_sim.spawnUnit(U_K_SPY, 1, g_map.nearestFree(we->pos + Vec2(3 * TILE, 0), 4));
+    run12(1.0f);
+    CHECK12(g_sim.get(spyB) && g_sim.visibleTo(*g_sim.get(spyB), 0), "a Bastion Wall did not find an infiltrator beside it");
+    clearUnits12();
+    Vec2 site2 = openGroundNear(we->pos + Vec2(0, 14 * TILE), 4);
+    Ref spyW = g_sim.spawnUnit(U_K_SPY, 1, g_map.nearestFree(site2 + Vec2(3 * TILE, 0), 4));
+    Ref snW = g_sim.spawnUnit(U_K_SNIPER, 1, g_map.nearestFree(site2 + Vec2(-3 * TILE, 0), 4));
+    run12(3.0f);
+    CHECK12(g_sim.get(spyW) && !g_sim.visibleTo(*g_sim.get(spyW), 0), "the infiltrator was seen before any wall stood there");
+    Ref w2 = g_sim.placeBuilding(B_C_WALL, 0, tileOf(site2.x), tileOf(site2.y), true);
+    CHECK12(g_sim.get(w2) != nullptr, "an ordinary wall was not placed for the sensor check");
+    run12(1.0f);
+    CHECK12(g_sim.get(spyW) && g_sim.visibleTo(*g_sim.get(spyW), 0), "an ordinary wall did not find an infiltrator beside it");
+    CHECK12(g_sim.get(snW) && !g_sim.visibleTo(*g_sim.get(snW), 0), "an ordinary wall found a hidden sniper");
     clearUnits12();
     return true;
 }
@@ -340,8 +356,9 @@ static bool airTest12() {
     for (Ref r : light) if (Entity* e = g_sim.get(r)) g_sim.destroy(*e, false);
     clearUnits12(); g_sim.fallouts.clear(); g_sim.nukes.clear();
     for (auto& e : g_sim.ents) if (e.alive && e.isBuilding() && e.owner == 0 && e.bt().role == BR_TECH) e.bomberTimer = 0;
-    for (int k = 0; k < 12; k++) {   // (nine of them left it with about 5% of its health, or took it down by as little, depending on how their volleys fell: twelve make a wall)
-        Vec2 at = from + dir * (900.0f + k * 70.0f) + Vec2(-dir.y, dir.x) * ((k % 3 - 1) * 70.0f);
+    for (int k = 0; k < 6; k++) { Vec2 at = from + dir * (900.0f + k * 120.0f) + Vec2(-dir.y, dir.x) * 520.0f; g_sim.placeBuilding(B_K_POWER, 1, tileOf(at.x), tileOf(at.y), true); }   // (power for the wall below)
+    for (int k = 0; k < 24; k++) {   // (the bomber has twice the health it had when twelve were a wall; nine of them left it with about 5% of its health, or took it down by as little, depending on how their volleys fell: twelve make a wall)
+        Vec2 at = from + dir * (900.0f + (k / 4) * 70.0f) + Vec2(-dir.y, dir.x) * ((k % 4 - 1.5f) * 70.0f);
         g_sim.placeBuilding(B_K_ROCKET, 1, tileOf(at.x), tileOf(at.y), true);
     }
     g_sim.updatePowerPublic();

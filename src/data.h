@@ -257,10 +257,11 @@ static const float WALL_PD_CHANCE = 0.38f;    // chance to burn down one incomin
 static const float WALL_PD_RELOAD = 3.2f;     // seconds before the same wall can engage again
 static const float WALL_PD_AA = 190.0f;       // damage a wall laser does to an aircraft it catches
 // Bastion Walls: the same price as a wall but nothing breaks them, not even a warhead. They catch fire like the island launchers, an enemy spy can
-// take a segment (and its new owner may sell it). Each carries a very weak sentry laser (W_BASTION_LASER) and sensors that find hidden snipers, spy
+// take a segment (and its new owner may sell it). Each carries a light sentry laser (W_BASTION_LASER) and sensors that find hidden snipers, spy
 // drones and infiltrators within BASTION_DETECT tiles (not The Chosen or a Phantom Jeep); no point-defence laser: only the ordinary wall has that.
 static const int   W_BASTION_LASER = 76;      // WEAPONS index of the sentry laser
 static const float BASTION_DETECT = 6.0f;     // tiles a Bastion Wall's sensors reach
+static const float WALL_DETECT = 5.0f;        // tiles an ordinary wall's sensors reach: infiltrators only (see Sim::updateDetection)
 // Neutral civilian strongholds (Old Castle / Civilian Bunker / Watchtower): map landmarks that start empty and unowned. Any army's infantry
 // can walk in; the first one inside claims the place for their army and the garrison fires from its windows and loopholes. They are deliberately
 // tough: heavy masonry, a damage reduction and a per-warhead ceiling, but no army upgrade ever applies to them.
@@ -341,6 +342,7 @@ static const float SBOMBER_BOMB_FALL = 0.9f;      // seconds the compact bomb ta
 // target at altitude, drops one mid-sized nuclear bomb and flies on off the map. It is not an army unit (nobody commands it); strong anti-air
 // (Patriots, Rocket Batteries, Anti-Nuke Lasers' point defence, Anti-Rocket walls, fighters) can bring it down before the drop.
 static const float NUKEBOMBER_SCALE = 0.55f;      // share of a full warhead's blast area: between a bunker missile and a Nuke Ramp
+static const float NUKEBOMBER_DAMAGE = 2.0f;      // its warhead does this many times an ordinary warhead's damage
 static const float NUKEBOMBER_COOLDOWN = 420.0f;  // seconds, per tech structure
 static const float NUKEBOMBER_OPEN = 420.0f;      // seconds into the match before the first call can be made
 static const float NUKEBOMBER_FALL = 1.4f;        // seconds the bomb falls from the bomber to the ground

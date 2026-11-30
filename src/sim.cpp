@@ -2884,7 +2884,7 @@ void Sim::bombImpact(Projectile& p) {
         Nuke n;
         n.from = p.vel; n.pos = p.dest; n.owner = p.owner; n.t = NUKE_FLIGHT - 0.001f; n.force = p.forced;
         n.scale = SBOMBER_BOMB_SCALE; n.deep = true; n.source = p.shooter;
-        if (p.nukeScale > 0) { n.scale = p.nukeScale; n.deep = false; }   // a Nuclear Bomber call-in: an ordinary mid-sized warhead
+        if (p.nukeScale > 0) { n.scale = p.nukeScale; n.deep = false; n.dmgMul = NUKEBOMBER_DAMAGE; }   // a Nuclear Bomber call-in: an ordinary mid-sized warhead
         nukes.push_back(n);
         fx.push_back({FX_FLASH, p.dest, p.dest, 0, 0.20f, rgb(240, 244, 250), 44.0f});
         emit(EV_SOUND, -1, SND_EXPLODE_L, p.dest);
@@ -4126,6 +4126,7 @@ void Sim::updateDetection() {
             BuildRole role = d.bt().role;
             if (role == BR_BUNKER) sweep(d, d.pos, BUNKER_SENSOR, DET_SPOTTER, true);   // a bunker's seismic sensors feel hidden soldiers (snipers) close by, never a drone in the air
             if (role == BR_TURRET) sweep(d, d.pos, TURRET_INFIL_DETECT, DET_INFIL, false);
+            if (role == BR_WALL && (tick / 2 + d.gen) % 3 == 0) sweep(d, d.pos, WALL_DETECT, DET_INFIL, false);   // an ordinary wall finds infiltrators only (same cadence as the Bastion Wall below)
             if (role == BR_FWALL && (tick / 2 + d.gen) % 3 == 0) sweep(d, d.pos, BASTION_DETECT, DET_SPOTTER | DET_DRONE | DET_INFIL, false);   // (walls come by the dozen: each sweeps every third pass, well inside the 1.5 s a find lasts)
             // a garrison keeps watch from inside: a sniper (or an infiltrator) in a bunker or a stronghold spots infiltrators creeping up on it
             if (!d.passengers.empty() && (role == BR_BUNKER || role == BR_STRONGHOLD)) {
