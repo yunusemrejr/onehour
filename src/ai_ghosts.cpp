@@ -21,7 +21,8 @@ int hellCount(const Sim& s, int player) {
 }
 
 bool wantsHell(float time, int count) {
-    return count == 0 ? time >= 14 * 60 : count == 1 && time >= 30 * 60;
+    if (count >= HELL_MAX) return false;
+    return time >= (count == 0 ? 14 : 30 + (count - 1) * 8) * 60;   // the first from minute 14, the second from 30, then one more every 8 minutes up to the limit
 }
 
 bool strikeSpot(int player, bool nostopme, Vec2& bestAt) {
@@ -185,14 +186,14 @@ void AiPlayer::hellConstruction(int reserve, bool blocked) {
     nextHellBuild = s.time + 12.0f;
     const Vec2 side(-enemyDir.y, enemyDir.x);
     // The late base can fill the inner rings. Keep the core preference but search out to its perimeter.
-    if (!tryBuild(type, pl.basePos + side * ((count ? -5.0f : 5.0f) * TILE))) {
+    if (!tryBuild(type, pl.basePos + side * ((count % 2 ? -1.0f : 1.0f) * (5.0f + (count / 2) * 4.0f) * TILE))) {
         if (hellSaveUntil && aiDebugGhosts())
             printf("[ai %d] t=%.0f HELL BUILD WAIT ($%d, %s)\n", player, s.time, pl.money,
                    !s.buildAvailable(player, type) ? "prerequisites" : idleDozer() ? "no legal site" : "no free dozer");
         return;
     }
     hellSaveUntil = 0;
-    if (aiDebugGhosts()) printf("[ai %d] t=%.0f HELL BUILD (%d/2)\n", player, s.time, count + 1);
+    if (aiDebugGhosts()) printf("[ai %d] t=%.0f HELL BUILD (%d/%d)\n", player, s.time, count + 1, HELL_MAX);
 }
 
 void AiPlayer::ghostProduction(int reserve) {

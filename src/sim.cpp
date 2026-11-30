@@ -4018,7 +4018,7 @@ void Sim::updateBuilding(Entity& b) {
     }
     if (bt.role == BR_CIVIC) { updateCivic(b); return; }
     if (bt.role == BR_HEALANT) { updateHealAntenna(b); return; }   // (no guns, no queue: it mends what stands round it)   // the town has no roof guns, no queue: it pays and sends out dozers (may spawn a unit: b is done with)
-    if (pl.upg[UPG_GUNS] && bt.role != BR_BUNKER) updateRoofGun(b, powered);
+    if ((pl.upg[UPG_GUNS] || bt.role == BR_WALL) && bt.role != BR_BUNKER) updateRoofGun(b, powered);   // (an ordinary wall's sentry laser needs no upgrade)
     if (bt.role == BR_BUNKER) { if (hellBunker(b.type)) { updateHellBunker(b); updateHellLaunchers(b); } updateBunkerSelf(b); updateBunkerUpgrades(b); updateBunkerWard(b); updateBunker(b); }
     if (bt.role == BR_UNUKE) updateSilo(b);
     if (bt.role == BR_INCOME) {
@@ -4859,8 +4859,9 @@ void Sim::awardKill(Ref killer, const Entity& victim) {
 
 // ------------------------------------------------------------ Defense Guns: every structure's roof laser / machine gun
 int Sim::roofGun(const Entity& b) const {
-    if (!b.isBuilding() || !b.constructed || !hasUpgrade(b.owner, UPG_GUNS) || noArmyUpgrades(b.bt())) return -1;   // (no roof gun on the town, the map's neutral structures, a relic structure or a Bastion Wall)
-    return BUILDS[b.type].faction == F_CYBER ? W_DEFENSE_LASER : W_DEFENSE_MG;
+    if (!b.isBuilding() || !b.constructed || noArmyUpgrades(b.bt())) return -1;   // (no roof gun on the town, the map's neutral structures, a relic structure or a Bastion Wall)
+    if (hasUpgrade(b.owner, UPG_GUNS)) return BUILDS[b.type].faction == F_CYBER ? W_DEFENSE_LASER : W_DEFENSE_MG;
+    return b.owner >= 0 && b.bt().role == BR_WALL ? W_WALL_SENTRY : -1;   // an ordinary wall carries a light sentry laser until Defense Guns replaces it
 }
 
 Vec2 Sim::roofGunPos(const Entity& b) const {
@@ -4877,7 +4878,7 @@ void Sim::updateRoofGun(Entity& b, bool powered) {
     Entity* t = get(b.engaged2);
     if (!t || !enemies(b.owner, t->owner) || !canTarget(b, *t, wi) || distToEntity(b.pos, *t) > reach) {
         t = nullptr; b.engaged2 = NOREF;
-        if ((tick + b.gen) % 3 == 1) { t = acquireTarget(b, w.range, wi); if (t) b.engaged2 = refOf(*t); }
+        if ((tick + b.gen) % (wi == W_WALL_SENTRY ? 6 : 3) == 1) { t = acquireTarget(b, w.range, wi); if (t) b.engaged2 = refOf(*t); }   // (walls come by the hundred: their sentry looks half as often)
     }
     if (!t) return;
     Vec2 muzzle = roofGunPos(b);

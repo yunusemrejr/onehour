@@ -260,6 +260,7 @@ static const float WALL_PD_AA = 190.0f;       // damage a wall laser does to an 
 // take a segment (and its new owner may sell it). Each carries a light sentry laser (W_BASTION_LASER) and sensors that find hidden snipers, spy
 // drones and infiltrators within BASTION_DETECT tiles (not The Chosen or a Phantom Jeep); no point-defence laser: only the ordinary wall has that.
 static const int   W_BASTION_LASER = 76;      // WEAPONS index of the sentry laser
+static const int   W_WALL_SENTRY = 78;        // WEAPONS index of an ordinary wall's built-in sentry laser (fired from the roof-gun slot, see Sim::roofGun)
 static const float BASTION_DETECT = 6.0f;     // tiles a Bastion Wall's sensors reach
 static const float WALL_DETECT = 5.0f;        // tiles an ordinary wall's sensors reach: infiltrators only (see Sim::updateDetection)
 // Neutral civilian strongholds (Old Castle / Civilian Bunker / Watchtower): map landmarks that start empty and unowned. Any army's infantry
