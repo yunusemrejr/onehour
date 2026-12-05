@@ -249,13 +249,14 @@ static const float HQ_NUKE = 0.40f;           // hard ceiling: one warhead takes
 // Walls: a cheap, unlimited 1x1 segment. Sturdy enough to soak small arms and light vehicles (their armour), but a warhead flattens one
 // at ground zero like any other small structure; Hyper Protection doubles its pool and caps a single warhead.
 static const float WALL_HP = 1800.0f;
+static const float WALL_AIR_ARMOR = 0.25f;    // additional protection against air attacks and shell storms
 static const float WALL_ARMOR = 0.50f;        // fraction of conventional damage a wall takes
 // Anti-Rocket walls and the Q defences share a point-defence envelope. A wall's laser is shorter-ranged than a dedicated anti-nuke tower but
 // walls are unlimited, so a line of them can blanket a base. Each defence rolls its own chance and has its own reload.
 static const float WALL_PD_COVER = 10.0f;     // tiles around an Anti-Rocket wall
 static const float WALL_PD_CHANCE = 0.38f;    // chance to burn down one incoming rocket / shell / warhead
 static const float WALL_PD_RELOAD = 3.2f;     // seconds before the same wall can engage again
-static const float WALL_PD_AA = 190.0f;       // damage a wall laser does to an aircraft it catches
+static const float WALL_PD_AA = 280.0f;       // damage a wall laser does to an aircraft it catches
 // Bastion Walls: the same price as a wall but nothing breaks them, not even a warhead. They catch fire like the island launchers, an enemy spy can
 // take a segment (and its new owner may sell it). Each carries a light sentry laser (W_BASTION_LASER) and sensors that find hidden snipers, spy
 // drones and infiltrators within BASTION_DETECT tiles (not The Chosen or a Phantom Jeep); no point-defence laser: only the ordinary wall has that.
@@ -571,9 +572,9 @@ static const float BUNKER_MEND_DELAY = 5.0f;      // ... this long after they we
 static const float BUNKER_SENSOR = 7.0f;          // tiles: seismic sensors find hidden soldiers (snipers) near the bunker (a spy drone in the air goes unfelt)
 // Nuclear hardening: the shelter is dug deep and sealed, so a warhead only scrapes it. A direct hit by an ordinary warhead (a ramp's, a bomber's,
 // a bunker's own) takes BUNKER_NUKE_SHARE of its full health and a share of the hatch; the big warheads (Underground / Super Nuke) count up to
-// twice as much. So it takes some 20-30 warheads landing together to destroy one - and between barrages it heals itself (BUNKER_REGEN).
-static const float BUNKER_NUKE_SHARE = 0.22f;     // share of max health one direct hit takes (the rim of the blast takes less)
-static const float BUNKER_NUKE_HATCH = 0.6f;     // share of the hatch one direct hit wrecks (three silence the garrison until it is refitted)
+// more damage. Between barrages it heals itself (BUNKER_REGEN).
+static const float BUNKER_NUKE_SHARE = 0.13f;     // share of max health one direct hit takes (the rim of the blast takes less)
+static const float BUNKER_NUKE_HATCH = 0.40f;     // share of the hatch one direct hit wrecks
 static const float BUNKER_NUKE_STUN = 8.0f;       // seconds the pulse of a direct hit knocks it offline (an ordinary structure: twelve)
 // Anti-radiation: filtered air, sealed doors and scrubber stacks. Fallout never hurts a bunker or anyone inside, and it scrubs the fallout round it.
 static const float BUNKER_SCRUB_RADIUS = 6.0f;    // tiles
@@ -594,10 +595,10 @@ enum BunkerUpg { BU_SHELL = 0,   // super-thick shell: more health and a heavier
                  BU_COUNT };     // (Entity.bunkerUpg is a u8: eight at most)
 struct BunkerUpgType { const char* name; const char* tag; const char* hotkey; const char* desc; int cost; float time; };   // tag: a short name for the info panel
 extern const BunkerUpgType BUNKER_UPGS[BU_COUNT];
-static const float BUNKER_SHELL_HP = 1.4f;        // super-thick shell: max health multiplier ...
+static const float BUNKER_SHELL_HP = 1.85f;        // super-thick shell: max health multiplier ...
 static const float BUNKER_SHELL_HATCH = 2.5f;     // ... hatch multiplier ...
-static const float BUNKER_SHELL_ARMOR = 0.75f;    // ... share of conventional damage it still takes ...
-static const float BUNKER_SHELL_NUKE = 0.8f;      // ... and of what a warhead takes
+static const float BUNKER_SHELL_ARMOR = 0.52f;    // ... share of conventional damage it still takes ...
+static const float BUNKER_SHELL_NUKE = 0.50f;      // ... and of what a warhead takes
 static const int   W_BUNKER_SKYLASER = 53;        // WEAPONS index of the laser battery's two roof lasers
 static const float BUNKER_LASER_COVER = 24.0f;    // tiles round it the laser battery guards against warheads
 static const float BUNKER_LASER_NUKE = 0.75f;     // its chance to burn down an ordinary warhead (an Underground / Super Nuke's resist still applies)
@@ -607,7 +608,7 @@ static const float BUNKER_LASER_CIWS_GAP = 0.12f;
 // Bunker from Hell (hellBunker): its free garrison, its warhead hardening, its own mending and its heavy anti-nuke battery.
 static const int   HELL_GARRISON_INF = 24, HELL_GARRISON_SNIPERS = 6, HELL_GARRISON_COMMANDOS = 3, HELL_GARRISON_DOZERS = 2, HELL_GARRISON_TANKS = 6;
 static const int   HELL_MAX = 10;                 // per army, construction sites included (see Sim::atBuildLimit)
-static const float HELL_NUKE_DAMAGE = 0.08f;      // share of the damage every warhead kind does to it
+static const float HELL_NUKE_DAMAGE = 0.045f;      // share of the damage every warhead kind does to it
 static const float HELL_REGEN = 0.015f;           // fraction of max health it mends per second ...
 static const float HELL_REGEN_DELAY = 3.0f;       // ... once left alone this long (and not at all before)
 static const float HELL_ANTINUKE_COVER = 30.0f;   // tiles round it its battery guards against warheads
@@ -616,7 +617,7 @@ static const float HELL_ANTINUKE_CHANCE = 0.90f;  // ... and its chance to bring
 static const float HELL_NOSTOPME_FIRST = 300.0f;     // seconds after it is finished before its nostopme warhead is armed ...
 static const float HELL_NOSTOPME_COOLDOWN = 600.0f;  // ... and between two of them
 static const float HELL_NOSTOPME_FLIGHT = 1.5f;      // seconds from launch to impact (NUKE_FLIGHT is 7)
-static const float HELL_NOSTOPME_CUT = 0.2f;         // share of its damage on a side shielded by one of its own Bunkers from Hell
+static const float HELL_NOSTOPME_CUT = 0.65f;         // share of its damage on a side shielded by one of its own Bunkers from Hell
 static const int   W_HELL_ROCKET = 77;               // WEAPONS index: one of its two autonomous ballistic launchers (see updateHellLaunchers)
 static const float BUNKER_MED_RADIUS = 8.0f;      // tiles: field hospital reach
 static const float BUNKER_MED_UNIT = 0.03f;       // share of max health per second it gives units ...

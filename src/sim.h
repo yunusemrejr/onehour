@@ -270,6 +270,7 @@ struct Player {
     float scanReady = 0;        // sim time when the map scan is available
     float dropReady = 0;        // sim time when paradrops unlock (the opening delay); after that every tech structure has its own cooldown
     float revealUntil = -1;     // the whole map is visible until this sim time
+    bool nuclearWar = false;
     bool hunting = false;       // Find and Destroy (human armies): every armed unit seeks out and destroys every enemy thing until none is left
     bool protecting = false;    // Protect Us (human armies): armed units patrol the army's structures and workers, scout out a little and drive off intruders
     bool huntFresh = false;     // ... just switched on: the next pass sends every unit, busy or not
@@ -390,7 +391,7 @@ public:
     // power: what is left of the warhead's effect (1 = whole; a warhead an anti-nuke defence shot down comes down in pieces with ANTINUKE_FALLOFF);
     // killT: flight time at which a defence's shot gets it (-1 = none), after which only its pieces fall on 'pos'; id ties the defences' shots to it
     struct Nuke { Vec2 from, pos; int owner; float t; bool force = false; float scale = 1.0f; float power = 1.0f; float killT = -1; bool broken = false; int id = 0; std::vector<int> engagedBy;
-                  bool deep = false; bool sub = false; Ref source; bool super = false; bool swift = false; bool rain = false; bool hydra = false; float dmgMul = 1.0f; bool uninterceptable = false; float flight = 0; bool nostopme = false; };   // uninterceptable: nothing can shoot it down (nostopme)   // hydra: one of a Hydra Silo's warheads (RELIC_SILO_*)   // swift: a bunker missile with BU_SWIFT (BUNKER_SWIFT_*: faster, harder to shoot down)   // force: the human chose to hit friendly ground too; scale: share of a full warhead's blast area (a bunker's missile is MINI_NUKE_SCALE);
+                  bool deep = false; bool sub = false; Ref source; bool super = false; bool swift = false; bool rain = false; bool hydra = false; float dmgMul = 1.0f; bool uninterceptable = false; float flight = 0; bool nostopme = false; bool hellLaunch = false; };   // uninterceptable: nothing can shoot it down (nostopme)   // hydra: one of a Hydra Silo's warheads (RELIC_SILO_*)   // swift: a bunker missile with BU_SWIFT (BUNKER_SWIFT_*: faster, harder to shoot down)   // force: the human chose to hit friendly ground too; scale: share of a full warhead's blast area (a bunker's missile is MINI_NUKE_SCALE);
                                           // deep: the silver warhead of an Underground Nuke (UNUKE_SCALE, UNUKE_DAMAGE, UNUKE_FALLOUT; only an Anti-Nuke Laser can stop it)
                                           // source: the Supersonic Bomber that dropped it; the one aircraft its own compact bomb does not bring down (see nukeBlast)
                                           // super: an island launcher's Super Nuke (ISLAND_NUKE_*: twice an Underground Nuke's radius, ISLAND_NUKE_FLIGHT, only lasers and barely)
@@ -401,7 +402,7 @@ public:
     static constexpr float NUKE_FLIGHT = 7.0f;
     static float flightOf(const Nuke& n) { return n.flight > 0 ? n.flight : (n.super ? ISLAND_NUKE_FLIGHT : (n.rain ? NUKE_FLIGHT * RAIN_NUKE_FLIGHT : (n.swift ? NUKE_FLIGHT * BUNKER_SWIFT_FLIGHT : NUKE_FLIGHT))); }   // seconds from launch to impact (a Super Nuke is much faster; nostopme carries its own 1.5 s)
     // Share of a defence's usual chance to shoot this warhead down: the silver casing halves it, a Super Nuke's is a tenth, a swift bunker missile's 30%
-    static float nukeResist(const Nuke& n) { return (n.super ? ISLAND_NUKE_INTERCEPT_RESIST : (n.deep ? UNUKE_INTERCEPT_RESIST : 1.0f)) * (n.swift ? BUNKER_SWIFT_RESIST : 1.0f) * (n.rain ? RAIN_NUKE_RESIST : 1.0f) * (n.hydra ? RELIC_SILO_RESIST : 1.0f); }   // (a rain warhead: RAIN_NUKE_RESIST)
+    static float nukeResist(const Nuke& n) { return (n.super ? ISLAND_NUKE_INTERCEPT_RESIST : (n.deep ? UNUKE_INTERCEPT_RESIST : 1.0f)) * (n.swift ? BUNKER_SWIFT_RESIST : 1.0f) * (n.rain ? RAIN_NUKE_RESIST : 1.0f) * (n.hydra ? RELIC_SILO_RESIST : 1.0f) * (n.hellLaunch ? 0.1f : 1.0f); }   // (a rain warhead: RAIN_NUKE_RESIST)
     int nukeSeq = 0;
     int fxTagSeq = 0;   // handles into Sim::fx (a fallout zone shrinks its own haze as an Anti-Radiation Truck scrubs it)
     // The air position of a warhead t seconds into its flight: a long arc over the ground line from the ramp to the target (the renderer draws the missile here too).
@@ -634,7 +635,7 @@ public:
     // computer army - an ally's structure (the human takes it over; the ally is not asked)
     bool allyTakeable(int player, const Entity& b) const { return b.isBuilding() && player >= 0 && b.owner >= 0 && b.owner != player && !players[player].isAI && !enemies(player, b.owner); }
     bool spyMayTake(int player, const Entity& b) const {
-        if (b.isBuilding() && b.bt().role == BR_FWALL) return false;   // a Bastion Wall: nobody ever takes one, human or computer (nor breaks it: see invulnerable)
+        if (b.isBuilding() && (b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return false;
         return enemies(player, b.owner) || neutralTakeable(b) || allyTakeable(player, b);
     }
     // ---- The Phantom Jeep (sim_phantom.cpp)
@@ -676,6 +677,9 @@ public:
     int civicPeople(const Entity& b) const;   // townsfolk walking about a civilian structure (decoration; 0 for anything else)
     bool cmdMiniNuke(int player, Vec2 pos, bool force = false, Ref from = NOREF);   // fires one ready bunker's small missile at pos (from that bunker if it is ready)
     bool cmdNostopme(int player, Ref bunker, Vec2 at);          // Bunker from Hell: its one, uninterceptable warhead (sim_hell.cpp)
+    int nostopmeReadyCount(int player, int* totalOut = nullptr) const;
+    Ref readyNostopmeBunker(int player, Ref prefer = NOREF) const;
+    void cmdNuclearWarfare(int player, bool on);
     float nostopmeCooldownLeft(const Entity& bunker) const;     // seconds until its nostopme is armed again (0 ready; -1: not a Bunker from Hell)
     // Per-bunker upgrades (BunkerUpg, sim_bunker.cpp): each bunker is fitted with its own, one at a time, paid when the fitting starts
     static bool bunkerHas(const Entity& b, int u) { return (b.bunkerUpg >> u) & 1; }
@@ -873,6 +877,7 @@ private:
     void updateAidDrops();
     void updateFleetArrivals();
     void updateHunts();
+    void updateNuclearWarfare();
     void updateProtect();
     void updateAntiNuke(Entity& b);                      // a defence watching the sky over its area: engages a warhead closing in on it
     void breakNuke(Nuke& n);                             // a warhead shot down: the airburst, and only its pieces fall on the target now

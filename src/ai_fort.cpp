@@ -91,6 +91,21 @@ void AiPlayer::planLanes() {
         L.weight = strength[q] * (q == focus ? 1.5f : 1.0f) + scarNear(gate, 10.0f);
         found.push_back(L);
     }
+    // On isolated ground, cover the perimeter instead of waiting for a land route.
+    if (found.empty()) for (int k = 0; k < 6; k++) {
+        const float angle = k * (6.2831853f / 6.0f);
+        const Vec2 dir(std::cos(angle), std::sin(angle));
+        Vec2 gate = home;
+        for (int t = 2; t <= (int)ring; t++) {
+            const Vec2 p = home + dir * (t * (float)TILE);
+            const int x = tileOf(p.x), y = tileOf(p.y);
+            if (!inMap(x, y) || !g_map.terrainPassable(x, y) || !g_map.sameGround(home, p)) break;
+            gate = p;
+        }
+        if (dist(gate, home) < 3.0f * TILE) continue;
+        Lane L; L.enemy = -1; L.gate = gate; L.dir = dir; L.perp = Vec2(-dir.y, dir.x); L.weight = 1200.0f;
+        found.push_back(L);
+    }
     // a lane already held keeps its gate and heading (the route shifts as walls go up round it); a new one measures how open the ground is across it
     for (Lane& L : found) {
         const Lane* old = nullptr;
@@ -105,7 +120,7 @@ void AiPlayer::planLanes() {
     for (const Lane& L : found) {
         bool merged = false;
         for (Lane& K : kept) if (dist(K.gate, L.gate) < LANE_MERGE * TILE) { K.weight += L.weight; merged = true; break; }   // (one gate for both: the heavier lane's)
-        if (!merged && kept.size() < 3) kept.push_back(L);
+        if (!merged && kept.size() < (L.enemy < 0 ? 6u : 3u)) kept.push_back(L);
     }
     std::sort(kept.begin(), kept.end(), [](const Lane& a, const Lane& b) { return a.weight > b.weight; });
     if (aiDebugF() && (kept.size() != lanes.size() || (!kept.empty() && !lanes.empty() && dist(kept[0].gate, lanes[0].gate) > TILE)))
@@ -151,6 +166,13 @@ int AiPlayer::fortTry(int buildType, Vec2 want, int tol) {
             bool nearBunker = false;
             for (const Vec2& o : enemyBunkers) if (dist(c, o) < 16.0f * TILE) { nearBunker = true; break; }
             if (nearBunker || !g_map.sameGround(d->pos, c)) continue;
+            if (wallRole(b.role)) {
+                bool nearExit = false;
+                S.forEachNear(c, 8.0f * TILE, [&](Entity& e) {
+                    if (e.isBuilding() && e.owner == player && e.bt().role == BR_NAVAL && dist(c, S.navalExit(e)) < 4.0f * TILE) nearExit = true;
+                });
+                if (nearExit) continue;
+            }
             if (wallRole(b.role) && g_map.wouldPlug(x, y, b.w, b.h, true)) continue;
             bestD = dd; bx = x; by = y;
         }

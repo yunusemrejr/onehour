@@ -54,6 +54,10 @@ void Gfx::onResize() {
     while (s > 1 && (w / s < MIN_SCREEN_W || h / s < MIN_SCREEN_H)) s--;
     setScreenSize(std::max(MIN_SCREEN_W, w / s), std::max(MIN_SCREEN_H, h / s));
     SDL_RenderSetLogicalSize(ren, SCREEN_W, SCREEN_H);
+    if (bloomTex) SDL_DestroyTexture(bloomTex);
+    bloomTex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_TARGET, std::max(1, SCREEN_W / 4), std::max(1, VIEW_H / 4));
+    if (bloomTex) { SDL_SetTextureBlendMode(bloomTex, SDL_BLENDMODE_ADD); SDL_SetTextureScaleMode(bloomTex, SDL_ScaleModeLinear); }
+    bloomQueue.clear();
 }
 
 bool Gfx::init(int scale, bool software, int reqW, int reqH) {
@@ -79,6 +83,7 @@ bool Gfx::init(int scale, bool software, int reqW, int reqH) {
     if (!ren) { fprintf(stderr, "renderer: %s\n", SDL_GetError()); return false; }
     { SDL_RendererInfo ri; if (SDL_GetRendererInfo(ren, &ri) == 0) softwareRenderer = (ri.flags & SDL_RENDERER_SOFTWARE) != 0; }
     { SDL_DisplayMode dm; if (SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(win), &dm) == 0 && dm.refresh_rate >= 30) refreshHz = std::min(dm.refresh_rate, 240); }
+    bloomQueue.reserve(240);
     onResize();
     SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
     {   // the atlas: GPU renderers only (the CPU renderer turns and caches sprites per texture, see rotCached)
@@ -208,6 +213,7 @@ Sprite Gfx::fromCanvasSolo(Canvas& c, float ox, float oy, bool smooth, SDL_Blend
 }
 
 void Gfx::shutdown() {
+    if (bloomTex) { SDL_DestroyTexture(bloomTex); bloomTex = nullptr; }
     if (ren) SDL_DestroyRenderer(ren);
     if (win) SDL_DestroyWindow(win);
 }
@@ -487,6 +493,34 @@ void Gfx::glowAdd(float cx, float cy, float r, Color c) {
     if (!blobAdd.tex) return;
     draw(blobAdd, cx, cy, 0, r / 16.0f, c, c.a);
 }
+void Gfx::addBloom(float sx, float sy, float radius, Color c, u8 alpha) {
+    if (!bloomTex || !alpha || !(radius > 0) || !std::isfinite(sx) || !std::isfinite(sy) || !std::isfinite(radius) || bloomQueue.size() >= 240) return;
+    if (sx + radius < 0 || sy + radius < 0 || sx - radius > SCREEN_W || sy - radius > VIEW_H) return;
+    bloomQueue.push_back(BloomSpot{sx, sy, radius, c.r, c.g, c.b, alpha});
+}
+
+void Gfx::flushBloom() {
+    if (bloomQueue.empty() || !bloomTex || !blobAdd.tex) { bloomQueue.clear(); return; }
+    SDL_Texture* prev = SDL_GetRenderTarget(ren);
+    if (SDL_SetRenderTarget(ren, bloomTex) != 0) { bloomQueue.clear(); return; }
+    // ADD preserves destination alpha, so opaque black is required for the final ADD copy.
+    SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
+    SDL_RenderClear(ren);
+    SDL_SetTextureBlendMode(blobAdd.tex, SDL_BLENDMODE_ADD);
+    const float sx = (SCREEN_W / 4) / (float)SCREEN_W, sy = (VIEW_H / 4) / (float)VIEW_H;
+    for (const BloomSpot& p : bloomQueue) {
+        SDL_SetTextureColorMod(blobAdd.tex, p.cr, p.cg, p.cb);
+        SDL_SetTextureAlphaMod(blobAdd.tex, p.a);
+        SDL_FRect d{(p.x - p.r) * sx, (p.y - p.r) * sy, 2 * p.r * sx, 2 * p.r * sy};
+        SDL_RenderCopyF(ren, blobAdd.tex, blobAdd.srcRect(), &d);
+    }
+    SDL_SetRenderTarget(ren, prev);
+    SDL_SetTextureColorMod(bloomTex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(bloomTex, 255);
+    SDL_Rect dst{0, 0, SCREEN_W, VIEW_H};
+    SDL_RenderCopy(ren, bloomTex, nullptr, &dst);
+    bloomQueue.clear();
+}
 void Gfx::drawRadial(const Sprite& s, float cx, float cy, float rx, float ry, float inner, Color mod, u8 alpha, float angle) {
     if (!s.tex || rx <= 0 || ry <= 0) return;
     if (softwareRenderer || rx < 32.0f || ry < 32.0f) { Sprite q = s; q.radial = 0; drawSized(q, cx, cy, rx * 2, ry * 2, angle, mod, alpha); return; }
@@ -672,6 +706,7 @@ void Gfx::text(int x, int y, const char* s, Color c, int scale, bool shadow) {
     }
 }
 void Gfx::beginFrame(Color clear) {
+    bloomQueue.clear();
     for (auto* t : worldRetired) SDL_DestroyTexture(t);   // textures given up last frame: its draws were flushed at present, so they are free now
     worldRetired.clear();
     SDL_SetRenderDrawColor(ren, clear.r, clear.g, clear.b, 255);

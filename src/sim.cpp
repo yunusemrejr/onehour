@@ -912,6 +912,7 @@ bool Sim::cmdPower(int player, Vec2 pos, bool force) {
         forEachNear(pos, pw.radius * TILE, [&](Entity& e) {
             if (e.kind == EK_RESOURCE || !(enemies(player, e.owner) || (force && e.owner >= 0))) return;
             if (e.isUnit() && (e.ut().kind == UK_INF || (ghostType(e.type) && !ghostSightedBy(e, player)))) return;   // (an unsighted Ghost is out of reach of everything)
+            if (e.isBuilding() && e.bt().role == BR_WALL) return;
             e.disabledUntil = time + EMP_DURATION;
             if (e.isAir()) { e.hp = 0; applyDamage(e, 1, player, NOREF, nullptr); }
         });
@@ -1107,12 +1108,14 @@ bool Sim::cmdMiniNuke(int player, Vec2 pos, bool force, Ref from) {
             float an = -1.5708f + k * 2.0944f;
             Nuke n{silo->pos + Vec2((k - 1) * BUNKER_SILO_X, BUNKER_SILO_Y) * kk, pos + Vec2(std::cos(an), std::sin(an)) * rr, player, -0.25f * k, force, MINI_NUKE_SCALE};
             n.swift = swift;
+            n.hellLaunch = hellBunker(silo->type);
             nukes.push_back(n);
         }
         silo->nukeSalvo = 0;
     } else {
         nukes.push_back({silo->pos, pos, player, 0, force, MINI_NUKE_SCALE});
         nukes.back().swift = swift;
+        nukes.back().hellLaunch = hellBunker(silo->type);
         silo->nukeSalvo = (u8)(MINI_NUKE_SALVO - 1); silo->nukeSalvoAt = time + MINI_NUKE_SALVO_GAP;   // the rest of the salvo follows (see updateBunkerSelf)
         silo->nukeSalvoPos = pos; silo->nukeSalvoForce = force;
     }
@@ -1225,6 +1228,7 @@ bool Sim::cmdBunkerRain(Ref bunker, Vec2 pos, bool force) {
     for (int k = 0; k < RAIN_NUKES; k++) {
         Nuke n{b->pos + Vec2(rng.f(-20, 20), rng.f(-20, 20)) * kk, spots[k], player, -RAIN_NUKE_GAP * k, force, RAIN_NUKE_SCALE};
         n.rain = true;
+        n.hellLaunch = hellBunker(b->type);
         nukes.push_back(n);
     }
     emit(EV_SOUND, -1, SND_ROCKET, b->pos);
@@ -1611,10 +1615,11 @@ void Sim::nukeBlast(const Nuke& n) {
                 float dmg, cap = -1.0f;
                 // Hyper Protection and the Command keystone put a hard ceiling on one warhead (so neither is erased in a single hit, even by
                 // the silver Underground Nuke); the ceiling is a share of max health, so enough direct hits always bring them down.
-                if (hyperB) cap = e->maxHp * HYPER_NUKE;
-                if (hqB) cap = cap < 0 ? e->maxHp * HQ_NUKE : std::min(cap, e->maxHp * HQ_NUKE);
-                if (fortB) { float fc = e->maxHp * (e->type == B_C_FORTRESS ? FORTRESS_NUKE : STRONGHOLD_NUKE); cap = cap < 0 ? fc : std::min(cap, fc); }
-                if (e->bt().relic) { float rc = e->maxHp * RELIC_NUKE; cap = cap < 0 ? rc : std::min(cap, rc); }              // (the relic bases' old concrete)
+                const float nostopmeCap = n.nostopme ? 2.2f : 1.0f;
+                if (hyperB) cap = e->maxHp * HYPER_NUKE * nostopmeCap;
+                if (hqB) cap = cap < 0 ? e->maxHp * HQ_NUKE * nostopmeCap : std::min(cap, e->maxHp * HQ_NUKE * nostopmeCap);
+                if (fortB) { float fc = e->maxHp * (e->type == B_C_FORTRESS ? FORTRESS_NUKE * nostopmeCap : STRONGHOLD_NUKE); cap = cap < 0 ? fc : std::min(cap, fc); }
+                if (e->bt().relic) { float rc = e->maxHp * RELIC_NUKE * nostopmeCap; cap = cap < 0 ? rc : std::min(cap, rc); }              // (the relic bases' old concrete)
                 if (e->bt().role == BR_ISLANDNUKE) { float lc = e->maxHp * ISLAND_NUKE_NUKE; cap = cap < 0 ? lc : std::min(cap, lc); }   // (an island launcher's chamber)
                 if (bunkerB) dmg = e->maxHp * 1.2f * f * D;                                       // wrecks the hatch and hurts the buried body; warheads ignore the floor, so repeated direct hits destroy it
                 else if (protectedB) dmg = e->maxHp * 1.6f * f * D;                              // (capped below; the ceiling is what stops a one-shot erase)
@@ -2334,13 +2339,18 @@ void Sim::applyDamage(Entity& tgt, float dmg, int attackerOwner, Ref attacker, c
         float load = tgt.dmgLoad / tgt.maxHp;
         real *= RUGGED_ARMOR + (1.0f - RUGGED_ARMOR) * clampf((load - RUGGED_SWAMP_LO) / (RUGGED_SWAMP_HI - RUGGED_SWAMP_LO), 0, 1);
     }
+    const Entity* attU = get(attacker);
     if (tgt.isBuilding()) {   // Hyper Protection / the Command keystone / thick walls shrug off conventional fire (a warhead's blast overwhelms a wall's plating)
         if (hasUpgrade(tgt.owner, UPG_HYPER) && !noArmyUpgrades(tgt.bt()) && !hardNuke) real *= HYPER_ARMOR;
         if (tgt.bt().relic) real *= RELIC_ARMOR;                     // the relic bases' massive old concrete
         if (tgt.bt().role == BR_ISLANDNUKE) real *= ISLAND_NUKE_ARMOR;   // an island launcher's armoured chamber
         if (tgt.bt().role == BR_BUNKER && bunkerHas(tgt, BU_SHELL) && !nuke) real *= BUNKER_SHELL_ARMOR;   // its own super-thick shell
         if (tgt.bt().role == BR_HQ) real *= HQ_ARMOR;
-        if (tgt.bt().role == BR_WALL && !nuke) real *= WALL_ARMOR;
+        if (tgt.bt().role == BR_WALL && !nuke) {
+            real *= WALL_ARMOR;
+            if ((attU && attU->isUnit() && attU->isAir()) ||
+                (w && (w == &WEAPONS[W_STRIKE_C] || w == &WEAPONS[W_STRIKE_K] || w == &WEAPONS[W_STRIKE_BOMB] || w == &WEAPONS[18]))) real *= WALL_AIR_ARMOR;
+        }
         if (tgt.bt().role == BR_STRONGHOLD) real *= tgt.type == B_C_FORTRESS ? FORTRESS_ARMOR : STRONGHOLD_ARMOR;   // heavy old masonry: no army upgrade applies to it
         tgt.dmgLoad += real;
         if (cap > 0) real = std::min(real, cap);   // a warhead's hard ceiling (absolute HP), applied after every multiplier
@@ -2348,7 +2358,6 @@ void Sim::applyDamage(Entity& tgt, float dmg, int attackerOwner, Ref attacker, c
     if (tgt.isUnit() && (subType(tgt.type) || ghostSubType(tgt.type)) && !nuke) real *= SUB_ARMOR;
     if (tgt.isUnit() && ghostJetType(tgt.type)) real *= 0.3f;
     if (attackerOwner >= 0 && enemies(attackerOwner, tgt.owner) && !hardNuke) real *= players[attackerOwner].damageMul();
-    const Entity* attU = get(attacker);
     if (attU && attU->isUnit() && attU->rank > 0) real *= 1.0f + 0.2f * attU->rank;   // veterans and elites hit harder
     const bool phantomFloor = tgt.isUnit() && phantomType(tgt.type) && phantomHit(tgt, attU, real, w == nullptr && !attacker.valid());   // (a Phantom Jeep: plated against ground fire, stacking damage from aircraft, a warhead never kills it)
     // Underground bunker (and the Underground Nuke silo, its blast doors standing in for the hatch): the surface hatch takes the damage first; what gets
@@ -4493,6 +4502,7 @@ void Sim::updateBunkerSelf(Entity& b) {
         b.nukeSalvo--; b.nukeSalvoAt = time + MINI_NUKE_SALVO_GAP;
         nukes.push_back({b.pos, b.nukeSalvoPos, b.owner, 0, b.nukeSalvoForce, MINI_NUKE_SCALE});
         nukes.back().swift = bunkerHas(b, BU_SWIFT);
+        nukes.back().hellLaunch = hellBunker(b.type);
         emit(EV_SOUND, -1, SND_ROCKET, b.pos);
         for (int p = 0; p < numPlayers; p++) if (enemies(b.owner, p)) b.detUntil[p] = std::max(b.detUntil[p], time + MINI_NUKE_REVEAL);
     }
@@ -4802,6 +4812,7 @@ void Sim::cmdCapture(const std::vector<Ref>& sel, Ref building) {
 // A spy finishes the job: the structure changes hands, with what it holds. Its production queue is refunded to the old owner, a bunker's
 // garrison is turned out onto the ground, and the health is carried over in proportion.
 void Sim::captureBuilding(Entity& b, Entity& spy) {
+    if (b.isBuilding() && (b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return;
     int from = b.owner, to = spy.owner;
     if (to < 0 || from == to) return;
     if (b.district >= 0) { captureDistrict(b.district, to); return; }   // the whole town changes hands
@@ -5202,6 +5213,7 @@ void Sim::step() {
     updateAidDrops();
     updateFleetArrivals();
     updateHunts();
+    updateNuclearWarfare();
     updateTnt();
     updateProtect();
     updateFallout();

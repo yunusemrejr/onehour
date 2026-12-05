@@ -322,18 +322,18 @@ struct AiPlayer {
     struct Expansion {
         bool active = false;            // a site is chosen
         Vec2 pos;                       // its centre: a supply pile
-        float chosenAt = 0, firstAt = -1, lostAt = -1000, nextStep = 0, lastHelp = -100;
+        float chosenAt = 0, firstAt = -1, lostAt = -1000, nextStep = 0, nextShoreTry = 0, lastHelp = -100;
         bool forward = false;           // F2_SPREAD: a forward base against the enemy 'target' (an economic one is beside supply piles, away from the enemy)
         int target = -1;
         bool finished = false;          // supply hub (where there are piles), barracks, power and a gun are up
         bool piles = false;             // supply piles lie round the site (then its first structure is a hub)
-        int nAll = 0, nHub = 0, nBar = 0, nFac = 0, nPow = 0, nGun = 0, nAA = 0;   // its structures, counted in the survey (the site and the finished)
+        int nAll = 0, nHub = 0, nBar = 0, nFac = 0, nPow = 0, nGun = 0, nAA = 0, nAir = 0, nYard = 0, nWall = 0, nBunker = 0;   // its structures, counted in the survey (the site and the finished)
         int cHub = 0, cBar = 0, cPow = 0, cGun = 0;                                 // ... the finished ones among them
         std::vector<Ref> guards;        // the fighters that stay (not part of any wave)
     };
-    static const int MAX_X = 4;         // expansion slots (F2_SPREAD: Normal 2, Hard 3, Brutal 4)
+    static const int MAX_X = 8;         // maximum expansion slots
     Expansion xs[MAX_X];
-    float nextExpand = 0;
+    float nextExpand = 0, nextBunkerGarrison = 0;
     std::vector<std::pair<Vec2, float>> xLostSites;     // where an expansion fell or never took, and when (a new site keeps clear of them for a while)
     int xFounded = 0, xFinished = 0, xLost = 0, xPromoted = 0, xHelps = 0;   // (statistics: sites founded, finished, lost, made the new home, raids met)
     int xFwdFounded = 0, xFwdFinished = 0, xFwdLost = 0;                       // (statistics: the same for the forward bases alone, which are counted in the totals too)

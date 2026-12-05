@@ -480,6 +480,10 @@ void Game::spawnFromFx() {
             int puffs = light ? (r.f() < 0.4f ? 1 : 0) : 1 + (int)(s / 12);
             for (int i = 0; i < puffs; i++) emitP(f.a.x + r.f(-s * 0.3f, s * 0.3f), f.a.y + r.f(-s * 0.3f, s * 0.3f), r.f(-10, 10), r.f(-30, -12), r.f(1.8f, 3.2f), s * r.f(0.35f, 0.55f), s * r.f(0.9f, 1.4f), rgb(52, 50, 48), PK_SMOKE, (u8)r.range(0, 3), 0, 0.6f, r.f(0, 6), r.f(-0.4f, 0.4f));
             if (s >= 20) emitP(f.a.x, f.a.y, 0, 0, 0.6f, s * 0.35f, s * 2.2f, rgb(255, 196, 130), PK_RING);
+            if (!light && s >= 35) {
+                emitP(f.a.x, f.a.y, 0, 0, 0.32f, s * 0.2f, s * 1.25f, rgb(255, 244, 194), PK_RING);
+                emitP(f.a.x, f.a.y, 0, 0, 0.9f, s * 0.45f, s * 2.5f, rgb(255, 126, 42), PK_RING);
+            }
             if (!light && s >= 8 && s < 25) for (int i = 0, nd = (int)(2 * dq + 0.5f); i < nd; i++) {   // a small impact: a puff of dust rolls out along the ground
                 float an = r.f(0, 6.283f), sp = r.f(40, 72);
                 emitP(f.a.x, f.a.y, std::cos(an) * sp, std::sin(an) * sp * 0.45f, r.f(0.45f, 0.8f), s * 0.22f, s * 0.6f, rgb(168, 152, 128, 150), PK_DUST, (u8)r.range(0, 2), 0, 2.2f, r.f(0, 6), r.f(-0.5f, 0.5f));
@@ -536,7 +540,16 @@ void Game::drawGroundFx() {
             continue;
         }
         g.draw(g.fxs.scorch[d.kind % 3], s.x, s.y, g.softwareRenderer ? 0.0f : d.rot, d.r * 2.0f / 96.0f, rgb(255, 255, 255), (u8)a);   // (a round splotch: the CPU renderer lays it upright)
-        if (d.age < 3.5f && d.r >= 14.0f && detail >= 2) g.glowAdd(s.x, s.y, d.r * 0.42f, Color{255, 118, 44, (u8)(120 * (1 - d.age / 3.5f))});   // the crater floor still glows as it cools
+        if (d.age < 3.5f && d.r >= 14.0f && detail >= 2) {
+            const float fade = 1 - d.age / 3.5f;
+            g.glowAdd(s.x, s.y, d.r * 0.42f, Color{255, 118, 44, (u8)(120 * fade)});
+            g.addBloom(s.x, s.y, d.r * 0.65f, rgb(255, 90, 25), (u8)(65 * fade));
+            for (int j = 0; j < 3; ++j) {
+                float ox = (hh(j, (int)d.x, 71) - 0.5f) * d.r;
+                float oy = (hh(j, (int)d.y, 73) - 0.5f) * d.r * 0.6f;
+                g.glowAdd(s.x + ox, s.y + oy, 2.0f, Color{255, 174, 72, (u8)(150 * fade)});
+            }
+        }   // the crater floor still glows as it cools
     }
     for (auto& t : treads) {
         if (t.age >= t.life || !onScreen(t.x, t.y, 16)) continue;
@@ -672,6 +685,8 @@ void Game::drawFx() {
             float crackle = 0.9f + 0.1f * hh((int)(wallTime * 40) + (int)f.a.x, (int)f.a.y, 77);   // the power jumps a little every frame or so
             float al = (1 - k) * (0.86f + 0.14f * std::sin(wallTime * 90.0f + f.a.x * 0.7f)) * crackle;   // mains flicker
             Vec2 mid = (a + b) * 0.5f;
+            g.addBloom(b.x, b.y, 35, f.color, (u8)(150 * al));
+            g.addBloom(mid.x, mid.y, 25, f.color, (u8)(80 * al));
             if (!g.softwareRenderer) g.drawSized(g.fxs.beam, mid.x, mid.y, len, 22, ang, f.color, (u8)(60 * al));   // (its halo: a soft band, a few lines on the CPU renderer, which it skips)
             g.drawSized(g.fxs.beam, mid.x, mid.y, len, 12, ang, f.color, (u8)(150 * al));
             g.drawSized(g.fxs.beam, mid.x, mid.y, len, 5, ang, f.color, (u8)(255 * al));
@@ -728,6 +743,7 @@ void Game::drawFx() {
         case FX_FLASH: {
             float al = 1 - k, sz = f.size * 5.2f * (1 - k * 0.3f);
             int v = (int)(std::fabs(f.a.x * 7 + f.a.y * 3)) % 3;
+            g.addBloom(a.x, a.y, f.size * 7.0f, f.color, (u8)(180 * al));
             g.drawSized(g.fxs.flash[v], a.x, a.y, sz * 1.6f, sz * 1.6f, (float)((int)(f.a.x * 13 + f.a.y * 5) % 100) * 0.0628f, f.color, (u8)(255 * al));
             g.glowAdd(a.x, a.y, f.size * 3.6f, Color{f.color.r, f.color.g, f.color.b, (u8)(150 * al)});
             break;
@@ -736,6 +752,7 @@ void Game::drawFx() {
             int fr = std::min(7, (int)(k * 8.0f));
             float rr = f.size * (0.35f + 0.65f * std::sqrt(k)), al = 1 - k * k * k;
             const float rot = std::fmod(f.a.x * 0.37f, 6.28f);
+            g.addBloom(a.x, a.y, rr * 3.2f, rgb(255, 125, 35), (u8)(200 * (1 - k)));
             if (detail >= 2 || rr < 40) g.glowAdd(a.x, a.y, rr * (2.3f + 0.8f * (1 - k)), Color{255, 140, 50, (u8)(150 * (1 - k))});
             g.drawSized(g.fxs.fire[fr], a.x, a.y, rr * 2.5f, rr * 2.5f, rot, rgb(255, 255, 255), (u8)(255 * al));   // the churning, darkening body
             if (k < 0.6f && rr < 150.0f && cores < coreMax) { cores++; g.drawSized(g.fxs.core[fr], a.x, a.y, rr * 1.7f, rr * 1.7f, 0, rgb(255, 255, 255), (u8)(255 * (1 - k / 0.6f))); }   // its white-hot heart
@@ -755,6 +772,7 @@ void Game::drawFx() {
         }
         case FX_SPARK: {   // a hot spot with three quick streaks flung out in their own directions (a hash of the spot: they do not all point one way)
             float al = 1 - k;
+            g.addBloom(a.x, a.y, f.size * 5.0f, f.color, (u8)(120 * al));
             g.glowAdd(a.x, a.y, f.size * 2.6f, Color{f.color.r, f.color.g, f.color.b, (u8)(200 * al)});
             g.glowAdd(a.x, a.y, f.size * 1.0f, Color{255, 255, 255, (u8)(220 * al)});
             const u32 hs = (u32)(int)f.a.x * 73856093u ^ (u32)(int)f.a.y * 19349663u;

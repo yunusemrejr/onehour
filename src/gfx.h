@@ -195,6 +195,11 @@ struct Gfx {
     // pass that sets deferAdd they are queued instead and drawn together by flushAdd (light adds up the same whatever the order).
     struct AddDraw { SDL_Texture* tex; SDL_Rect src; SDL_FRect dst; float angleDeg; SDL_FPoint c; bool hasC; Color mod; u8 alpha; float inner = -1; };   // inner >= 0: a drawRadial
     std::vector<AddDraw> addQueue;
+    struct BloomSpot { float x, y, r; u8 cr, cg, cb, a; };
+    SDL_Texture* bloomTex = nullptr;
+    std::vector<BloomSpot> bloomQueue;
+    void addBloom(float sx, float sy, float radius, Color c, u8 alpha);
+    void flushBloom();
     bool deferAdd = false;
     void beginAdd() { static const bool off = getenv("ONEHOUR_NODEFER") != nullptr; if (!softwareRenderer && !off) deferAdd = true; }
     void flushAdd();

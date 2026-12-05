@@ -85,7 +85,7 @@ void AiPlayer::frontier() {
     if (S.time < nextFrontier) return;
     nextFrontier = S.time + 1.5f;
     const float minutes = S.time / 60.0f;
-    const float nukeBar = pl.difficulty >= 3 ? 2600.0f : (pl.difficulty == 2 ? 3200.0f : 4000.0f);
+    const float nukeBar = pl.difficulty >= 3 ? 2200.0f : (pl.difficulty == 2 ? 2800.0f : 3500.0f);
 
     // ---------- fire what we hold. A wave on its way in gets its objective softened up first: the defences round it are struck while the wave is still
     // clear of the blast, so it arrives as the dust settles. Otherwise only a target worth a warhead is struck.
@@ -219,7 +219,7 @@ void AiPlayer::subOps() {
     std::vector<Entity*> subs;
     for (auto& e : S.ents) if (e.alive && e.isUnit() && e.owner == player && subType(e.type)) subs.push_back(&e);
     const int cap = pl.difficulty >= 3 ? 3 : (pl.difficulty == 2 ? 2 : (pl.difficulty == 1 ? 1 : 0));   // (a submarine costs as much as a small army now)
-    if (on2(F2_SUBS) && cap > 0 && minutes > 12.0f && S.subsOf(player) < cap && pl.money > UNITS[subT].cost + 9000 && S.unitAvailable(player, subT)) {
+    if (on2(F2_SUBS) && cap > 0 && minutes > 6.0f && S.subsOf(player) < cap && pl.money > UNITS[subT].cost + 2500 && S.unitAvailable(player, subT)) {
         for (auto& y : S.ents) if (y.alive && y.isBuilding() && y.owner == player && y.constructed && y.bt().role == BR_NAVAL && y.queue.empty() && g_map.compAt(S.navalExit(y)) == g_map.oceanComp) {
             if (S.cmdTrain(S.refOf(y), subT)) break;
         }
@@ -239,7 +239,7 @@ void AiPlayer::subOps() {
         if (best) S.cmdAttack({S.refOf(*s)}, S.refOf(*best));
     }
     if (S.subNukesReady(player) > 0) {
-        const float nukeBar = pl.difficulty >= 3 ? 2600.0f : (pl.difficulty == 2 ? 3200.0f : 4000.0f);
+        const float nukeBar = pl.difficulty >= 3 ? 2200.0f : (pl.difficulty == 2 ? 2800.0f : 3500.0f);
         float score; Vec2 at = frontierTarget(player, NUKE_RADIUS * TILE * std::sqrt(SUB_NUKE_SCALE), SUB_NUKE_SCALE, false, score);
         if (score >= nukeBar * 2.2f && S.cmdSubNuke(player, at)) subLaunches++;   // (the boat's one missile is a silver warhead wider than a deep silo's: save it for a target worth it)
     }
@@ -251,7 +251,7 @@ void AiPlayer::relicOps() {
     if (S.time < nextRelic) return;
     nextRelic = S.time + 2.0f;
     const float minutes = S.time / 60.0f;
-    const float nukeBar = pl.difficulty >= 3 ? 2600.0f : (pl.difficulty == 2 ? 3200.0f : 4000.0f);
+    const float nukeBar = pl.difficulty >= 3 ? 2200.0f : (pl.difficulty == 2 ? 2800.0f : 3500.0f);
     subOps();
     if (!on2(F2_RELIC)) return;
     // ---------- a Hydra we hold: five warheads over a wide ring, so the target must be worth it
@@ -364,9 +364,13 @@ bool aiDebugX() { static int v = -1; if (v < 0) v = getenv("ONEHOUR_DEBUG") ? 1 
 }
 
 int AiPlayer::xSlotOf(Vec2 p) const {
-    for (int i = 0; i < MAX_X; i++)
-        if (xs[i].active && dist(p, xs[i].pos) < X_R * TILE && dist(p, g_sim.players[player].basePos) > 18.0f * TILE) return i;
-    return -1;
+    int best = -1;
+    float nearest = dist(p, g_sim.players[player].basePos);
+    for (int i = 0; i < MAX_X; i++) if (xs[i].active) {
+        const float d = dist(p, xs[i].pos);
+        if (d < X_R * TILE && d < nearest) { nearest = d; best = i; }
+    }
+    return best;
 }
 
 bool AiPlayer::xGuard(const Entity& e) const {
@@ -379,6 +383,7 @@ bool AiPlayer::buildAt(int buildType, Vec2 site, Vec2 prefer, int maxRing) {
     Sim& S = g_sim;
     Player& pl = S.players[player];
     if (!S.buildAvailable(player, buildType) || !S.canAfford(player, BUILDS[buildType].cost)) return false;
+    if (BUILDS[buildType].role == BR_BUNKER) return fortTry(buildType, prefer, 4) == 1;
     Entity* d = idleDozer();
     if (!d) return false;
     int tx, ty;
@@ -393,11 +398,11 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
     Sim& S = g_sim;
     Player& pl = S.players[player];
     const bool spread = on2(F2_SPREAD);
-    const int slots = spread ? (pl.difficulty >= 3 ? 4 : (pl.difficulty == 2 ? 3 : (pl.difficulty == 1 ? 2 : 0))) : (pl.difficulty >= 2 ? 2 : (pl.difficulty == 1 ? 1 : 0));
+    const int slots = pl.difficulty >= 3 ? 8 : (pl.difficulty == 2 ? 6 : (pl.difficulty == 1 ? 4 : 2));
     if (!on2(F2_EXPAND) || slots == 0 || S.time < nextExpand) return;
     nextExpand = S.time + 1.5f;
     const int base = firstBuildOf(pl.faction);
-    const int guardCap = pl.difficulty >= 3 ? 7 : (pl.difficulty == 2 ? 5 : 3);
+    const int guardCap = pl.difficulty >= 3 ? 14 : (pl.difficulty == 2 ? 10 : 6);
     const Vec2 fwd = enemyDir;
     for (const Expansion& x : xs) if (x.active && x.finished) xHeldSecs += std::min(3.0f, S.time - xLastT);
     xLastT = S.time;
@@ -412,7 +417,7 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
             if (!e.alive) continue;
             if ((e.kind == EK_RESOURCE && e.amount > 0) || (e.isBuilding() && prizeType(e.type) && (e.owner < 0 || e.owner == player))) cand.push_back(e.pos);
         }
-        for (float r : { 28.0f, 40.0f, 52.0f }) for (int k = 0; k < 16; k++) {
+        for (float r : { 16.0f, 24.0f, 32.0f, 42.0f, 52.0f, 62.0f }) for (int k = 0; k < 16; k++) {
             const Vec2 p = home + Vec2(std::cos(k * 0.3927f), std::sin(k * 0.3927f)) * (r * TILE);
             if (p.x > 8 * TILE && p.y > 8 * TILE && p.x < WORLD_W - 8 * TILE && p.y < WORLD_H - 8 * TILE) cand.push_back(p);
         }
@@ -420,27 +425,27 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
         for (Vec2 c : cand) {
             const Vec2 g = g_map.nearestFree(c, 6);
             const float dh = dist(g, home) / TILE, df = dist(g, foe) / TILE;
-            if (dh < 25.0f || dh > 62.0f || df < 40.0f || df < dh * 0.9f) continue;
+            if (dh < 14.0f || dh > 62.0f || df < 40.0f || df < dh * 0.9f) continue;
             if (!S.explored(player, clampi(tileOf(g.x), 0, MAP_W - 1), clampi(tileOf(g.y), 0, MAP_H - 1)) || !g_map.sameGround(d.pos, g)) continue;
             nSeen++;
             bool clash = false;
-            for (int j = 0; j < MAX_X; j++) if (j != slot && xs[j].active && dist(g, xs[j].pos) < 30.0f * TILE) clash = true;
+            for (int j = 0; j < MAX_X; j++) if (j != slot && xs[j].active && dist(g, xs[j].pos) < 16.0f * TILE) clash = true;
             for (auto& l : xLostSites) if (S.time - l.second < 400.0f && dist(g, l.first) < 20.0f * TILE) clash = true;
             if (clash || S.inFallout(g, 6.0f * TILE)) continue;
             int open = 0;   // room to build: free ground within 6 tiles
             for (int j = -6; j <= 6; j++) for (int i = -6; i <= 6; i++) if (g_map.passable(tileOf(g.x) + i, tileOf(g.y) + j)) open++;
-            if (open < 110) continue;   // (of 169)
+            if (open < 42) continue;   // (of 169)
             nOpen++;
             float rich = 0, prize = 0;
-            for (auto& o : S.ents) {
-                if (!o.alive || dist(o.pos, g) > 14.0f * TILE) continue;
+            S.forEachNear(g, 14.0f * TILE, [&](Entity& o) {
+                if (dist(o.pos, g) > 14.0f * TILE) return;
                 if (o.kind == EK_RESOURCE) rich += (float)o.amount;
                 else if (o.isBuilding() && prizeType(o.type) && (o.owner < 0 || o.owner == player)) prize += 5.0f;
-            }
+            });
             const float danger = on2(F2_WARY) ? siteRisk(g) : enemyStrengthNear(g, 18.0f);   // (F2_WARY: ground where earlier structures fell counts too)
             if (danger > 1500.0f) continue;
             nQuiet++;
-            const float score = std::min(rich, 90000.0f) / 5000.0f + prize - dh * 0.3f + df * 0.25f - danger / 150.0f + (open - 110) / 20.0f;
+            const float score = std::min(rich, 90000.0f) / 5000.0f + prize - dh * 0.3f + df * 0.25f - danger / 150.0f + (open - 42) / 20.0f;
             if (score > best) { best = score; out = g; piles = rich >= 15000.0f; any = true; }
         }
         if (!any && aiDebugX()) fprintf(stderr, "[ai%d t=%.0f] no expansion site: %d candidates, %d seen and reachable, %d open, %d quiet\n", player, S.time, (int)cand.size(), nSeen, nOpen, nQuiet);
@@ -481,19 +486,19 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
             nReach++;
             bool bad = false;
             for (int q = 0; q < S.numPlayers && !bad; q++) if (S.players[q].alive && S.enemies(player, q) && dist(g, S.players[q].basePos) < 28.0f * TILE) bad = true;
-            for (int j = 0; j < MAX_X && !bad; j++) if (j != slot && xs[j].active && dist(g, xs[j].pos) < 30.0f * TILE) bad = true;
+            for (int j = 0; j < MAX_X && !bad; j++) if (j != slot && xs[j].active && dist(g, xs[j].pos) < 16.0f * TILE) bad = true;
             for (auto& l : xLostSites) if (S.time - l.second < 400.0f && dist(g, l.first) < 20.0f * TILE) bad = true;
             if (bad || S.inFallout(g, 6.0f * TILE)) continue;
             nFar++;
             int open = 0;   // room to build: free ground within 6 tiles
             for (int j = -6; j <= 6; j++) for (int i = -6; i <= 6; i++) if (g_map.passable(tileOf(g.x) + i, tileOf(g.y) + j)) open++;
-            if (open < 110) continue;   // (of 169)
+            if (open < 42) continue;   // (of 169)
             nOpen++;
             const float risk = siteRisk(g);
             if (risk > 3000.0f) continue;
             nQuiet++;
             float rich = 0;
-            for (auto& o : S.ents) if (o.alive && o.kind == EK_RESOURCE && dist(o.pos, g) <= 14.0f * TILE) rich += (float)o.amount;
+            S.forEachNear(g, 14.0f * TILE, [&](Entity& o) { if (o.kind == EK_RESOURCE && dist(o.pos, g) <= 14.0f * TILE) rich += (float)o.amount; });
             const float ang = std::atan2(g.y - foeHome.y, g.x - foeHome.x);
             float gap = 6.2831853f;
             for (Vec2 b : bases) gap = std::min(gap, std::fabs(std::remainder(ang - std::atan2(b.y - foeHome.y, b.x - foeHome.x), 6.2831853f)));
@@ -506,7 +511,7 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
 
     for (int i = 0; i < slots; i++) {
         Expansion& x = xs[i];
-        const bool forward = spread && i >= 1;   // (a slot's kind is fixed by its number: an expansion that falls is replaced by one of the same kind)
+        bool forward = spread && i >= 1 && (i % 2 == 1);   // (a slot's kind is fixed by its number: an expansion that falls is replaced by one of the same kind)
         if (x.active) {
             const Vec2 xf = x.forward ? (S.players[x.target].basePos - x.pos).norm() : fwd;   // (a forward base faces the enemy it was raised against)
             // the guards: the dead leave the list; idle fighters standing at the place join it, up to the cap
@@ -552,19 +557,19 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
                 }
             }
         }
-        if (!coreReady || threat) continue;   // (no new work while home is short of its core or under attack)
+        if (!coreReady) continue;   // (no new work while home is short of its core or under attack)
         if (!x.active) {
             // the slot's turn: later slots wait for the earlier one to be finished, or lost and resting (not for ever behind one that never finishes)
-            const float startT = spread ? 270.0f + 170.0f * i : (i == 0 ? 270.0f : 480.0f);
-            const float startTm = spread ? 5.0f + 3.0f * i : (i == 0 ? 5.0f : 9.0f);
-            const float needMoney = spread ? 2400.0f + 600.0f * i : 2400.0f;
+            const float startT = 75.0f + 45.0f * i;
+            const float startTm = 1.25f + 0.75f * i;
+            const float needMoney = 1100.0f;
             bool prevOk = true;
             if (i > 0) {
                 const Expansion& q = xs[i - 1];
                 if (!spread) prevOk = q.finished;
                 else if (q.finished) prevOk = true;
-                else if (q.active) prevOk = S.time - q.chosenAt > 240.0f;
-                else prevOk = q.lostAt > -999.0f || S.time > 270.0f + 170.0f * (i - 1) + 240.0f;
+                else if (q.active) prevOk = S.time - q.chosenAt > 60.0f;
+                else prevOk = q.lostAt > -999.0f || S.time > 75.0f + 45.0f * (i - 1) + 60.0f;
             }
             if (!prevOk || S.time - x.lostAt < 150.0f || tm < startTm || S.time < startT || pl.money < needMoney || harvesters < 2 || S.time < x.nextStep) continue;
             Entity* d = idleDozer();
@@ -572,7 +577,7 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
             Vec2 site; bool piles = false; float gapDeg = 0; int target = -1;
             if (forward) {
                 target = foeFor(i);
-                if (target < 0 || !chooseForward(*d, i, target, site, piles, gapDeg)) { x.nextStep = S.time + 20.0f; continue; }
+                if (target < 0 || !chooseForward(*d, i, target, site, piles, gapDeg)) { forward = false; target = -1; if (!chooseSite(*d, i, site, piles)) { x.nextStep = S.time + 20.0f; continue; } }
             } else if (!chooseSite(*d, i, site, piles)) { x.nextStep = S.time + 20.0f; continue; }
             x = Expansion(); x.active = true; x.pos = site; x.chosenAt = S.time; x.piles = piles; x.forward = forward; x.target = target;
             if (aiDebugX()) {
@@ -581,7 +586,9 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
                 else fprintf(stderr, "[ai%d t=%.0f] EXPANSION %d (economic) chosen at %d,%d (%.0f tiles from home, %s)\n", player, S.time, i, tileOf(site.x), tileOf(site.y), dist(site, pl.basePos) / TILE, piles ? "beside supply piles" : "no piles near");
             }
         }
-        if (S.time < x.nextStep) continue;
+        bool siteThreat = false;
+        for (const Entity* u : enemyUnits) if (u->isUnit() && u->ut().role == UR_COMBAT && dist(u->pos, x.pos) < 14.0f * TILE) { siteThreat = true; break; }
+        if (siteThreat || S.time < x.nextStep) continue;
         x.nextStep = S.time + 2.0f;
         const Vec2 xf = x.forward ? (S.players[x.target].basePos - x.pos).norm() : fwd, xside(-xf.y, xf.x);
         struct Step { int role, have, want; Vec2 at; };
@@ -590,28 +597,52 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
             { BR_TURRET,   x.nGun, 1, x.pos + xf * (6.0f * TILE) },
             { BR_BARRACKS, x.nBar, 1, x.pos - xf * (3.0f * TILE) + xside * (4.0f * TILE) },
             { BR_POWER,    x.nPow, 1, x.pos - xf * (7.0f * TILE) },
-            { BR_AATURRET, x.nAA,  1, x.pos - xside * (5.0f * TILE) },
-            { BR_TURRET,   x.nGun, 2, x.pos + xside * (7.0f * TILE) },
-            { BR_FACTORY,  x.nFac, pl.difficulty >= 2 && pl.money > 6000 ? 1 : 0, x.pos - xf * (5.0f * TILE) - xside * (4.0f * TILE) },
+            { BR_AATURRET, x.nAA,  2, x.pos - xside * (5.0f * TILE) },
+            { BR_TURRET,   x.nGun, pl.difficulty >= 2 ? 4 : 2, x.pos + xside * (7.0f * TILE) },
+            { BR_FACTORY,  x.nFac, 1, x.pos - xf * (5.0f * TILE) - xside * (4.0f * TILE) },
         };
         const Step forwardBase[] = {   // (guns and a barracks first: it stands in the enemy's reach)
             { BR_TURRET,   x.nGun, 1, x.pos + xf * (6.0f * TILE) },
             { BR_BARRACKS, x.nBar, 1, x.pos - xf * (3.0f * TILE) + xside * (4.0f * TILE) },
             { BR_POWER,    x.nPow, 1, x.pos - xf * (7.0f * TILE) },
-            { BR_AATURRET, x.nAA,  1, x.pos - xside * (5.0f * TILE) },
-            { BR_TURRET,   x.nGun, 2, x.pos + xside * (7.0f * TILE) },
+            { BR_AATURRET, x.nAA,  2, x.pos - xside * (5.0f * TILE) },
+            { BR_TURRET,   x.nGun, pl.difficulty >= 2 ? 4 : 2, x.pos + xside * (7.0f * TILE) },
             { BR_SUPPLY,   x.nHub, x.piles ? 1 : 0, x.pos },
-            { BR_FACTORY,  x.nFac, pl.difficulty >= 2 && pl.money > 6000 ? 1 : 0, x.pos - xf * (5.0f * TILE) - xside * (4.0f * TILE) },
+            { BR_FACTORY,  x.nFac, 1, x.pos - xf * (5.0f * TILE) - xside * (4.0f * TILE) },
         };
+        bool ordered = false;
         for (const Step& st : (x.forward ? forwardBase : economic)) {
             if (st.have >= st.want) continue;
             const int type = base + st.role;
             if (pl.money < BUILDS[type].cost + 500) break;   // (the next piece in its turn: the army keeps its share of the money)
             if (buildAt(type, x.pos, st.at, 12)) {
+                ordered = true;
                 if (x.firstAt < 0) { x.firstAt = S.time; xFounded++; if (x.forward) xFwdFounded++; }
                 if (aiDebugX()) fprintf(stderr, "[ai%d t=%.0f] EXPANSION %d: %s placed\n", player, S.time, i, BUILDS[type].name);
             }
             break;
+        }
+        if (ordered || !x.finished || pl.money < 1800) continue;
+        if (x.nAir == 0 && S.buildAvailable(player, base + BR_AIRFIELD)) {
+            if (buildAt(base + BR_AIRFIELD, x.pos, x.pos - xf * (6.0f * TILE), 11)) continue;
+        }
+        const int yardType = pl.faction == F_CYBER ? B_C_NAVAL : B_K_NAVAL;
+        const int bunkerType = pl.faction == F_CYBER ? B_C_BUNKER : B_K_BUNKER;
+        const int wallType = pl.faction == F_CYBER ? B_C_WALL : B_K_WALL;
+        if (x.nYard == 0 && S.time >= x.nextShoreTry && S.buildAvailable(player, yardType)) {
+            x.nextShoreTry = S.time + 60.0f;
+            int tx, ty; Entity* d = idleDozer();
+            if (d && S.shoreSite(player, yardType, x.pos, tx, ty)) {
+                Vec2 at = S.buildingCenter(yardType, tx, ty);
+                if (dist(at, x.pos) < 12.0f * TILE && g_map.sameGround(d->pos, g_map.nearestFree(at, 6)) && S.cmdBuild(S.refOf(*d), yardType, tx, ty)) continue;
+            }
+        }
+        if (x.nBunker == 0 && pl.money > 4000 && S.buildAvailable(player, bunkerType)) {
+            if (buildAt(bunkerType, x.pos, x.pos + xf * (8.0f * TILE), 11)) continue;
+        }
+        if (x.nWall < (pl.difficulty >= 2 ? 12 : 6)) {
+            const float angle = x.nWall * 0.65f;
+            buildAt(wallType, x.pos, x.pos + Vec2(std::cos(angle), std::sin(angle)) * (9.0f * TILE), 11);
         }
     }
 }

@@ -514,10 +514,22 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
             if (!g_sim.canPlace(player, buildType, x, y)) continue;
             // Human wall orders may seal a base by choice. The commander must
             // preserve an exit for its builders, haulers and reinforcement waves.
+            if (b.role == BR_WALL) {
+                bool nearExit = false;
+                g_sim.forEachNear(c, 8.0f * TILE, [&](Entity& e) {
+                    if (e.isBuilding() && e.owner == player && e.bt().role == BR_NAVAL && dist(c, g_sim.navalExit(e)) < 4.0f * TILE) nearExit = true;
+                });
+                if (nearExit) continue;
+            }
             if (b.role == BR_WALL && g_map.wouldPlug(x, y, b.w, b.h, true)) continue;   // (strict: a wall closing a one-tile gap between two structures sealed a jeep in for good)
             if (b.role == BR_TURRET || b.role == BR_AATURRET) {
                 for (Vec2 g : gunsAt) if (dist(c, g) < 5.5f * TILE) score += 140.0f;
             }
+            if (b.role != BR_WALL && b.role != BR_FWALL) g_sim.forEachNear(c, 7.0f * TILE, [&](Entity& e) {
+                if (!e.isBuilding() || e.owner != player || e.bt().role == BR_WALL || e.bt().role == BR_FWALL) return;
+                const float d = dist(c, e.pos) / TILE;
+                if (d < 7.0f) score += (7.0f - d) * 14.0f;
+            });
             if (score < bestScore) { bestScore = score; bx = x; by = y; }
         }
         if (bx >= 0 && ring >= 6 && bestScore < ring * TILE) break;  // good enough, stop expanding
@@ -592,6 +604,17 @@ bool AiPlayer::tryBuild(int buildType, Vec2 preferNear, int maxRing) {
     if (!g_sim.buildAvailable(player, buildType)) return false;
     if (!g_sim.canAfford(player, BUILDS[buildType].cost)) return false;
     const bool hell = hellBunker(buildType);
+    const BuildRole role = BUILDS[buildType].role;
+    if (!hell && (role == BR_FACTORY || role == BR_BARRACKS || role == BR_AIRFIELD || role == BR_POWER || role == BR_NUKE || role == BR_UNUKE || role == BR_BUNKER)
+        && dist(preferNear, g_sim.players[player].basePos) < 12.0f * TILE) {
+        Vec2 hubs[MAX_X + 1];
+        int count = 1;
+        hubs[0] = g_sim.players[player].basePos;
+        for (const Expansion& x : xs) if (x.active && x.finished) hubs[count++] = x.pos;
+        const int selected = ((int)(g_sim.time / 8.0f) + buildType) % count;
+        if (selected != 0 && g_map.sameGround(d->pos, hubs[selected]))
+            if (buildAt(buildType, hubs[selected], hubs[selected], maxRing)) return true;
+    }
     std::vector<Vec2> checkedGround;
     auto place = [&](Entity& builder) {
         groundFrom = builder.pos;
@@ -1127,7 +1150,7 @@ void AiPlayer::think() {
     std::vector<Entity*> xHubs, xBarracks, xFactories;   // F2_EXPAND: the expansions' own (kept out of the home base's lists and counts)
     bool expanding = false;
     if (on2(F2_EXPAND)) for (const Expansion& x : xs) if (x.active) expanding = true;
-    if (expanding) for (Expansion& x : xs) { x.nAll = x.nHub = x.nBar = x.nFac = x.nPow = x.nGun = x.nAA = x.cHub = x.cBar = x.cPow = x.cGun = 0; }
+    if (expanding) for (Expansion& x : xs) { x.nAll = x.nHub = x.nBar = x.nFac = x.nPow = x.nGun = x.nAA = x.nAir = x.nYard = x.nWall = x.nBunker = x.cHub = x.cBar = x.cPow = x.cGun = 0; }
     int turrets = 0, aaTurrets = 0, powerPlants = 0, techs = 0, incomes = 0, ramps = 0, antiNukes = 0, bunkers = 0, civics = 0, silos = 0, walls = 0, masts = 0;
     thinkId = ++g_thinkSeq;
     std::fill(ownByType, ownByType + U_COUNT, 0);
@@ -1174,6 +1197,10 @@ void AiPlayer::think() {
                     case BR_POWER: x.nPow++; if (e.constructed) x.cPow++; break;
                     case BR_TURRET: x.nGun++; if (e.constructed) x.cGun++; break;
                     case BR_AATURRET: x.nAA++; break;
+                    case BR_AIRFIELD: x.nAir++; airfields.push_back(&e); break;
+                    case BR_NAVAL: x.nYard++; yards.push_back(&e); break;
+                    case BR_WALL: case BR_FWALL: x.nWall++; break;
+                    case BR_BUNKER: x.nBunker++; break;
                     default: break;
                     }
                     continue;
@@ -1319,6 +1346,7 @@ void AiPlayer::think() {
         if (mainEnemy >= 0) enemyDir = (S.players[mainEnemy].basePos - pl.basePos).norm();
         else enemyDir = (Vec2(WORLD_W / 2, WORLD_H / 2) - pl.basePos).norm();
     }
+    const bool seaEnemy = mainEnemy >= 0 && !g_map.sameGround(g_map.nearestFree(pl.basePos, 8), g_map.nearestFree(S.players[mainEnemy].basePos, 8));
     rally = g_map.nearestFree(pl.basePos + enemyDir * (9 * TILE), 6);
     if (smart) for (auto& f : S.fallouts) if (f.t < f.life - 10.0f && dist(rally, f.pos) < f.r + 2 * TILE) rally = g_map.nearestFree(pl.basePos + enemyDir * (3 * TILE), 6);   // never muster inside radiation
     // the rally must be ground the new units can walk to: a spot that the commander's own wall belt or a site had cut off left every fighter idle in
@@ -1387,9 +1415,9 @@ void AiPlayer::think() {
         for (auto* h : supplyHubs) if (h->constructed && h->queue.empty()) { S.cmdTrain(S.refOf(*h), ubase + 1); break; }
         if (harvesters + queuedHarv < wantHarv) for (auto* h : xHubs) if (h->constructed && h->queue.empty() && harvesters + queuedHarv < wantHarv) { if (S.cmdTrain(S.refOf(*h), ubase + 1)) queuedHarv++; }   // (the home hub's turn comes first; the expansion's hub makes up the rest)
     }
-    int wantDozers = pl.difficulty >= 3 ? 4 : (pl.difficulty == 2 ? 3 : 2);
+    int wantDozers = pl.difficulty >= 3 ? 5 : (pl.difficulty == 2 ? 4 : (pl.difficulty == 1 ? 3 : 2));
     if (on(FEAT_MACRO) && pl.difficulty >= 1) wantDozers += (pl.money > 6000 ? 1 : 0) + (pl.money > 14000 && pl.difficulty >= 2 ? 1 : 0);   // a rich army builds on several fronts at once
-    if (expanding || (on2(F2_EXPAND) && pl.difficulty >= 1 && tm > 4.0f)) wantDozers++;   // (one more to raise the expansion while the home base keeps building)
+    if (expanding && wantDozers < 5) wantDozers++;   // (one more to raise the expansion while the home base keeps building)
     int queuedDozer = 0;
     if (hq) for (int t : hq->queue) if (UNITS[t].role == UR_DOZER && !civicDozerType(t)) queuedDozer++;
     prof.mark("economy");
@@ -1407,10 +1435,10 @@ void AiPlayer::think() {
         if (!outside) for (auto& e : S.ents) if (e.alive && e.isBuilding() && e.owner == player && e.bt().role == BR_BUNKER && !e.unloading && S.garrisonDozers(e) > 0) { S.cmdUnload(S.refOf(e), false, e.pos); break; }
     }
     if (recovering) wantDozers = std::max(wantDozers, 3);
-    if (hq && hq->constructed && dozers + queuedDozer < wantDozers && hq->queue.size() < 2 && (dozers == 0 || pl.money > 2200 || (recovering && pl.money >= UNITS[ubase].cost))) S.cmdTrain(S.refOf(*hq), ubase + 0);
+    if (hq && hq->constructed && dozers + queuedDozer < wantDozers && hq->queue.size() < 2 && (dozers == 0 || pl.money > 1100 || (recovering && pl.money >= UNITS[ubase].cost))) S.cmdTrain(S.refOf(*hq), ubase + 0);
 
     const bool hellEnabled = on2(F2_GHOSTS) && pl.difficulty >= 1;
-    const bool hellBlocked = threat || recovering;
+    const bool hellBlocked = recovering;
     const int hellTarget = hellEnabled ? updateHellReserve(hellBlocked) : 0;
     // This think is synchronous. Expose only spendable cash to ordinary orders, including
     // helpers that issue Sim commands directly; return the held cash before this think exits.
@@ -1454,7 +1482,7 @@ void AiPlayer::think() {
     // ---------- construction (one decision per think, with a reserve for economy; in recovery every free dozer gets the next core piece first)
     if (recovering && !hq) relocateBase();
     if (recovering) recoverBase(dozers, hq != nullptr);
-    if (on2(F2_EXPAND) && pl.difficulty >= 1)   // the second base (and its guards and the answer to a raid on it): only once the home base runs
+    if (on2(F2_EXPAND))   // the second base (and its guards and the answer to a raid on it): only once the home base runs
         expansionOps(tm, !recovering && hq && hq->constructed && hubs > 0 && powerPlants > 0 && !barracks.empty() && !factories.empty(), threat != nullptr, enemyUnits, idleArmy, harvesters);
     // F2_FORTIFY: the ground routes the enemy walks to the base, once the core stands (a new home plans them again at once)
     const bool fortify = on2(F2_FORTIFY) && pl.difficulty >= 1;
@@ -1480,20 +1508,20 @@ void AiPlayer::think() {
         // income structures pay for themselves in well under a minute: a smart commander raises them as soon as it has power and a first army
         if (!built && smart && incomes < style.incomes && tm > style.incomeFrom && powerPlants > 0 && !barracks.empty() && !factories.empty()) built = tryBuild(base + BR_INCOME, pl.basePos - enemyDir * 80);
         // defenses scale with time and difficulty
-        int wantTurrets = std::min(pl.difficulty >= 3 ? 9 : (pl.difficulty == 2 ? 5 : 3), (int)(minutes / (pl.difficulty >= 3 ? 1.5f : (pl.difficulty == 2 ? 2.0f : 3.0f))));
+        int wantTurrets = std::min(pl.difficulty >= 3 ? 16 : (pl.difficulty == 2 ? 10 : (pl.difficulty == 1 ? 5 : 3)), (int)(minutes / (pl.difficulty >= 3 ? 0.8f : (pl.difficulty == 2 ? 1.0f : 1.5f))));
         if (smart) wantTurrets = (int)(wantTurrets * style.def * tu[TU_DEF] + 0.5f);
         // an opponent that hits early (by the opponent model) finds a few guns up before its usual time
         if (opp && opp->firstHit < 480.0f && S.time > opp->firstHit - 100.0f) wantTurrets = std::max(wantTurrets, pl.difficulty >= 2 ? 3 : 2);
         // anti-air follows the enemy's air power (bombers are no joke): batteries go beside the structures most worth protecting
         if (!built && smart && minutes > 3.0f && pl.difficulty >= 1) {
             int airThreat = enemyAir + 2 * enemyAirfields;
-            int wantAA = std::min(7, (airThreat + 1) / 2 + (doctrine == DOC_AIR ? 1 : 0));
+            int wantAA = std::min(12, std::max(pl.difficulty >= 3 ? 6 : (pl.difficulty == 2 ? 4 : 2), (airThreat + 1) / 2 + (doctrine == DOC_AIR ? 1 : 0)));
             if (opp && opp->airPeak > 0.2f && S.time > opp->airAt - 90.0f) wantAA = std::max(wantAA, std::min(6, (int)(opp->airPeak * 9.0f + 0.5f)));   // an air force is coming (as it always does)
             if (aaTurrets < wantAA) {
                 Entity* key = nullptr; int bestCover = 1 << 30;
                 for (auto* b : ownBuildings) {
                     BuildRole r = b->bt().role;
-                    if (!b->constructed || !(r == BR_FACTORY || r == BR_AIRFIELD || r == BR_HQ || r == BR_TECH || r == BR_NUKE || r == BR_SUPPLY || r == BR_INCOME || r == BR_CIVIC || r == BR_UNUKE)) continue;
+                    if (!b->constructed || !(r == BR_FACTORY || r == BR_AIRFIELD || r == BR_HQ || r == BR_TECH || r == BR_NUKE || r == BR_SUPPLY || r == BR_INCOME || r == BR_CIVIC || r == BR_UNUKE || r == BR_BUNKER)) continue;
                     int cover = 0; for (auto* t : ownBuildings) if (t->bt().role == BR_AATURRET && dist(t->pos, b->pos) < 9 * TILE) cover++;
                     if (cover < bestCover || (cover == bestCover && key && dist(b->pos, pl.basePos) < dist(key->pos, pl.basePos))) { bestCover = cover; key = b; }
                 }
@@ -1510,7 +1538,7 @@ void AiPlayer::think() {
             if (built) nextTurretKind++;
         }
         if (!built && techs == 0 && tm > (pl.difficulty >= 2 ? 4.0f : 6.0f) * style.tech && pl.money > 2600) built = tryBuild(base + BR_TECH, pl.basePos);
-        if (!built && airfields.empty() && tm > (pl.difficulty >= 2 ? 6.0f : 9.0f) * style.air && pl.money > 2000) built = tryBuild(base + BR_AIRFIELD, pl.basePos);
+        if (!built && airfields.size() < (seaEnemy ? 2u : 1u) && tm > (seaEnemy ? 2.0f : (pl.difficulty >= 2 ? 6.0f : 9.0f) * style.air) && pl.money > 2000) built = tryBuild(base + BR_AIRFIELD, pl.basePos);
         if (!built && factories.size() < 2 && tm > (pl.brutal() ? 4 : 7) && pl.money > (pl.brutal() ? 3000 : 4500)) built = tryBuild(base + BR_FACTORY, pl.basePos);
         // a smart commander with money piling up spends it on more production and a second airfield for the air doctrine
         if (!built && smart && !on(FEAT_MACRO) && !threat && pl.money > (pl.brutal() ? 4500 : 6500) && minutes > 5) {
@@ -1555,17 +1583,24 @@ void AiPlayer::think() {
         if (!built && incomes < (pl.difficulty >= 3 ? 4 : (pl.difficulty == 2 ? 3 : 2)) && tm > (pl.difficulty >= 2 ? 3.0f : 5.0f) && pl.money > 2200 && powerPlants > 0) built = tryBuild(base + BR_INCOME, pl.basePos - enemyDir * 80);
         if (!built && techs > 0 && ramps < (pl.difficulty >= 3 ? 2 : 1) && pl.difficulty >= 1 && tm > (pl.difficulty >= 3 ? 7.0f : (pl.difficulty == 2 ? 9.0f : 13.0f)) * style.nuke && pl.money > 5300) built = tryBuild(base + BR_NUKE, pl.basePos - enemyDir * 100);
         if (!built && barracks.size() < 2 && tm > 10 && pl.money > 3500) built = tryBuild(base + BR_BARRACKS, pl.basePos);
+        if (!built && pl.difficulty >= 2 && on2(F2_GHOSTS) && !recovering && S.time >= nextHellBuild) {
+            const int type = pl.faction == F_CYBER ? B_C_HELLBUNKER : B_K_HELLBUNKER;
+            const int count = S.countBuildings(player, type);
+            if (count < (pl.difficulty >= 3 ? 5 : 3) && pl.money >= BUILDS[type].cost + 1000 && S.buildAvailable(player, type)) {
+                nextHellBuild = S.time + 12.0f;
+                built = tryBuild(type, pl.basePos);
+            }
+        }
         // creative underground bunkers: placed in flanking corridors, ridges and expansion overlooks far away from the player's bunkers
         int bunkerType = pl.faction == F_CYBER ? B_C_BUNKER : B_K_BUNKER;
-        int wantBunkers = pl.difficulty >= 3 ? 2 : (pl.difficulty >= 2 ? 1 : 0);
-        if (!built && smart && bunkers < wantBunkers && !barracks.empty() && !threat && tm > (pl.difficulty >= 3 ? 9.5f : 12.5f) && pl.money > BUILDS[bunkerType].cost + 2500 && S.time >= nextBunkerTry) {
+        int wantBunkers = pl.difficulty >= 3 ? 5 : (pl.difficulty == 2 ? 3 : (pl.difficulty == 1 ? 1 : 0));
+        if (!built && smart && bunkers < wantBunkers && !barracks.empty() && tm > (pl.difficulty >= 3 ? 9.5f : 12.5f) && pl.money > BUILDS[bunkerType].cost + 2500 && S.time >= nextBunkerTry) {
             nextBunkerTry = S.time + 25.0f;
-            int tx, ty;
-            if (S.buildAvailable(player, bunkerType) && findBunkerSpot(bunkerType, tx, ty)) built = S.cmdBuild(S.refOf(*dz), bunkerType, tx, ty);
+            built = tryBuild(bunkerType, pl.basePos);
         }
         // anti-nuke defences: once the enemy has a nuke ramp (or has launched a warhead) a commander with a tech structure rings its base centre with them. Every one has its
         // own chance at a warhead, so a few overlapping ones stop most of them; the more warheads have been seen, the more of them it builds
-        if (!built && on(FEAT_AEGIS) && pl.difficulty >= 1 && techs > 0 && powerPlants > 0 && !threat) {
+        if (!built && on(FEAT_AEGIS) && pl.difficulty >= 1 && techs > 0 && powerPlants > 0) {
             int wantAN = 0;
             const bool nukesDue = opp && opp->nukeAt < 1500.0f && S.time > opp->nukeAt - 120.0f;   // (its warheads usually start falling about now)
             if (enemyRamps > 0 || nukesSeen > 0 || nukesDue || tm > (pl.difficulty >= 3 ? 10.0f : 15.0f))
@@ -1595,17 +1630,17 @@ void AiPlayer::think() {
         // walls: a thick, unlimited belt around the base. The AI builds one segment per think toward a slowly turning ring, then
         // researches Anti-Rocket so the finished line becomes overlapping point-defence lasers.
         int wallType = pl.faction == F_CYBER ? B_C_WALL : B_K_WALL;
-        int wantWalls = pl.difficulty >= 3 ? 44 : (pl.difficulty == 2 ? 28 : (pl.difficulty == 1 ? 14 : 0));
+        int wantWalls = pl.difficulty >= 3 ? 90 : (pl.difficulty == 2 ? 52 : (pl.difficulty == 1 ? 24 : 0));
         if (tu[TU_WALLS] != 1.0f) wantWalls = (int)(wantWalls * tu[TU_WALLS] + 0.5f);
-        if (!built && smart && walls < wantWalls && minutes > 1.5f && pl.money > 650 && !threat && fortify && !lanes.empty()) built = fortWallsOps();   // (the funnels and chokes first)
-        if (!built && smart && walls + (fortify && !lanes.empty() ? fortWallsPending : 0) < wantWalls && minutes > 1.5f && pl.money > 650 && !threat) {
+        if (!built && smart && walls < wantWalls && minutes > 1.5f && pl.money > 650 && fortify && !lanes.empty()) built = fortWallsOps();   // (the funnels and chokes first)
+        if (!built && smart && walls + (fortify && !lanes.empty() ? fortWallsPending : 0) < wantWalls && minutes > 1.5f && pl.money > 650) {
             float ang = walls * 0.62f + 0.35f;
             float rad = (7.5f + 0.55f * (walls % 14)) * TILE;
             Vec2 spot = pl.basePos + Vec2(std::cos(ang), std::sin(ang) * 0.85f) * rad;
             built = tryBuild(wallType, spot, 12);
         }
         // a Naval Yard on the shore nearest to the base (the ocean behind it, as a rule), once money is piling up (the dozer drives out to it)
-        if (!built && on(FEAT_NAVY) && pl.difficulty >= 1 && yards.empty() && !factories.empty() && powerPlants > 0 && !threat && tm > (pl.difficulty >= 2 ? 7.5f : 10.5f) && pl.money > 5200 && S.time >= nextYardTry && S.countRole(player, BR_NAVAL, false) == 0) {
+        if (!built && on(FEAT_NAVY) && pl.difficulty >= 1 && yards.empty() && !factories.empty() && powerPlants > 0 && tm > (seaEnemy ? 2.5f : (pl.difficulty >= 2 ? 7.5f : 10.5f)) && pl.money > (seaEnemy ? 2500 : 5200) && S.time >= nextYardTry && S.countRole(player, BR_NAVAL, false) == 0) {
             nextYardTry = S.time + 20.0f;
             int yardType = pl.faction == F_CYBER ? B_C_NAVAL : B_K_NAVAL, tx, ty;
             if (S.buildAvailable(player, yardType) && S.shoreSite(player, yardType, pl.basePos, tx, ty)) built = S.cmdBuild(S.refOf(*dz), yardType, tx, ty);
@@ -1752,7 +1787,7 @@ void AiPlayer::think() {
         if ((int)spies.size() + queued < 2)
             for (auto* b : barracks) if (b->constructed && b->queue.empty() && S.cmdTrain(S.refOf(*b), spyType)) break;
     }
-    for (auto* a : airfields) if (a->constructed && a->queue.empty() && pl.money - reserve > 2500 && (int)aircraft.size() < style.airCap) { int t = chooseUnit(BR_AIRFIELD, enemyInf, enemyVeh, enemyAir); if (t >= 0) S.cmdTrain(S.refOf(*a), t); }
+    for (auto* a : airfields) if (a->constructed && a->queue.empty() && pl.money - reserve > 2500 && (int)aircraft.size() < (seaEnemy ? std::max(style.airCap, 16) : style.airCap)) { int t = chooseUnit(BR_AIRFIELD, enemyInf, enemyVeh, enemyAir); if (t >= 0) S.cmdTrain(S.refOf(*a), t); }
     // ships: a yard keeps its slipway busy while there is money to spare - destroyers for the fight on the lake, a few missile cruisers for the shore
     if (on(FEAT_NAVY) && !yards.empty()) {
         int cruiserT = pl.faction == F_CYBER ? U_C_CRUISER : U_K_CRUISER, destroyerT = pl.faction == F_CYBER ? U_C_DESTROYER : U_K_DESTROYER, patrolT = pl.faction == F_CYBER ? U_C_PATROL : U_K_PATROL;
@@ -1769,7 +1804,7 @@ void AiPlayer::think() {
         for (auto* y : yards) for (int q : y->queue) if (q == bsT) battleships++;
         if (pl.difficulty >= 1 && battleships < (pl.difficulty >= 3 ? 2 : 1) && destroyers >= 2 && pl.money - reserve > UNITS[bsT].cost + 4000 && S.unitAvailable(player, bsT))
             for (auto* y : yards) if (y->constructed && y->queue.empty()) { if (S.cmdTrain(S.refOf(*y), bsT)) { queuedShips++; break; } }
-        int fleetCap = 3 + pl.difficulty + (enemyShips > 0 ? 2 : 0) + (pl.money > 9000 ? 1 : 0) + patrols / 2;   // (patrol boats are small: two take one berth)
+        int fleetCap = (seaEnemy ? 8 : 3) + pl.difficulty + (enemyShips > 0 ? 2 : 0) + (pl.money > 9000 ? 1 : 0) + patrols / 2;   // (patrol boats are small: two take one berth)
         if (gambit == 2 && S.time < GAMBIT_SPAN) fleetCap = (int)(fleetCap * 1.4f + 0.5f);   // F2_GAMBIT: a navy emphasis holds a bigger fleet
         for (auto* y : yards) if (y->constructed && y->queue.empty() && (int)fleet.size() + queuedShips < fleetCap && pl.money - reserve > 800) {
             bool rich = pl.money - reserve > 2600;
@@ -1891,7 +1926,7 @@ void AiPlayer::think() {
         if (rawOut) *rawOut = bestRaw;
         return bestPos;
     };
-    float nukeBar = pl.difficulty >= 3 ? 2600.0f : (pl.difficulty == 2 ? 3200.0f : 4000.0f);
+    float nukeBar = pl.difficulty >= 3 ? 2200.0f : (pl.difficulty == 2 ? 2800.0f : 3500.0f);
     if (smart && ramps > 0 && S.nukesReady(player) > 0) {
       if (S.time >= nextNukeLook) {
         nextNukeLook = S.time + 2.0f;
@@ -1903,7 +1938,7 @@ void AiPlayer::think() {
             if (cover > 0 && S.nukesReady(player) >= 2) { S.cmdNuke(player, bestPos); S.cmdNuke(player, bestPos); nukeHoldSince = -1.0f; }
             else if (cover > 0 && ramps >= 2) {
                 if (nukeHoldSince < 0) nukeHoldSince = S.time;                        // start waiting for the second ramp ...
-                if (S.time - nukeHoldSince >= 40.0f) { S.cmdNuke(player, bestPos); nukeHoldSince = -1.0f; }   // ... and go alone if it takes too long
+                if (S.time - nukeHoldSince >= 12.0f) { S.cmdNuke(player, bestPos); nukeHoldSince = -1.0f; }   // ... and go alone if it takes too long
             }
             else { S.cmdNuke(player, bestPos); nukeHoldSince = -1.0f; }
         } else if (cover > 0 && S.nukesReady(player) >= 2 && rawScore >= nukeBar * 1.3f) { S.cmdNuke(player, bestPos); S.cmdNuke(player, bestPos); }   // worth a salvo although the cover costs a warhead
@@ -2043,8 +2078,8 @@ void AiPlayer::think() {
     float waveThreshold = 3200.0f + minutes * 320.0f;
     if (pl.difficulty == 0) waveThreshold *= 1.7f; else if (pl.difficulty == 2) waveThreshold *= 0.85f; else if (pl.difficulty == 3) waveThreshold *= 0.6f;
     waveThreshold = std::min(waveThreshold * style.thr * tu[TU_THR] * (on(FEAT_PERSONA) ? pers().patience : 1.0f), 11000.0f);
-    float firstWaveAt = (pl.difficulty >= 3 ? 165.0f : (pl.difficulty == 2 ? 270.0f : (pl.difficulty == 1 ? 360.0f : 480.0f))) * style.first * tu[TU_FIRST] * (on2(F2_VARY) ? pace : 1.0f) * (cunning() ? opening : 1.0f);
-    if (on2(F2_COMMAND) && pl.difficulty >= 1) waveThreshold = std::min(waveThreshold * (1.0f + 0.12f * failStreak), 12500.0f);   // beaten back: the next wave is heavier
+    float firstWaveAt = (pl.difficulty >= 3 ? 120.0f : (pl.difficulty == 2 ? 180.0f : (pl.difficulty == 1 ? 240.0f : 420.0f))) * style.first * tu[TU_FIRST] * (on2(F2_VARY) ? pace : 1.0f) * (cunning() ? opening : 1.0f);
+    if (on2(F2_COMMAND) && pl.difficulty >= 1) waveThreshold = std::min(waveThreshold * (1.0f + 0.04f * failStreak), 12500.0f);   // beaten back: the next wave is heavier
     updateTemper(armyValue, enemyArmyValue);
     waveThreshold *= temperThreshold();
     if (S.time < surgeUntil) { waveThreshold *= 0.7f; firstWaveAt = 0; }   // its difficulty was just raised: it presses now, with what it has
@@ -2619,6 +2654,23 @@ void AiPlayer::think() {
     }
     prof.mark("artillery");
     if (!threat) prizeRush();
+    if (S.time >= nextBunkerGarrison) {
+        nextBunkerGarrison = S.time + 12.0f;
+        Entity* bunker = nullptr;
+        for (auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.constructed && e.bt().role == BR_BUNKER && S.garrisonInfantry(e) < 4) { bunker = &e; break; }
+        if (bunker) {
+            const Ref target = S.refOf(*bunker);
+            int incoming = S.garrisonInfantry(*bunker);
+            for (auto& e : S.ents) if (e.alive && e.owner == player && e.isUnit() && e.order == O_ENTER && e.targetEnt == target) incoming++;
+            std::vector<Ref> boarding;
+            for (Ref r : idleArmy) {
+                Entity* e = S.get(r);
+                if (incoming + (int)boarding.size() >= 4) break;
+                if (e && e->ut().kind == UK_INF && !xGuard(*e) && !isHellGuard(r) && dist(e->pos, bunker->pos) < 25.0f * TILE && S.canBoard(*e, *bunker) && g_map.sameGround(e->pos, g_map.nearestFree(bunker->pos, 6))) boarding.push_back(r);
+            }
+            if (!boarding.empty()) S.cmdEnter(boarding, target);
+        }
+    }
     if (!threat && !attacking) garrisonStrongholds();
     prof.mark("garrison");
     civilAffairs(army, spies, threat != nullptr, dozers);   // the towns round the lake (FEAT_TOWNS, ai_civil.cpp)

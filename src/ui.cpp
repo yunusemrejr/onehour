@@ -22,6 +22,7 @@ enum { BK_BUILD = 1, BK_TRAIN, BK_SELL, BK_RALLY, BK_POWER, BK_ATTACKMOVE, BK_ST
        BK_HELICALL,     // tech structure: Gunship Call
        BK_BUNKERSCAN,   // a bunker's Satellite Scan
        BK_FINDDESTROY,  // Command Center (human armies): Find and Destroy (id 1: call it off)
+       BK_NUCLEARWAR,   // Command Center: automatic total war
        BK_PROTECT,      // Command Center (human armies): Protect Us (id 1: call it off)
        BK_PLANT,        // the Phantom Jeep: Plant TNT on an enemy structure
        BK_GHOSTSTRIKE,  // the Ghosts: both warheads on one spot
@@ -64,6 +65,7 @@ static const char* kindHotkey(int kind, int id) {
     case BK_BUNKERSCAN: return "O";
     case BK_FINDDESTROY: return "F";
     case BK_PROTECT: return "Y";
+    case BK_NUCLEARWAR: return "Z";
     case BK_PLANT: return "T";
     case BK_GHOSTSTRIKE: return "K";
     case BK_NOSTOPME: return "N";
@@ -93,6 +95,7 @@ static int buttonIcon(int kind, int id, const char* label, Faction f) {
     case BK_FLEET: return ICO_FLEET;
     case BK_HELICALL: return ICO_GUNSHIPS;
     case BK_BUNKERSCAN: return ICO_SATELLITE;
+    case BK_NUCLEARWAR: return id == 1 ? ICO_CANCEL : ICO_NUKE;
     case BK_FINDDESTROY: return id == 1 ? ICO_CANCEL : ICO_HUNT;
     case BK_PROTECT: return id == 1 ? ICO_CANCEL : ICO_PROTECT;
     case BK_PLANT: return ICO_PLANT;
@@ -661,6 +664,8 @@ void Game::buildButtonsRaw() {
             if (role == BR_HQ && b->owner == g_sim.humanPlayer) {
                 if (pl.hunting) add(BK_FINDDESTROY, 1, true, "Call Off the Hunt", "Call Off the Hunt  [F]  Find and Destroy is on: every armed unit of yours is hunting the enemy down. Click to call it off (units finish what they are doing)");
                 else add(BK_FINDDESTROY, 0, true, "Find and Destroy", "Find and Destroy  [F]  Every armed unit you have, everywhere (soldiers, vehicles, aircraft, ships and submarines), goes full battle mode: each goes after the nearest enemy thing it can reach and destroys it, then the next - units, structures, dived submarines and hidden units, which the hunters find as they close in. It goes on until nothing of the enemy is left. Units you send elsewhere rejoin once they are idle");
+                if (pl.nuclearWar) add(BK_NUCLEARWAR, 1, true, "End Nuclear War", "End Nuclear War  [Z]  Stand down automatic Nuclear Warfare.");
+                else add(BK_NUCLEARWAR, 0, true, "Nuclear Warfare", "Nuclear Warfare  [Z]  Engage automatic total war: units hunt enemies, silos, bunkers, Hell bunkers, airfields and Data Center powers attack, and factories and shipyards continuously produce combat units.");
                 if (pl.protecting) add(BK_PROTECT, 1, true, "Stand Down", "Stand Down  [Y]  Protect Us is on: your armed units guard your bases. Click to call it off");
                 else add(BK_PROTECT, 0, true, "Protect Us", "Protect Us  [Y]  Every armed unit you have guards what is yours: they patrol round your structures, dozers and harvesters, a few scout the approaches toward the enemy and come back, and any enemy that comes close is driven off by the nearest defenders, who then return instead of chasing it. Ends Find and Destroy");
             }
@@ -750,9 +755,9 @@ void Game::buildButtonsRaw() {
                      (int)SCANS[pl.faction].duration, (int)BUNKER_SCAN_COOLDOWN);
             add(BK_BUNKERSCAN, 0, g_sim.bunkerScansReady(g_sim.humanPlayer) > 0, "Satellite Scan", tip);
             if (hellBunker(b->type)) {
-                float nw = g_sim.nostopmeCooldownLeft(*b);
-                snprintf(tip, sizeof tip, "nostopme  [N]  One warhead with both Ghost warheads' strength (%d tile blast), landing %.1f s after launch. Nothing can shoot it down. An enemy Bunker from Hell in the blast cuts it to a fifth. Once every %d s%s", (int)(NUKE_RADIUS * std::sqrt(std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f))), HELL_NOSTOPME_FLIGHT, (int)HELL_NOSTOPME_COOLDOWN, nw > 0 ? "  (arming)" : "");
-                add(BK_NOSTOPME, 0, nw == 0 && b->disabledUntil <= g_sim.time, "nostopme", tip);
+                int total = 0, ready = g_sim.nostopmeReadyCount(g_sim.humanPlayer, &total);
+                snprintf(tip, sizeof tip, "nostopme  [N]  One warhead with both Ghost warheads' strength (%d tile blast), landing %.1f s after launch. Nothing can shoot it down. An enemy Bunker from Hell in the blast cuts it to a fifth. Once every %d s (%d of %d ready)", (int)(NUKE_RADIUS * std::sqrt(std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f))), HELL_NOSTOPME_FLIGHT, (int)HELL_NOSTOPME_COOLDOWN, ready, total);
+                add(BK_NOSTOPME, 0, ready > 0, "nostopme", tip);
             }
             for (int u = 0; u < BU_COUNT; u++) {   // this bunker's own upgrades (none of them carries over to another bunker); fitted ones leave the bar
                 const BunkerUpgType& ug = BUNKER_UPGS[u];
@@ -930,7 +935,7 @@ bool Game::launchNuke(Vec2 at) {
         return true;
     }
     if (nostopmeBunker.valid()) {
-        if (!g_sim.cmdNostopme(g_sim.humanPlayer, nostopmeBunker, at)) return false;
+        if (!g_sim.cmdNostopme(g_sim.humanPlayer, g_sim.readyNostopmeBunker(g_sim.humanPlayer, nostopmeBunker), at)) return false;
         addMessage("nostopme launched", rgb(255, 120, 90));
         return true;
     }
@@ -987,13 +992,14 @@ void Game::cmdSelection(int kind, int id) {
     case BK_RELICNUKE: if (g_sim.relicNukesReady(g_sim.humanPlayer) > 0) { cancelModes(); nukeMode = true; nukeRelic = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_SUBNUKE: if (g_sim.subNukesReady(g_sim.humanPlayer) > 0) { cancelModes(); nukeMode = true; nukeSub = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_GHOSTSTRIKE: if (ghostStrikeWait() == 0) { cancelModes(); nukeMode = true; nukeGhost = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
-    case BK_NOSTOPME: { Entity* b = selectedBuilding(); if (b && g_sim.nostopmeCooldownLeft(*b) == 0) { cancelModes(); nukeMode = true; nostopmeBunker = g_sim.refOf(*b); g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break; }
+    case BK_NOSTOPME: { Entity* b = selectedBuilding(); Ref r = g_sim.readyNostopmeBunker(g_sim.humanPlayer, b ? g_sim.refOf(*b) : NOREF); if (r.valid()) { cancelModes(); nukeMode = true; nostopmeBunker = r; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break; }
     case BK_DIVE: g_sim.cmdDive(selection, id == 0); g_audio.play(SND_ORDER, Vec2(), true); break;
     case BK_RELICPAGE: relicPage = id == 1; g_audio.play(SND_CLICK, Vec2(), true); break;
     case BK_NUKEBOMBER: if (g_sim.bombersReady(g_sim.humanPlayer) > 0) { cancelModes(); bomberMode = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_AID: if (g_sim.aidsReady(g_sim.humanPlayer) > 0) { cancelModes(); aidMode = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_HELICALL: if (g_sim.heliCallsReady(g_sim.humanPlayer) > 0) { cancelModes(); heliMode = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_BUNKERSCAN: { Entity* b = selectedBuilding(); if (g_sim.cmdBunkerScan(g_sim.humanPlayer, b ? g_sim.refOf(*b) : NOREF)) g_audio.play(SND_CLICK, Vec2(), true); else g_audio.play(SND_CANT, Vec2(), true); break; }
+    case BK_NUCLEARWAR: g_sim.cmdNuclearWarfare(g_sim.humanPlayer, id == 0); g_audio.play(SND_ORDER, Vec2(), true); break;
     case BK_FINDDESTROY: g_sim.cmdFindDestroy(g_sim.humanPlayer, id == 0); g_audio.play(SND_ORDER, Vec2(), true); break;
     case BK_PROTECT: g_sim.cmdProtect(g_sim.humanPlayer, id == 0); g_audio.play(SND_ORDER, Vec2(), true); break;
     case BK_SCAN: if (g_sim.cmdScan(g_sim.humanPlayer)) g_audio.play(SND_CLICK, Vec2(), true); else g_audio.play(SND_CANT, Vec2(), true); break;
@@ -1218,7 +1224,7 @@ void Game::gameEvent(const SDL_Event& e) {
                 if (areaMode) applyArea(wp, AREA_DEFAULT_R);
                 else if (attackMoveMode && !selection.empty()) { g_sim.cmdMove(selection, wp, true); attackMoveMode = false; }
                 else if (powerMode) { if (g_sim.cmdPower(g_sim.humanPlayer, wp, forceFireKey())) { powerMode = false; forceLatch = false; } }
-                else if (nukeMode) { if (launchNuke(wp)) { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } }
+                else if (nukeMode) { if (launchNuke(wp)) { Ref next = nostopmeBunker.valid() ? g_sim.readyNostopmeBunker(g_sim.humanPlayer, NOREF) : rainBunker.valid() ? g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, NOREF) : NOREF; if (next.valid()) { if (nostopmeBunker.valid()) nostopmeBunker = next; else rainBunker = next; } else { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } } }
                 else if (dropoffMode) { for (auto r : selection) { Entity* o = g_sim.get(r); if (o && !o->passengers.empty()) g_sim.cmdUnload(r, true, wp); } dropoffMode = false; }
                 else if (dropMode) { if (tankBunker.valid() ? g_sim.cmdTankDrop(g_sim.readyBunker(g_sim.humanPlayer, BU_TANKS, tankBunker), wp) : paraBunker.valid() ? g_sim.cmdBunkerPara(g_sim.readyBunker(g_sim.humanPlayer, BU_PARA, paraBunker), wp) : g_sim.cmdParadrop(g_sim.humanPlayer, wp)) { dropMode = false; paraBunker = NOREF; tankBunker = NOREF; } else g_audio.play(SND_CANT, Vec2(), true); }
                 else if (strikeMode) { if (g_sim.cmdPhoneStrike(g_sim.humanPlayer, wp)) strikeMode = false; else g_audio.play(SND_CANT, Vec2(), true); }
@@ -1254,7 +1260,7 @@ void Game::gameEvent(const SDL_Event& e) {
                 return;
             }
             if (powerMode) { if (g_sim.cmdPower(g_sim.humanPlayer, w, forceFireKey())) { powerMode = false; forceLatch = false; } else g_audio.play(SND_CANT, Vec2(), true); return; }
-            if (nukeMode) { if (!launchNuke(w)) g_audio.play(SND_CANT, Vec2(), true); nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; return; }
+            if (nukeMode) { if (launchNuke(w)) { Ref next = nostopmeBunker.valid() ? g_sim.readyNostopmeBunker(g_sim.humanPlayer, NOREF) : rainBunker.valid() ? g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, NOREF) : NOREF; if (next.valid()) { if (nostopmeBunker.valid()) nostopmeBunker = next; else rainBunker = next; } else { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } } else g_audio.play(SND_CANT, Vec2(), true); return; }
             if (dropMode) { if (tankBunker.valid() ? g_sim.cmdTankDrop(g_sim.readyBunker(g_sim.humanPlayer, BU_TANKS, tankBunker), w) : paraBunker.valid() ? g_sim.cmdBunkerPara(g_sim.readyBunker(g_sim.humanPlayer, BU_PARA, paraBunker), w) : g_sim.cmdParadrop(g_sim.humanPlayer, w)) { dropMode = false; paraBunker = NOREF; tankBunker = NOREF; } else g_audio.play(SND_CANT, Vec2(), true); return; }
             if (strikeMode) { if (g_sim.cmdPhoneStrike(g_sim.humanPlayer, w)) strikeMode = false; else g_audio.play(SND_CANT, Vec2(), true); return; }
             if (fleetMode) { if (g_sim.cmdFleetCall(g_sim.humanPlayer, w)) fleetMode = false; else g_audio.play(SND_CANT, Vec2(), true); return; }
@@ -2349,7 +2355,7 @@ void Game::renderWorld() {
     Vec2 camSaved = cam;
     {
         float amp = 0; Vec2 centre = cam + Vec2(SCREEN_W * 0.5f, VIEW_H * 0.5f);
-        for (auto& f : g_sim.fx) if (f.type == FX_EXPLODE && f.size >= 26 && f.t < 0.3f) amp = std::max(amp, (f.size / 60.0f) * (1 - f.t / 0.3f) * clampf(1.4f - dist(f.a, centre) / 900.0f, 0, 1));
+        for (auto& f : g_sim.fx) if (f.type == FX_EXPLODE && f.size >= 26 && f.t < 0.65f) amp = std::max(amp, (f.size / 50.0f) * (1 - f.t / 0.65f) * clampf(1.4f - dist(f.a, centre) / 900.0f, 0, 1));
         if (amp > 0 && !paused) cam += Vec2(std::sin(wallTime * 93.0f), std::cos(wallTime * 77.0f)) * (amp * 5.0f);
     }
     // terrain
@@ -2743,12 +2749,14 @@ void Game::renderWorld() {
         if (smokeFill > budget) smokeCut = std::min(110.0f, smokeCut + 5.0f + 20.0f * (float)std::min(1.0, smokeFill / budget - 1.0));
         else if (smokeFill < budget * 0.7) smokeCut = std::max(0.0f, smokeCut - 2.0f);
     }
+    for (const auto& f : g_sim.fx) if (f.type == FX_EXPLODE && f.size >= 26 && f.t < 0.4f) { Vec2 q = worldToScreen(f.a); g.addBloom(q.x, q.y, f.size * 1.5f, rgb(255, 150, 70), (u8)(140 * clampf(1 - f.t / 0.4f, 0, 1))); }
     drawNukes(); rp.mark("nukes");
     g.beginAdd();
     for (auto* e : air) drawEntity(*e);
     g.flushAdd();
     rp.mark("air");
     drawAirlifts(); rp.mark("airlifts");
+    g.flushBloom();
     if (!(skipL & 64)) drawShroud();
     drawSonar();
     const int human = g_sim.humanPlayer, humanTeam = g_sim.players[human].team;
@@ -2947,6 +2955,16 @@ void Game::renderHud() {
     Player& pl = g_sim.players[g_sim.humanPlayer];
     Color base = hudBase(pl.faction), accent = hudAccent(pl.faction);
     int hy = SCREEN_H - HUD_H;
+    if (pl.nuclearWar) {
+        const float pulse = 0.5f + 0.5f * std::sin(wallTime * 3.0f);
+        Color edge = rgb(180, 12, 30, (int)(24 + 28 * pulse));
+        g.fill(0, 20, SCREEN_W, 5, edge); g.fill(0, 20, 5, VIEW_H - 20, edge);
+        g.fill(SCREEN_W - 5, 20, 5, VIEW_H - 20, edge); g.fill(0, VIEW_H - 5, SCREEN_W, 5, edge);
+        const char* title = "NUCLEAR WARFARE ENGAGED"; int w = g.textW(title) + 24;
+        g.fill(SCREEN_W / 2 - w / 2, 23, w, 19, rgb(55, 4, 12, 220));
+        g.box(SCREEN_W / 2 - w / 2, 23, w, 19, rgb(220, 45, 55, (int)(150 + 90 * pulse)));
+        g.text(SCREEN_W / 2 - g.textW(title) / 2, 29, title, rgb(255, 216, 210));
+    }
     // ---- top bar
     g.fill(0, 0, SCREEN_W, 20, rgb(8, 10, 14, 190));
     char buf[128];
@@ -3299,7 +3317,7 @@ void Game::renderHud() {
         }
         if (b.kind == BK_GHOSTSTRIKE || b.kind == BK_NOSTOPME) {   // the two Ghost-side warheads: mm:ss while they reload, READY when armed
             Entity* hb = b.kind == BK_NOSTOPME ? selectedBuilding() : nullptr;
-            float rem = b.kind == BK_NOSTOPME ? (hb ? g_sim.nostopmeCooldownLeft(*hb) : 0) : ghostStrikeWait();
+            float rem = b.kind == BK_NOSTOPME ? (g_sim.nostopmeReadyCount(g_sim.humanPlayer) > 0 ? 0 : (hb ? g_sim.nostopmeCooldownLeft(*hb) : 0)) : ghostStrikeWait();
             if (rem > 0) { snprintf(buf, sizeof buf, "%d:%02d", (int)rem / 60, (int)rem % 60); g.text(tx, b.y + sy, buf, hudDim()); }
             else g.text(tx, b.y + sy, "READY", accent);
         }
@@ -3483,11 +3501,13 @@ void Game::drawNukes() {
         // warning zone
         float pulse = 0.5f + 0.5f * std::sin(wallTime * (n.super ? 16.0f : 9.0f));
         float nr = Sim::nukeRadius(n);
+        const bool hell = n.nostopme;
         const bool sv = n.deep;   // an Underground Nuke: everything about it is silver
         const bool su = n.super;  // an island Super Nuke: magenta-white, and the whole of its huge circle flashes
         const bool hy = n.hydra;  // one of a Hydra's warheads: the relic silos' green-white
         g.discFill(tgt.x, tgt.y, nr, su ? rgb(255, 70, 190, (int)(16 + 26 * pulse)) : sv ? rgb(196, 202, 212, (int)(18 + 22 * pulse)) : hy ? rgb(90, 255, 150, (int)(18 + 24 * pulse)) : rgb(255, 60, 40, (int)(20 + 26 * pulse)));
         g.dashedCircle(tgt.x, tgt.y, nr, su ? rgb(255, 120, 210) : sv ? rgb(220, 224, 232) : hy ? RELIC_GLOW : rgb(255, 90, 60), wallTime * 30.0f);
+        if (hell) { g.dashedCircle(tgt.x, tgt.y, nr * (0.65f + 0.35f * pulse), rgb(255, 30, 45), -wallTime * 45.0f); g.addBloom(tgt.x, tgt.y, 45 + 35 * pulse, rgb(255, 25, 20), (u8)(80 + 70 * pulse)); }
         if (su) g.dashedCircle(tgt.x, tgt.y, nr * 0.35f, rgb(255, 200, 240), -wallTime * 40.0f);   // (its lethal core)
         if (su && !n.broken && dist(Vec2(SCREEN_W * 0.5f, VIEW_H * 0.5f), tgt) < nr) {   // the view is inside the huge circle (its rim is off screen): say so plainly
             Color edge = rgb(255, 70, 190, (int)(70 + 90 * pulse));
@@ -3497,13 +3517,14 @@ void Game::drawNukes() {
         }
         char buf[48]; snprintf(buf, sizeof buf, "%s %ds", n.broken ? "SHOT DOWN: PIECES" : (su ? "SUPER NUKE" : sv ? "UNDERGROUND NUKE" : hy ? "HYDRA" : n.rain ? "RAIN NUKE" : (n.scale < 1.0f ? "MINI NUKE" : "NUKE")), (int)std::ceil(Sim::flightOf(n) - std::max(0.0f, n.t)));
         g.text((int)(tgt.x - g.textW(buf) / 2), (int)(tgt.y - 6), buf, n.broken ? rgb(255, 214, 140) : rgb(255, 230, 200));
+        if (hell && k > 0.9f) { float flash = (k - 0.9f) * 10.0f; g.discFill(tgt.x, tgt.y, nr * flash, rgb(255, 45, 20, (int)(60 * flash))); g.addBloom(tgt.x, tgt.y, nr * flash, rgb(255, 90, 25), (u8)(160 * flash)); }
         if (n.broken) continue;   // (the missile is gone: its pieces are drawn with the anti-nuke shots)
         // The two Ghost Strike payloads are distinct from ordinary warheads. Do not draw their origin without a sighting.
         const bool hideLaunch = hideGhostNukeLaunch(n);
         Vec2 w0 = nukeDrawPos(n, n.t, hideLaunch), w1 = nukeDrawPos(n, n.t + 0.012f * Sim::flightOf(n), hideLaunch);
         Vec2 m = worldToScreen(w0), dir = (w1 - w0).norm();
         float ang = std::atan2(dir.y, dir.x);
-        const float S = su ? 2.0f : sv ? 1.7f : 1.3f;
+        const float S = hell ? 2.2f : su ? 2.0f : sv ? 1.7f : 1.3f;
         bool cyberArmy = g_sim.players[n.owner < 0 ? 0 : n.owner].faction == F_CYBER;
         const Sprite& body = cyberArmy ? g.fxs.missile : g.fxs.missileK;
         const Color hot = su ? rgb(255, 236, 250) : sv ? rgb(236, 240, 248) : hy ? rgb(226, 255, 236) : rgb(255, 244, 214), warm = su ? rgb(255, 120, 210) : sv ? rgb(196, 204, 218) : hy ? RELIC_GLOW : rgb(255, 190, 120);
@@ -3518,7 +3539,9 @@ void Game::drawNukes() {
             Vec2 fp = tail - dir * (j * 15.0f * S);
             g.draw(g.fxs.flame[(fr + j * 2) % 6], fp.x, fp.y, ang - 1.5708f, (1.9f - 0.35f * j) * S, j == 0 ? hot : warm, (u8)(245 - 55 * j));
         }
-        g.glowAdd(tail.x, tail.y, 52 * S, glowA);
+        g.glowAdd(tail.x, tail.y, 52 * S, hell ? Color{255, 30, 15, 220} : glowA);
+        g.addBloom(m.x, m.y, 35 * S, hell ? rgb(255, 70, 20) : warm, hell ? 210 : 135);
+        if (hell) { g.addBloom(tail.x, tail.y, 60 * S, rgb(255, 110, 20), 200); g.glowAdd(tail.x - dir.x * 25, tail.y - dir.y * 25, 60 * S, Color{255, 55, 10, 180}); }
         g.glowAdd(tail.x - dir.x * 6, tail.y - dir.y * 6, 22 * S, Color{hot.r, hot.g, hot.b, 210});
         g.draw(body, m.x, m.y, ang, S, su ? rgb(255, 196, 236) : sv ? UNUKE_GLOW : rgb(255, 255, 255));
         if (sv) g.glowAdd(m.x, m.y, 30 * S, Color{214, 220, 232, 70});   // the polished casing catches the light

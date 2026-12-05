@@ -64,10 +64,11 @@ bool Sim::cmdNostopme(int player, Ref bunker, Vec2 at) {
     b->nostopmeReadyAt = time + HELL_NOSTOPME_COOLDOWN;
     Nuke n;
     n.from = b->pos; n.pos = at; n.owner = player; n.t = 0;
-    n.scale = std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f);   // the Ghosts' larger warhead radius
-    n.dmgMul = SUB_NUKE_DAMAGE * 2.0f + 5.0f;                             // ... and both their damage factors added (1.0 base * dmgMul)
+    n.scale = std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f;   // the Ghosts' larger warhead radius
+    n.dmgMul = (SUB_NUKE_DAMAGE * 2.0f + 5.0f) * 2.1f;                             // ... and both their damage factors added (1.0 base * dmgMul)
     n.flight = HELL_NOSTOPME_FLIGHT;
     n.uninterceptable = true;
+    n.hellLaunch = true;
     n.nostopme = true;
     nukes.push_back(n);
     emit(EV_SOUND, -1, SND_ROCKET, b->pos);
@@ -84,4 +85,29 @@ float Sim::nostopmeCooldownLeft(const Entity& bunker) const {
     if (!bunker.alive || !bunker.isBuilding() || !hellBunker(bunker.type)) return -1.0f;
     if (!bunker.hellGarrisoned) return HELL_NOSTOPME_FIRST;   // (finished this tick: its deadline is set on the next update)
     return std::max(0.0f, bunker.nostopmeReadyAt - time);
+}
+
+static bool nostopmeReady(const Sim& sim, const Entity& b, int player) {
+    return b.alive && b.isBuilding() && b.constructed && b.owner == player &&
+           hellBunker(b.type) && b.disabledUntil <= sim.time && sim.nostopmeCooldownLeft(b) == 0;
+}
+
+int Sim::nostopmeReadyCount(int player, int* totalOut) const {
+    int ready = 0, total = 0;
+    if (player < 0 || player >= numPlayers) { if (totalOut) *totalOut = 0; return 0; }
+    for (const auto& b : ents) {
+        if (!b.alive || !b.isBuilding() || !b.constructed || b.owner != player || !hellBunker(b.type)) continue;
+        ++total;
+        if (nostopmeReady(*this, b, player)) ++ready;
+    }
+    if (totalOut) *totalOut = total;
+    return ready;
+}
+
+Ref Sim::readyNostopmeBunker(int player, Ref prefer) const {
+    if (player < 0 || player >= numPlayers) return NOREF;
+    const Entity* b = get(prefer);
+    if (b && nostopmeReady(*this, *b, player)) return prefer;
+    for (const auto& e : ents) if (nostopmeReady(*this, e, player)) return refOf(e);
+    return NOREF;
 }

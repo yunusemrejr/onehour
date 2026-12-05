@@ -161,15 +161,15 @@ void Game::collectLamps(float night) {
         out.push_back(Lamp{ sx, sy, len, c.r / 255.0f * k, c.g / 255.0f * k, c.b / 255.0f * k, ang, 1 });
     };
     // 1. the fighting: blasts, muzzle flashes, beams, the nuclear fireball (these light the ground at any hour the ambient leaves room for)
-    const float dark = clampf(0.25f + night, 0.0f, 1.0f);
+    const float dark = clampf(0.48f + night, 0.0f, 1.0f);
     for (const Fx& f : g_sim.fx) {
         if (f.t < 0) continue;
         const float k = f.t / std::max(0.01f, f.life);
         const Vec2 s = worldToScreen(f.a);
         switch (f.type) {
-        case FX_EXPLODE: lamp(s.x, s.y, f.size * 6.5f * (0.6f + 0.4f * std::sqrt(k)), Color{255, 140, 60, 255}, 1.05f * (1 - k) * (1 - k) * dark); break;
-        case FX_FLASH: lamp(s.x, s.y, f.size * 9.0f, f.color, 0.95f * (1 - k) * dark); break;
-        case FX_BEAM: case FX_RAIL: { const Vec2 b = worldToScreen(f.b); lamp(b.x, b.y, 46.0f, f.color, 0.8f * (1 - k) * dark); lamp(s.x, s.y, 30.0f, f.color, 0.5f * (1 - k) * dark); break; }
+        case FX_EXPLODE: lamp(s.x, s.y, f.size * 6.5f * (0.6f + 0.4f * std::sqrt(k)), Color{255, 140, 60, 255}, 1.35f * (1 - k) * (1 - k) * dark); break;
+        case FX_FLASH: lamp(s.x, s.y, f.size * 9.0f, f.color, 1.15f * (1 - k) * dark); break;
+        case FX_BEAM: case FX_RAIL: { const Vec2 b = worldToScreen(f.b); lamp(b.x, b.y, 58.0f, f.color, 1.0f * (1 - k) * dark); lamp(s.x, s.y, 36.0f, f.color, 0.65f * (1 - k) * dark); const Vec2 mid = (s + b) * 0.5f; lamp(mid.x, mid.y, 45.0f, f.color, 0.5f * (1 - k) * dark); break; }
         case FX_ARC: { const Vec2 b = worldToScreen(f.b); lamp(b.x, b.y, 36.0f, f.color, 0.6f * (1 - k) * dark); break; }
         case FX_MUSHROOM: lamp(s.x, s.y, 520.0f * (0.5f + 0.5f * std::sqrt(k)), Color{255, 190, 120, 255}, 1.6f * (1 - k) * (1 - k)); break;
         default: break;
@@ -190,7 +190,8 @@ void Game::collectLamps(float night) {
         if (!g_sim.explored(g_sim.humanPlayer, c.tx, c.ty)) continue;   // (a fire nobody has mapped gives nothing away)
         const Vec2 s = worldToScreen(Vec2((c.tx + 0.5f) * TILE, (c.ty + 0.5f) * TILE));
         const float fl = 0.80f + 0.12f * std::sin(wallTime * 9.0f + c.tx * 1.3f) + 0.08f * std::sin(wallTime * 21.0f + c.ty * 2.1f);
-        lamp(s.x, s.y, TILE * 3.4f, Color{255, 132, 52, 255}, c.heat * fl * (0.35f + 0.85f * dark));
+        lamp(s.x, s.y, TILE * 3.8f, Color{255, 132, 52, 255}, c.heat * fl * (0.45f + 0.85f * dark));
+        g.addBloom(s.x, s.y, TILE * 1.3f, rgb(255, 105, 30), (u8)(80 * clampf(c.heat * fl, 0, 1)));
     }
     // 3. burning structures
     for (const Entity& e : g_sim.ents) {
@@ -263,7 +264,7 @@ void Game::drawLightBuffer() {
         a = rgb((int)(a.r + (215 - a.r) * k), (int)(a.g + (222 - a.g) * k), (int)(a.b + (255 - a.b) * k));
     }
     const bool cpu = g.softwareRenderer;
-    if (cpu && a.r >= 250 && a.g >= 250 && a.b >= 250) return;   // (full daylight on the CPU renderer: no clouds, nothing to light)
+    if (cpu && a.r >= 250 && a.g >= 250 && a.b >= 250 && g_sim.fx.empty() && g_sim.fires.empty() && g_sim.projs.empty()) return;   // (full daylight on the CPU renderer: no clouds, nothing to light)
     const int W = std::max(64, SCREEN_W / 2), H = std::max(32, VIEW_H / 2);
     if (!L.buf || L.w != W || L.h != H || L.cpu != cpu) {
         if (L.buf) SDL_DestroyTexture(L.buf);
