@@ -3301,6 +3301,7 @@ void Game::renderHud() {
                 if (bt.role != BR_BUNKER && bt.role != BR_ANTINUKE) {   // the description, word-wrapped to the room there is (two lines unless the row below is taken)
                     int maxW = (e->queue.empty() ? INFO_W - 96 : (INFO_W - 96) / 2);
                     std::vector<std::string> dl = wrapTip(g, bt.desc, maxW);
+                    if (bt.role == BR_HQ) { const std::string d = bt.desc; dl = { d.substr(0, d.find('.') + 1) }; }   // one line: its first sentence, whole
                     bool twoLines = !(bt.role == BR_TECH || bt.role == BR_NAVAL || bt.role == BR_HQ) && e->queue.empty();
                     for (size_t li = 0; li < dl.size() && li < (twoLines ? 2u : 1u); li++) {
                         std::string ln = dl[li];

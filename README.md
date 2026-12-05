@@ -19,7 +19,7 @@ under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of
 - **Silo**: Trident (`K`, three warheads) and Ballistic Salvo (`B`, five conventional missiles). **Satellite** (`O`) on a long cooldown. A small, slow income.
 - **Recruit** (`R`): barracks infantry and jeeps at half speed and 1.3x price.
 - **Emergency mode** (`M`): a steel dome closes over the compound, halves damage and repairs it from a reserve. Silo, satellite, infantry and jeeps wait until it opens. Standard mode repairs very slowly.
-- **Computer armies** (Normal and up) found more Command Centers, raise walls, clear forest with the Waymaker, land colonies on islands, raid beside their main attacks, and change pace when you raise their difficulty mid-match.
+- **Computer armies** (Normal and up) found more Command Centers, clear forest with the Waymaker and land colonies on islands. **Hard and Brutal** wall their bases and outlying Command Centers into compounds with a gate on each side, give those walls their own dozers, raid beside their main attacks, and change pace when you raise their difficulty mid-match.
 
 ## The Cunning update: computer armies that are harder to read
 Normal and up (`F2_CUNNING`, `src/ai_cunning.cpp`).

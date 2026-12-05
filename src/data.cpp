@@ -223,7 +223,7 @@ const UnitType UNITS[U_COUNT] = {
 
 const BuildType BUILDS[B_COUNT] = {
     // name, key, faction, role, hp, cost, time, w, h, power, sight, weapon, requires, desc
-    { "Command Core",    "C", F_CYBER, BR_HQ,      120000, 6000, 60, 6, 6, 0,  14, -1, -1,        "The heart of the army and by far the hardest building to break or take. It guards itself with anti-aircraft, anti-tank, anti-infantry and anti-ship guns, snipers in its towers and its own warhead interceptors, and can shut a steel dome over itself. Trains Fabricators, and soldiers and jeeps at a higher price. Fires a Trident and a missile salvo and flies a satellite pass. Up to 5" },
+    { "Command Core",    "C", F_CYBER, BR_HQ,      120000, 6000, 60, 6, 6, 0,  14, -1, -1,        "The army's heart. It is by far the hardest building to break or take. It guards itself with anti-aircraft, anti-tank, anti-infantry and anti-ship guns, snipers in its towers and its own warhead interceptors, and can shut a steel dome over itself. Trains Fabricators, and soldiers and jeeps at a higher price. Fires a Trident and a missile salvo and flies a satellite pass. Up to 5" },
     { "Fusion Reactor",  "P", F_CYBER, BR_POWER,    1200, 800,  12, 3, 2, 10, 7,  -1, -1,        "Provides 10 power" },
     { "Supply Hub",      "S", F_CYBER, BR_SUPPLY,   2400, 1500, 18, 3, 3, -1, 7,  -1, -1,        "Receives supplies, builds E-Haulers" },
     { "Barracks",        "B", F_CYBER, BR_BARRACKS, 2000, 500,  12, 3, 2, -1, 7,  -1, -1,        "Trains infantry" },
@@ -235,7 +235,7 @@ const BuildType BUILDS[B_COUNT] = {
     { "Bitcoin Datacenter","M", F_CYBER, BR_INCOME,  1600, 1600, 22, 3, 2, -5, 7, -1, B_C_POWER, "Mines $450 every 5s (max 4), half rate on low power" },
     { "Nuke Ramp",       "K", F_CYBER, BR_NUKE,     2600, 8000, 60, 3, 3, -6, 8, -1, B_C_TECH,  "A nuke every 10 min per ramp (key K): huge blast, mushroom cloud, fallout" },
 
-    { "Command Post",    "C", F_CLANKER, BR_HQ,      125000, 6000, 60, 6, 6, 0,  14, -1, -1,        "The heart of the army and by far the hardest building to break or take. It guards itself with anti-aircraft, anti-tank, anti-infantry and anti-ship guns, snipers in its towers and its own warhead interceptors, and can shut a steel dome over itself. Trains Dozers, and soldiers and jeeps at a higher price. Fires a Trident and a missile salvo and flies a satellite pass. Up to 5" },
+    { "Command Post",    "C", F_CLANKER, BR_HQ,      125000, 6000, 60, 6, 6, 0,  14, -1, -1,        "The army's heart. It is by far the hardest building to break or take. It guards itself with anti-aircraft, anti-tank, anti-infantry and anti-ship guns, snipers in its towers and its own warhead interceptors, and can shut a steel dome over itself. Trains Dozers, and soldiers and jeeps at a higher price. Fires a Trident and a missile salvo and flies a satellite pass. Up to 5" },
     { "Diesel Generator","P", F_CLANKER, BR_POWER,    1300, 800,  12, 3, 2, 10, 7,  -1, -1,        "Provides 10 power" },
     { "Supply Depot",    "S", F_CLANKER, BR_SUPPLY,   2600, 1500, 18, 3, 3, -1, 7,  -1, -1,        "Receives supplies, builds Supply Trucks" },
     { "Barracks",        "B", F_CLANKER, BR_BARRACKS, 2200, 500,  12, 3, 2, -1, 7,  -1, -1,        "Trains infantry" },

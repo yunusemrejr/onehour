@@ -175,7 +175,8 @@ bool AiPlayer::layWaymaker(Ref dozer, int tx, int ty, int reserve) {
     return true;
 }
 
-bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing) {
+// Clears timber and rock off the best footprint near 'near' that only they spoil; 'site' is that footprint's centre
+bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site) {
     Sim& S = g_sim;
     if (S.time < nextWaymaker) return false;
     const Entity* d = S.get(dozer);
@@ -183,6 +184,7 @@ bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing) {
     const BuildType& b = BUILDS[type];
     const int bx = tileOf(near.x) - b.w / 2, by = tileOf(near.y) - b.h / 2;
     int best = 1e9, wx = -1, wy = -1;
+    Vec2 chosen;
     // Consider a whole footprint plus its production apron before spending on any part of it.
     for (int dy = -maxRing; dy <= maxRing; dy += 2) for (int dx = -maxRing; dx <= maxRing; dx += 2) {
         const int x = bx + dx, y = by + dy;
@@ -205,9 +207,11 @@ bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing) {
                 if (inMap(xx, yy) && (!g_map.terrainPassable(xx, yy)) && xx <= x+b.w && yy <= y+b.h+1) ++cut;
             if (cut > bestPatch && S.waymakerFits(player, i, j, 3, 3)) { bestPatch = cut; px = i; py = j; }
         }
-        if (bestPatch) { best = score; wx = px; wy = py; }
+        if (bestPatch) { best = score; wx = px; wy = py; chosen = c; }
     }
-    return wx >= 0 && layWaymaker(dozer, wx, wy, BUILDS[type].cost + 1500);
+    if (wx < 0 || !layWaymaker(dozer, wx, wy, 0)) return false;
+    site = chosen;
+    return true;
 }
 
 void AiPlayer::empireTrim() {

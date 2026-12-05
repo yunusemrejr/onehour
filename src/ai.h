@@ -312,6 +312,13 @@ struct AiPlayer {
     // ---- F2_EMPIRE: independent clocks so a stalled project never blocks the main army
     Rng empireRng{ 1 };
     float nextHqTry = 0;               // the next look for a Command Center site
+    // The Command Center being founded: its dozer stays on the job from the choice of site until the structure stands or falls
+    struct HqProject { Ref dozer, site; Vec2 want; bool chosen = false; float giveUpAt = 0; } hqProject;
+    // A walled compound: its bounds (tiles) and, per side (top, right, bottom, left), the first of the four tiles of that side's gate (NO_GATE: none)
+    static constexpr int NO_GATE = -100;
+    struct Enclosure { int lx, ly, rx, ry, gate[4]; };
+    std::vector<Enclosure> enclosures;
+    std::vector<Ref> wallCrew;         // the dozers that do nothing but raise the enclosures
     float nextEmpireHq = 0, nextHqPower = 0, nextEmpireWall = 0, nextWaymaker = 0, nextIsland = 0, nextEmpireRaid = 0, nextEmpireProduction = 0;
     float promotedAt = -1000;
     struct HqWatch { Ref hq; float dangerAt; };
@@ -336,6 +343,8 @@ struct AiPlayer {
     float empireRaidUntil = 0;
     bool empire() const { return on2(F2_EMPIRE) && g_sim.players[player].difficulty >= 1; }
     bool islandReserved(Ref r) const { return island.active && (r == island.dozer || r == island.lifter); }
+    bool dozerReserved(Ref r) const { return islandReserved(r) || r == hqProject.dozer || std::find(wallCrew.begin(), wallCrew.end(), r) != wallCrew.end(); }
+    int wallCrewSize() const;
     bool inEmpireRaid(Ref r) const { return std::find(empireRaid.begin(), empireRaid.end(), r) != empireRaid.end(); }
     void promoteEmpire(int difficulty);
     void empireOps(bool threatened, int enemyInf, int enemyVeh, int enemyAir);
@@ -344,9 +353,13 @@ struct AiPlayer {
     void empireProduction(int enemyInf, int enemyVeh, int enemyAir);
     void islandOps();
     void empireRaidOps(const std::vector<Ref>& idleArmy, bool threatened);
-    void empireWalls();
-    bool empireBuildAt(Ref dozer, int type, Vec2 near, int maxRing, bool clearHq = false);
-    bool trimForHq(Ref dozer, int type, Vec2 near, int maxRing);
+    void empireWalls(bool threatened, int hqFund);
+    bool planEnclosure(Vec2 center, int minHalf);   // false: no side offers a way through
+    void empireHqFounding(bool threatened);
+    int empireHqFund() const;          // money held back for the Command Center under way
+    bool empireSite(Ref dozer, int type, Vec2 near, int maxRing, int& x, int& y);
+    bool empireBuildAt(Ref dozer, int type, Vec2 near, int maxRing);
+    bool trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site);
     bool layWaymaker(Ref dozer, int tx, int ty, int reserve);
     void empireTrim();
     void empireTrace(const char* event, Vec2 at, int value) const;

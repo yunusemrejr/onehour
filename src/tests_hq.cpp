@@ -148,6 +148,11 @@ Ref hqShow(const char* mode, const std::function<void()>& step) {
     if (!std::strcmp(mode, "dome")) {
         g_sim.cmdHqEmergency(r, true);
         run(HQ_DOME_TIME + 0.5f);
+    } else if (!std::strcmp(mode, "flight")) {   // a salvo on its way to a spot 20 tiles to the east
+        if (Entity* e = g_sim.get(r)) e->hqMissileAt = g_sim.time;
+        run(0.1f);
+        g_sim.cmdHqMissiles(0, c + Vec2(20 * TILE, 0), r);
+        run(2.1f);
     } else if (!std::strcmp(mode, "fight")) {
         const Faction f = g_sim.players[1].faction;
         const int inf = unitWhere(f, [](const UnitType& t) { return t.kind == UK_INF && t.weapon >= 0 && t.role == UR_COMBAT; });

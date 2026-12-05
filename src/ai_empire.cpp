@@ -1,4 +1,4 @@
-// F2_EMPIRE: Command Centers and use of a surplus treasury. Fortification, clearing, colonies and raids live with their existing AI subsystems.
+// F2_EMPIRE: founding Command Centers and spending a surplus treasury. Fortification, clearing, colonies and raids live with their existing AI subsystems.
 #include "ai.h"
 #include "hq.h"
 #include <cstdio>
@@ -21,29 +21,109 @@ int AiPlayer::empireHqLimit() const {
     return d >= 3 ? HQ_MAX : d + 1;
 }
 
-bool AiPlayer::empireBuildAt(Ref dozer, int type, Vec2 near, int maxRing, bool clearHq) {
+// A footprint for 'type' near 'near' that 'dozer' can drive to; a Command Center keeps its distance from the others
+bool AiPlayer::empireSite(Ref dozer, int type, Vec2 near, int maxRing, int& x, int& y) {
     Sim& S = g_sim;
     Player& pl = S.players[player];
-    Entity* d = S.get(dozer);
-    if (!d || d->owner != player || !S.buildAvailable(player, type) || !S.canAfford(player, BUILDS[type].cost)) return false;
-    if (BUILDS[type].role == BR_BUNKER) return fortTry(type, near, maxRing, dozer) == 1;
+    const Entity* d = S.get(dozer);
+    if (!d) return false;
     const Vec2 saved = pl.basePos;
     pl.basePos = near;
     groundCheck = true; groundFrom = d->pos;
-    int x, y;
     const bool found = findSpot(type, near, maxRing, x, y);
     groundCheck = false; pl.basePos = saved;
-    if (!found) {
-        if (clearHq) trimForHq(dozer, type, near, maxRing);
-        return false;
-    }
+    if (!found || BUILDS[type].role != BR_HQ) return found;
     const Vec2 at = S.buildingCenter(type, x, y);
-    if (BUILDS[type].role == BR_HQ) {
-        for (const auto& e : S.ents) if (e.alive && e.owner == player && Sim::isHq(e) && dist(e.pos, at) < 21 * TILE) return false;
-    }
-    if (!S.cmdBuild(dozer, type, x, y)) return false;
-    if (BUILDS[type].role == BR_HQ) empireTrace("HQ FOUNDED", at, S.countRole(player, BR_HQ, false));
+    for (const auto& e : S.ents) if (e.alive && e.owner == player && Sim::isHq(e) && dist(e.pos, at) < 21 * TILE) return false;
     return true;
+}
+
+bool AiPlayer::empireBuildAt(Ref dozer, int type, Vec2 near, int maxRing) {
+    Sim& S = g_sim;
+    const Entity* d = S.get(dozer);
+    if (!d || d->owner != player || !S.buildAvailable(player, type) || !S.canAfford(player, BUILDS[type].cost)) return false;
+    if (BUILDS[type].role == BR_BUNKER) return fortTry(type, near, maxRing, dozer) == 1;
+    int x, y;
+    return empireSite(dozer, type, near, maxRing, x, y) && S.cmdBuild(dozer, type, x, y);
+}
+
+// Only the second Command Center is saved for; later ones wait for a surplus, so the army is never starved for them
+int AiPlayer::empireHqFund() const {
+    if (!hqProject.chosen || hqProject.site.valid() || g_sim.countRole(player, BR_HQ, false) != 1) return 0;
+    return BUILDS[firstBuildOf(g_sim.players[player].faction) + BR_HQ].cost;
+}
+
+void AiPlayer::empireHqFounding(bool threatened) {
+    Sim& S = g_sim;
+    const Player& pl = S.players[player];
+    HqProject& job = hqProject;
+    const int type = firstBuildOf(pl.faction) + BR_HQ;
+    auto usableDozer = [&](Ref r) {
+        const Entity* d = S.get(r);
+        return d && d->owner == player && d->isUnit() && d->ut().role == UR_DOZER && !d->carrier.valid() && !civicDozerType(d->type);
+    };
+    // the job's dozer, else an idle one, else one taken off its site (it goes back to it afterwards)
+    auto pick = [&]() {
+        if (usableDozer(job.dozer)) return job.dozer;
+        if (const Entity* d = idleDozer()) return S.refOf(*d);
+        for (const auto& e : S.ents) if (e.alive && usableDozer(S.refOf(e)) && !dozerReserved(S.refOf(e))) return S.refOf(e);
+        return NOREF;
+    };
+    auto claim = [&]() { job.dozer = pick(); return job.dozer.valid(); };   // (reserved from here on)
+    if (job.site.valid()) {
+        const Entity* b = S.get(job.site);
+        if (!b || b->owner != player) { empireTrace("HQ LOST", job.want, 0); job = {}; nextHqTry = S.time + 10; return; }
+        if (b->constructed) { empireTrace("HQ STANDS", b->pos, S.countRole(player, BR_HQ, true)); job = {}; nextEmpireHq = S.time + 60; return; }
+        if (!claim()) return;
+        const Entity* d = S.get(job.dozer);
+        if (d->order != O_MOVE && !(d->order == O_BUILD && d->targetEnt == job.site)) S.cmdAssist({job.dozer}, job.site);   // (a dozer fleeing under fire is left to it)
+        return;
+    }
+    const int hqs = S.countRole(player, BR_HQ, false);
+    for (BuildRole core : { BR_SUPPLY, BR_POWER, BR_BARRACKS, BR_FACTORY })   // (a missing core structure is rebuilt before another Center is thought of)
+        if (!S.countRole(player, core, false)) { job = {}; return; }
+    if (S.time < nextEmpireHq || S.time < (pl.difficulty >= 3 ? 180 : 240) || hqs == 0 || hqs >= empireHqLimit() || hqs != S.countRole(player, BR_HQ, true)) { job = {}; return; }
+    if (hqs > 1 && pl.money < BUILDS[type].cost + 5000) { job = {}; return; }
+    if (job.chosen && S.time > job.giveUpAt) { job.chosen = false; nextHqTry = S.time + 5; }
+    if (!job.chosen && (S.time < nextHqTry || (threatened && pl.money < BUILDS[type].cost))) return;
+    // A site is judged by what this dozer can reach; it is reserved only when the Center can be paid for
+    const Ref probe = pick();
+    if (!probe.valid()) return;   // (the think trains another dozer)
+    int x, y;
+    if (job.chosen) {   // the site is kept: Waymakers go on clearing it until the footprint fits
+        if (!empireSite(probe, type, job.want, 3, x, y)) { Vec2 site; trimForHq(probe, type, job.want, 0, site); return; }
+    } else {
+        nextHqTry = S.time + 4;
+        const Vec2 from = S.get(probe)->pos;
+        auto usable = [&](Vec2 p) {
+            if (p.x < 5 * TILE || p.y < 5 * TILE || p.x >= WORLD_W - 5 * TILE || p.y >= WORLD_H - 5 * TILE || !g_map.sameGround(from, g_map.nearestFree(p, 5))) return false;
+            for (const auto& b : S.ents) if (b.alive && b.owner == player && Sim::isHq(b) && dist(b.pos, p) < 23 * TILE) return false;
+            return siteRisk(p) < 2600;
+        };
+        std::vector<Vec2> sites;
+        for (const Expansion& e : xs) if (e.active && e.finished) sites.push_back(e.pos);
+        const float start = empireRng.f(0, 6.2831853f);
+        for (int i = 0; i < 18; ++i) {
+            const float a = start + i * 2.3999632f;
+            sites.push_back(pl.basePos + Vec2(std::cos(a), std::sin(a)) * ((i < 6 ? 36 : i < 12 ? 52 : 28) * TILE));
+        }
+        for (const Vec2& p : sites) {
+            if (!usable(p)) continue;
+            if (empireSite(probe, type, p, 7, x, y)) { job.chosen = true; job.want = S.buildingCenter(type, x, y); break; }
+        }
+        if (!job.chosen) for (const Vec2& p : sites) {   // no open ground anywhere: pick wooded ground and clear it
+            Vec2 site;
+            if (usable(p) && trimForHq(probe, type, p, 7, site)) { job.chosen = true; job.want = site; job.giveUpAt = S.time + 150; empireTrace("HQ CLEARING", site, hqs); return; }
+        }
+        if (!job.chosen) return;
+        job.giveUpAt = S.time + 150;
+        empireTrace("HQ SITE", job.want, hqs);
+    }
+    job.want = S.buildingCenter(type, x, y);
+    if (!S.buildAvailable(player, type) || !S.canAfford(player, BUILDS[type].cost) || !claim()) return;
+    if (!S.cmdBuild(job.dozer, type, x, y)) { job.dozer = NOREF; return; }
+    if (const Entity* d = S.get(job.dozer)) job.site = d->targetEnt;
+    empireTrace("HQ FOUNDED", job.want, S.countRole(player, BR_HQ, false));
 }
 
 void AiPlayer::empireHqOps() {
@@ -130,46 +210,10 @@ void AiPlayer::empireProduction(int enemyInf, int enemyVeh, int enemyAir) {
 
 void AiPlayer::empireOps(bool threatened, int enemyInf, int enemyVeh, int enemyAir) {
     if (!empire()) return;
-    Sim& S = g_sim;
-    const Player& pl = S.players[player];
     empireHqOps();
     if (!recovering || island.active) islandOps();
     if (recovering) return;
     if (threatened) { empireProduction(enemyInf, enemyVeh, enemyAir); return; }   // a rich army under attack spends hardest
-    if (S.time >= nextEmpireHq && S.time >= nextHqTry && S.time >= (pl.difficulty >= 3 ? 180 : 240)) {
-        int type = firstBuildOf(pl.faction) + BR_HQ;
-        int hqs = S.countRole(player, BR_HQ, false);
-        if (hqs > 0 && hqs < empireHqLimit() && hqs == S.countRole(player, BR_HQ, true) && pl.money >= BUILDS[type].cost + 500) {
-            Entity* d = idleDozer();
-            if (!d) {   // every dozer is busy: raise one more for the new Center
-                const int dz = firstUnitOf(pl.faction);
-                if (S.countUnits(player, dz) < hqs + 3) for (auto& b : S.ents) if (b.alive && b.owner == player && Sim::isHq(b) && b.constructed && b.queue.empty()) { S.cmdTrain(S.refOf(b), dz); break; }
-                nextHqTry = S.time + 3;
-            } else {
-                nextHqTry = S.time + 4;
-                const Ref r = S.refOf(*d);
-                const Vec2 from = d->pos;
-                auto usable = [&](Vec2 p) {
-                    if (!g_map.sameGround(from, g_map.nearestFree(p, 5))) return false;
-                    for (const auto& b : S.ents) if (b.alive && b.owner == player && Sim::isHq(b) && dist(b.pos, p) < 30 * TILE) return false;
-                    return siteRisk(p) < 2600;
-                };
-                bool built = false;
-                for (const Expansion& x : xs) if (x.active && x.finished && usable(x.pos) && empireBuildAt(r, type, x.pos, 8, true)) { built = true; break; }
-                if (!built) {
-                    const float start = empireRng.f(0, 6.2831853f);
-                    for (int i = 0; i < 10; ++i) {
-                        const float a = start + i * 2.3999632f;
-                        const Vec2 at = pl.basePos + Vec2(std::cos(a), std::sin(a)) * ((i < 5 ? 35 : 52) * TILE);
-                        if (at.x < 5*TILE || at.y < 5*TILE || at.x >= WORLD_W-5*TILE || at.y >= WORLD_H-5*TILE || !usable(at)) continue;
-                        if (empireBuildAt(r, type, at, 7, true)) { built = true; break; }
-                    }
-                }
-                if (built) nextEmpireHq = S.time + 60;
-            }
-        }
-    }
     empireProduction(enemyInf, enemyVeh, enemyAir);
-    empireWalls();
     empireTrim();
 }

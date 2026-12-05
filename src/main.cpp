@@ -3606,6 +3606,9 @@ int main(int argc, char** argv) {
             if (allAi) { g_sim.players[0].isAI = true; g_ai.init(seed); }
             const char* upgShow = getenv("ONEHOUR_UPG");   // ONEHOUR_UPG=1: every army starts with all structure upgrades; =raid: enemy aircraft and tanks then hit the viewed base
             if (upgShow) for (int p = 0; p < g_sim.numPlayers; p++) for (int u = 0; u < UPG_COUNT; u++) g_sim.players[p].upg[u] = true;
+            // ONEHOUR_CAM=walls: every computer army plays Brutal from the start; the view is set on the most walled one before the render
+            const bool wallsCam = getenv("ONEHOUR_CAM") && !strcmp(getenv("ONEHOUR_CAM"), "walls");
+            if (wallsCam) for (int p = 0; p < g_sim.numPlayers; p++) while (g_ai.raiseDifficulty(p)) {}
             for (int t = 0; t < ticks; t++) { g_sim.step(); g_ai.update(); g_sim.events.clear(); }
             Vec2 b = g_sim.players[std::min(viewPlayer, 3)].basePos;
             Vec2 stealthCam; bool haveStealthCam = false;
@@ -4489,12 +4492,39 @@ int main(int argc, char** argv) {
             if (g_game.selection.empty()) for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isBuilding() && !e.queue.empty()) { g_game.selection.push_back(g_sim.refOf(e)); break; }
             if (g_game.selection.empty()) for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isUnit() && e.ut().role == UR_DOZER) { g_game.selection.push_back(g_sim.refOf(e)); break; }
         }
-        if (const char* mode = getenv("ONEHOUR_HQSHOW")) {   // ONEHOUR_HQSHOW=open|dome|fight: the camera on the human's Command Center
+        if (const char* mode = getenv("ONEHOUR_HQSHOW")) {   // ONEHOUR_HQSHOW=open|dome|fight|recruit|trident|salvo|flight: the camera on the human's Command Center
             const Ref hq = hqShow(mode, []() { g_sim.step(); g_sim.events.clear(); g_game.spawnFromFx(); g_game.updateParticles(SIM_DT); g_game.frameDt = SIM_DT; g_game.wallTime += SIM_DT; });
             if (const Entity* e = g_sim.get(hq)) {
                 g_game.selection.assign(1, hq);
                 g_game.cam = Vec2(clampf(e->pos.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(e->pos.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
+                if (!strcmp(mode, "flight")) g_game.cam.x = clampf(e->pos.x + 10 * TILE - SCREEN_W / 2, 0, WORLD_W - SCREEN_W);
+                if (!strcmp(mode, "recruit")) { g_game.hqPageOwner = hq; g_game.hqRecruitPage = true; }
+                if (!strcmp(mode, "trident") || !strcmp(mode, "salvo")) {   // the target picker, the cursor over ground to the right
+                    g_game.nukeMode = true; g_game.hqTargetSource = hq; g_game.hqSalvoMode = !strcmp(mode, "salvo");
+                    g_game.mouseX = SCREEN_W * 3 / 4; g_game.mouseY = VIEW_H / 2;
+                }
             }
+        }
+        if (const char* cm = getenv("ONEHOUR_CAM"); cm && !strcmp(cm, "walls") && ticks > 0) {
+            auto isWall = [](const Entity& e) { return e.alive && e.isBuilding() && (e.bt().role == BR_WALL || e.bt().role == BR_FWALL); };
+            int count[MAX_PLAYERS] = {}, best = 0;
+            for (const auto& e : g_sim.ents) if (isWall(e) && e.owner >= 0 && e.owner < g_sim.numPlayers) count[e.owner]++;
+            for (int p = 0; p < g_sim.numPlayers; p++) {
+                printf("walls P%d d%d segments=%d centers=%d\n", p, g_sim.players[p].difficulty, count[p], g_sim.countRole(p, BR_HQ, false));
+                if (count[p] > count[best]) best = p;
+            }
+            Vec2 at = g_sim.players[best].basePos; int most = -1;
+            for (const auto& h : g_sim.ents) {
+                if (!h.alive || h.owner != best || !Sim::isHq(h)) continue;
+                int near = 0;
+                for (const auto& e : g_sim.ents) near += isWall(e) && e.owner == best && dist(e.pos, h.pos) < 24 * TILE;
+                if (near > most) { most = near; at = h.pos; }
+            }
+            printf("walls view P%d at %d,%d, %d segments within 24 tiles\n", best, tileOf(at.x), tileOf(at.y), most);
+            g_sim.humanPlayer = best;   // (its own sight: the whole compound shows)
+            std::fill(g_sim.players[best].explored.begin(), g_sim.players[best].explored.end(), 1);
+            g_game.selection.clear();
+            g_game.cam = Vec2(clampf(at.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(at.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
         }
         if (getenv("ONEHOUR_BOLT")) { g_game.wallTime += 3.0f; g_game.lightningStrike(); g_game.weather.boltT = g_game.wallTime - (float)atof(getenv("ONEHOUR_BOLT")); g_game.weather.bolt = 0.7f; }   // a lightning strike ONEHOUR_BOLT seconds before the shot
         if (fireTicks >= 0 && !fireShot(fireTicks)) return 1;

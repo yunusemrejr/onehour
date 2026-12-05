@@ -528,8 +528,8 @@ void AiPlayer::islandOps() {
     if (d->order != O_IDLE) return;
     const Ref dz = island.dozer;
     const Vec2 at = island.landing;
-    auto build = [&](int type, int reserve, bool clear = false) {
-        if (pl.money < BUILDS[type].cost + reserve || !empireBuildAt(dz, type, at, 8, clear)) return false;
+    auto build = [&](int type, int reserve) {
+        if (pl.money < BUILDS[type].cost + reserve || !empireBuildAt(dz, type, at, 8)) return false;
         if (const Entity* u = S.get(dz)) if (const Entity* b = S.get(u->targetEnt)) empireTrace("ISLAND BUILD", b->pos, type);
         return true;
     };

@@ -341,7 +341,7 @@ Entity* AiPlayer::idleDozer(bool civic) {
     Entity* best = nullptr; int bestRank = 99;
     for (auto& e : g_sim.ents) {
         int rank = dozerBuildRank(e, player, civic);
-        if (rank < bestRank && !islandReserved(g_sim.refOf(e))) { bestRank = rank; best = &e; if (rank == 0) break; }
+        if (rank < bestRank && !dozerReserved(g_sim.refOf(e))) { bestRank = rank; best = &e; if (rank == 0) break; }
     }
     return best;
 }
@@ -1438,7 +1438,13 @@ void AiPlayer::think() {
         if (!outside) for (auto& e : S.ents) if (e.alive && e.isBuilding() && e.owner == player && e.bt().role == BR_BUNKER && !e.unloading && S.garrisonDozers(e) > 0) { S.cmdUnload(S.refOf(e), false, e.pos); break; }
     }
     if (recovering) wantDozers = std::max(wantDozers, 3);
+    else if (empire()) wantDozers += wallCrewSize() + (hqProject.chosen ? 1 : 0);
     if (hq && hq->constructed && dozers + queuedDozer < wantDozers && hq->queue.size() < 2 && (dozers == 0 || pl.money > 1100 || (recovering && pl.money >= UNITS[ubase].cost))) S.cmdTrain(S.refOf(*hq), ubase + 0);
+
+    // F2_EMPIRE: a due Command Center and the compound walls take their dozers and money before anything discretionary
+    if (empire() && !recovering) { empireHqFounding(threat != nullptr); empireWalls(threat != nullptr, empireHqFund()); }
+    else { hqProject = {}; wallCrew.clear(); }   // (lowered to Easy, or rebuilding: its dozers go back to general work)
+    const int empireFund = empire() && !threat ? empireHqFund() : 0;
 
     const bool hellEnabled = on2(F2_GHOSTS) && pl.difficulty >= 1;
     const bool hellBlocked = recovering;
@@ -1455,7 +1461,7 @@ void AiPlayer::think() {
         }
         ~SpendingBudget() { money += held; }
     } budget{pl.money};
-    budget.hold(hellTarget);
+    budget.hold(hellTarget + empireFund);
 
     prof.mark("recovery");
     // ---------- supply areas: every hub gets a gather circle around the piles near it; haulers are spread across them
@@ -1703,20 +1709,15 @@ void AiPlayer::think() {
         if (hq && dozers < 2) need += UNITS[ubase].cost;
         reserve = std::max(reserve, need + 200);
     }
-    // bank the price of another Command Center when one is due (empireOps founds it)
-    if (empire() && !recovering && !threat && dozers > 0 && S.time >= nextEmpireHq && S.time >= (pl.difficulty >= 3 ? 180 : 240)) {
-        const int have = S.countRole(player, BR_HQ, false);
-        if (have > 0 && have < empireHqLimit() && have == S.countRole(player, BR_HQ, true)) reserve = std::max(reserve, BUILDS[base + BR_HQ].cost + 600);
-    }
     // save up for a nuke ramp once the tech structure stands
     if (techs > 0 && ramps < (pl.difficulty >= 3 ? 2 : 1) && pl.difficulty >= 1 && tm > (pl.difficulty >= 3 ? 6.5f : (pl.difficulty == 2 ? 8.0f : 12.0f)) && !threat) reserve = std::max(reserve, 5300);
     // a smart commander banks the price of the next income structure before spending on units
     if (smart && !threat && incomes < style.incomes && minutes > style.incomeFrom && powerPlants > 0 && !barracks.empty() && !factories.empty() && dz) reserve = std::max(reserve, BUILDS[base + BR_INCOME].cost + 250);
     if (hellEnabled) {
         if (hellTarget) {
-            budget.hold(0);
+            budget.hold(empireFund);
             hellConstruction(reserve, hellBlocked);
-            if (hellSaveUntil) budget.hold(hellTarget);
+            if (hellSaveUntil) budget.hold(hellTarget + empireFund);
             ghostProduction(reserve);
         } else {
             ghostProduction(reserve);
