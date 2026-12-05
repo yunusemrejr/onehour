@@ -1305,7 +1305,7 @@ void Gfx::buildBuildings() {
             if (mdl[t * 2].prims.empty()) continue;
             m3d::RenderOpt o; o.scale = 1.0f; o.ss = 2;
             at[t] = (int)shots.size(); shots.push_back(m3d::Shot{ &mdl[t * 2], o, {} });
-            if (bt.role == BR_NUKE || bt.role == BR_UNUKE || bt.role == BR_RELICSILO) {
+            if (bt.role == BR_NUKE || bt.role == BR_UNUKE || bt.role == BR_RELICSILO || bt.role == BR_HQ) {
                 R.build[t](mdl[t * 2 + 1], 1);
                 if (m3d::modelKey(mdl[t * 2 + 1]) != m3d::modelKey(mdl[t * 2])) { atArmed[t] = (int)shots.size(); shots.push_back(m3d::Shot{ &mdl[t * 2 + 1], o, {} }); }
             }
@@ -1398,6 +1398,24 @@ void Gfx::buildBuildings() {
             Sprite hs = setSprite(makeSet(*this, shots, 0, 32), Sprite::TEAM_NEUTRAL);
             const float lift = modelFloor(hm) * m3d::OBL_K;
             if (i < 4) { turretHead[i] = hs; headLift[i] = lift; } else { relicHead[i - 4] = hs; relicLift[i - 4] = lift; }
+        }
+    }
+    if (use3d()) {
+        static const char* const HEAD[2][4] = {
+            { "head.c_hqaa", "head.c_hqat", "head.c_hqai", "head.c_hqsea" },
+            { "head.k_hqaa", "head.k_hqat", "head.k_hqai", "head.k_hqsea" },
+        };
+        for (int a = 0; a < 2; a++) for (int i = 0; i < 4; i++) {
+            m3d::PropFn fn = R.prop(HEAD[a][i]);
+            if (!fn) continue;
+            m3d::Model hm; fn(hm, 0);
+            if (hm.prims.empty()) continue;
+            hm.ground = false;
+            std::vector<m3d::Shot> shots;
+            for (int k = 0; k < 32; k++) { m3d::RenderOpt o; o.heading = k * 6.2831853f / 32; shots.push_back(m3d::Shot{ &hm, o, {} }); }
+            m3d::bake(shots);
+            hqHead[a][i] = setSprite(makeSet(*this, shots, 0, 32), Sprite::TEAM_NEUTRAL);
+            hqHeadLift[a][i] = modelFloor(hm) * m3d::OBL_K;
         }
     }
     // the bridge decks: 3 x 12 tiles with 8 design px round them, at the 2x art scale (centre of the canvas = centre of the footprint)

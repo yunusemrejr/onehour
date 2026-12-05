@@ -141,9 +141,9 @@ bool AiPlayer::slotHeld(BuildRole role, Vec2 at, float tolTiles) const {
 
 // The structure on the tile nearest to 'want' (within 'tol' tiles) that the commander's usual rules allow: the footprint can be placed, a one-tile
 // corridor stays round it (walls excepted), the dozer can drive there, no enemy bunker is near and a wall never plugs a route (the strict test)
-int AiPlayer::fortTry(int buildType, Vec2 want, int tol) {
+int AiPlayer::fortTry(int buildType, Vec2 want, int tol, Ref dozer) {
     Sim& S = g_sim;
-    Entity* d = idleDozer();
+    Entity* d = dozer.valid() ? S.get(dozer) : idleDozer();
     if (!d || !S.buildAvailable(player, buildType) || !S.canAfford(player, BUILDS[buildType].cost)) return 0;
     const BuildType& b = BUILDS[buildType];
     const int x0 = (int)std::floor((want.x - b.w * TILE * 0.5f) / TILE + 0.5f), y0 = (int)std::floor((want.y - b.h * TILE * 0.5f) / TILE + 0.5f);
@@ -312,6 +312,110 @@ bool AiPlayer::fortWallsOps() {
         }
     }
     return ordered;
+}
+
+void AiPlayer::empireWalls() {
+    Sim& S = g_sim;
+    const Player& pl = S.players[player];
+    if (S.time < 180 || S.time < nextEmpireWall || pl.money <= 2500) return;
+    nextEmpireWall = S.time + 9;
+    const bool cyber = pl.faction == F_CYBER;
+    const int wall = cyber ? B_C_WALL : B_K_WALL, bastion = cyber ? B_C_FWALL : B_K_FWALL;
+    std::vector<Ref> dozers;
+    std::vector<Vec2> exits;
+    for (auto& e : S.ents) {
+        if (!e.alive || e.owner != player) continue;
+        if (e.isUnit() && e.ut().role == UR_DOZER && !civicDozerType(e.type) && e.order == O_IDLE && !e.carrier.valid() && !islandReserved(S.refOf(e))) dozers.push_back(S.refOf(e));
+        if (e.isBuilding() && e.bt().role == BR_NAVAL) exits.push_back(S.navalExit(e));
+    }
+    if (dozers.empty()) return;
+    auto line = [&](bool horizontal, int row, int low, int high, int gate, bool rich) {
+        if (low > high) return false;
+        std::vector<std::pair<int,int>> chunk;
+        int type = wall; Ref crew;
+        auto submit = [&]() {
+            if (chunk.empty()) return false;
+            const int n = S.cmdBuildLine({crew}, type, chunk);
+            if (n) empireTrace("WALL CHUNK", tileCenter(chunk.front().first, chunk.front().second), n);
+            return n > 0;
+        };
+        for (int k = low; k <= high; ++k) {
+            const int x = horizontal ? k : row, y = horizontal ? row : k;
+            const Vec2 at = tileCenter(x,y);
+            const bool special = rich && (k == low || k == high || k == gate-2 || k == gate+3) && BUILDS[bastion].w == 1 && BUILDS[bastion].h == 1 && S.buildAvailable(player, bastion);
+            const int wanted = special ? bastion : wall;
+            if ((k >= gate-1 && k <= gate+2) || !inMap(x,y) || !g_map.passable(x,y) ||
+                !S.canPlace(player, wanted, x, y) || std::any_of(exits.begin(), exits.end(), [&](Vec2 p) { return dist(p, at) < 4*TILE; })) {
+                if (submit()) return true;
+                chunk.clear(); crew = NOREF; continue;
+            }
+            if (chunk.empty()) {
+                float best = 50 * TILE;
+                for (Ref r : dozers) if (const Entity* d = S.get(r)) {
+                    const float dd = dist(d->pos, at);
+                    if (dd < best && g_map.sameGround(d->pos, at)) { best = dd; crew = r; }
+                }
+                if (!crew.valid()) continue;
+                type = wanted;
+            }
+            const int n = (int)chunk.size() + 1;
+            const int sx = chunk.empty() ? x : chunk.front().first, sy = chunk.empty() ? y : chunk.front().second;
+            if (wanted != type || pl.money - n * BUILDS[type].cost < 2500 ||
+                g_map.wouldPlug(x, y, 1, 1, true) || g_map.wouldPlug(sx, sy, horizontal ? n : 1, horizontal ? 1 : n, true)) {
+                if (submit()) return true;
+                chunk.clear(); crew = NOREF; continue;
+            }
+            chunk.emplace_back(x,y);
+            if (n >= (pl.difficulty >= 3 ? 5 : 4) || type == bastion) {
+                if (submit()) return true;
+                chunk.clear(); crew = NOREF;
+            }
+        }
+        return submit();
+    };
+    auto ring = [&](Vec2 center, int range) {
+        const Vec2 ground = g_map.nearestFree(center, 8);
+        if (std::none_of(dozers.begin(), dozers.end(), [&](Ref r) { return g_map.sameGround(S.get(r)->pos, ground); })) return false;
+        int lx = tileOf(center.x)-2, rx = lx+4, ly = tileOf(center.y)-2, ry = ly+4;
+        for (const auto& b : S.ents) {
+            if (!b.alive || b.owner != player || !b.isBuilding() || b.district >= 0 || b.bt().relic || wallRole(b.bt().role) || b.bt().role == BR_WAYMAKER || dist(b.pos, center) > range*TILE) continue;
+            if (range > 20 && xSlotOf(b.pos) >= 0) continue;
+            lx = std::min(lx,b.tx); ly = std::min(ly,b.ty); rx = std::max(rx,b.tx+b.bt().w-1); ry = std::max(ry,b.ty+b.bt().h-1);
+        }
+        lx = std::max(1,lx-4); rx = std::min(MAP_W-2,rx+4); ly = std::max(1,ly-4); ry = std::min(MAP_H-2,ry+4);
+        auto side = [&](bool hor, int row, int lo, int hi) {
+            if (hi-lo < 6) return false;
+            int goal = (lo+hi)/2;
+            for (const Lane& L : lanes) {
+                const int normal = tileOf(hor ? L.gate.y : L.gate.x), along = tileOf(hor ? L.gate.x : L.gate.y);
+                if (std::abs(row-normal) <= 7 && along >= lo+2 && along <= hi-3) { goal = along; break; }
+            }
+            int gate = goal, best = -1;
+            for (int k = lo+2; k <= hi-3; ++k) {
+                int room = 0;
+                for (int j = -1; j <= 2; ++j) for (int d = -1; d <= 1; ++d) room += hor ? g_map.passable(k+j,row+d) : g_map.passable(row+d,k+j);
+                const int score = room * 8 - std::abs(k-goal);
+                if (score > best) { best = score; gate = k; }
+            }
+            if (best < 0) return false;
+            return line(hor, row, lo, hi, gate, pl.money >= 6200);
+        };
+        return side(true,ly,lx,rx) || side(true,ry,lx,rx) || side(false,lx,ly+1,ry-1) || side(false,rx,ly+1,ry-1);
+    };
+    if (pl.difficulty >= 2) {
+        if (ring(pl.basePos, 24)) return;
+        for (const auto& h : S.ents) if (h.alive && h.owner == player && Sim::isHq(h) && h.constructed && dist(h.pos, pl.basePos) > 20 * TILE) {
+            if (ring(h.pos, 12)) return;
+        }
+    }
+    if (pl.money > 4500) for (const auto& c : colonies) if (const Entity* b = S.get(c.anchor)) if (ring(b->pos, 10)) return;
+    if (pl.difficulty >= 3 && pl.money > 3800) for (const Lane& L : lanes) {
+        if (L.enemy < 0 || L.choke) continue;
+        const Vec2 p = L.gate + L.dir * (12*TILE);
+        const bool horizontal = std::abs(L.dir.y) > std::abs(L.dir.x);
+        const int row = tileOf(horizontal ? p.y : p.x), k = tileOf(horizontal ? p.x : p.y);
+        if (line(horizontal, row, k-12, k+12, k, pl.money >= 6200)) return;
+    }
 }
 
 // The flank bunkers' anchors: 6 to 9 tiles to either side of the heaviest lane's axis, level with the gate or two tiles beyond it (open field), or

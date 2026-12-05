@@ -2,6 +2,7 @@
 #include "art.h"
 #include "art2.h"
 #include "icons.h"
+#include "m3d.h"
 
 Game g_game;
 
@@ -26,12 +27,14 @@ enum { BK_BUILD = 1, BK_TRAIN, BK_SELL, BK_RALLY, BK_POWER, BK_ATTACKMOVE, BK_ST
        BK_PROTECT,      // Command Center (human armies): Protect Us (id 1: call it off)
        BK_PLANT,        // the Phantom Jeep: Plant TNT on an enemy structure
        BK_GHOSTSTRIKE,  // the Ghosts: both warheads on one spot
-       BK_NOSTOPME };   // a Bunker from Hell: its uninterceptable warhead
+       BK_NOSTOPME,    // a Bunker from Hell: its uninterceptable warhead
+       BK_HQMODE, BK_HQTRIDENT, BK_HQSALVO, BK_HQSCAN, BK_HQPAGE };
 
-static const char* kindHotkey(int kind, int id) {
+static const char* kindHotkey(int kind, int id, bool hqRecruit = false) {
     switch (kind) {
     case BK_BUILD: return BUILDS[id].hotkey;
-    case BK_TRAIN: return ghostSubType(id) ? "G" : (ghost2Type(id) ? "E" : UNITS[id].hotkey);   // (the Ghost units ship with no key: these two are free on the Airfield bar)
+    case BK_TRAIN: if (hqRecruit && UNITS[id].hotkey[0] == 'R') return "T";
+        return ghostSubType(id) ? "G" : (ghost2Type(id) ? "E" : UNITS[id].hotkey);   // (the Ghost units ship with no key: these two are free on the Airfield bar)
     case BK_POWER: return "X";
     case BK_SCAN: return "V";
     case BK_RESEARCH: return "R";
@@ -69,7 +72,23 @@ static const char* kindHotkey(int kind, int id) {
     case BK_PLANT: return "T";
     case BK_GHOSTSTRIKE: return "K";
     case BK_NOSTOPME: return "N";
+    case BK_HQMODE: return "M";
+    case BK_HQTRIDENT: return "K";
+    case BK_HQSALVO: return "B";
+    case BK_HQSCAN: return "O";
+    case BK_HQPAGE: return "R";
     }
+    return nullptr;
+}
+static float hqReadyAt(const Entity& hq, int kind) {
+    return kind == BK_HQTRIDENT ? hq.hqTridentAt : kind == BK_HQSALVO ? hq.hqMissileAt : hq.hqScanAt;
+}
+static bool ownHq(const Entity* b) {
+    return b && Sim::isHq(*b) && b->owner == g_sim.humanPlayer && b->constructed;
+}
+static const char* hqBlocked(const Entity& hq) {
+    if (Sim::hqSealed(hq)) return hq.hqEmergency ? "Dome closed" : "Dome opening";
+    if (hq.disabledUntil > g_sim.time) return "Disabled";
     return nullptr;
 }
 // The icon of a command button; structure and unit buttons draw their own thumbnail instead (ICO_NONE)
@@ -88,6 +107,11 @@ static int buttonIcon(int kind, int id, const char* label, Faction f) {
     case BK_SUBNUKE: return ICO_NUKE;
     case BK_GHOSTSTRIKE: return ICO_NUKE;
     case BK_NOSTOPME: return ICO_DEEPNUKE;
+    case BK_HQMODE: return id ? ICO_CANCEL : ICO_PROTECT;
+    case BK_HQTRIDENT: return ICO_RAINNUKE;
+    case BK_HQSALVO: return ICO_MININUKE;
+    case BK_HQSCAN: return ICO_SATELLITE;
+    case BK_HQPAGE: return id ? ICO_BUNKERALL : ICO_CANCEL;
     case BK_DIVE: return id == 1 ? ICO_UNLOAD : ICO_DROPOFF;
     case BK_RELICPAGE: return id == 1 ? ICO_BUNKERALL : ICO_CANCEL;
     case BK_AID: return ICO_AID;
@@ -613,16 +637,52 @@ void Game::buildButtonsRaw() {
         b.kind = kind; b.id = id; b.enabled = enabled; b.label = label; b.tip = tip;
         buttons.push_back(b);
     };
+    Entity* b = selectedBuilding();
+    const bool hq = ownHq(b);
+    const Ref currentHq = hq ? g_sim.refOf(*b) : NOREF;
+    if (!(currentHq == hqPageOwner)) { hqRecruitPage = false; hqPageOwner = currentHq; }
     if (placingType >= 0) { add(BK_CANCEL, 0, true, "Cancel", "Cancel placement (Esc)"); return; }
     if (selection.empty()) return;
-    Entity* b = selectedBuilding();
     char tip[1024];
     if (b) {
         if (b->district >= 0) return;   // a block of a town round the lake: held, never sold, nothing to build there
         if (!b->constructed) { add(BK_SELL, 0, true, "Sell", "Sell this structure for a partial refund"); return; }
         BuildRole role = b->bt().role;
+        if (hq && hqRecruitPage) add(BK_HQPAGE, 0, true, "Back", "Back [R]");
+        else if (hq) {
+            const char* mode = b->hqEmergency ? "Standard Mode" : "Emergency Mode";
+            add(BK_HQMODE, b->hqEmergency ? 1 : 0, true, mode,
+                b->hqEmergency ? "Standard Mode [M]  Open the dome." : "Emergency Mode [M]  Raise the dome.");
+            auto ability = [&](int kind, const char* label, const char* desc) {
+                const char* reason = hqBlocked(*b);
+                if (!reason && g_sim.time < hqReadyAt(*b, kind)) reason = "Recharging";
+                snprintf(tip, sizeof tip, "%s  [%s]  %s%s%s", label, kindHotkey(kind, 0), desc, reason ? "  -  " : "", reason ? reason : "");
+                add(kind, 0, !reason, label, tip);
+            };
+            ability(BK_HQTRIDENT, "Trident", "Launch three warheads at the marked area.");
+            ability(BK_HQSALVO, "Ballistic Salvo", "Fire five conventional missiles into the marked area.");
+            ability(BK_HQSCAN, "Satellite", "Reveal the map briefly.");
+            add(BK_HQPAGE, 1, true, "Recruit", "Recruit [R]  Open infantry and jeep production.");
+        }
         for (int u = 0; u < U_COUNT; u++) {
             const UnitType& ut = UNITS[u];
+            if (hq) {
+                if ((!ut.relic && ut.faction != pl.faction) || !g_sim.trainsHere(*b, u) || hqRecruitPage == (ut.builtBy == BR_HQ)) continue;
+                int cost = g_sim.trainCost(*b, u);
+                const char* reason = hqRecruitPage ? hqBlocked(*b) : nullptr;
+                if (!reason && !g_sim.unitAvailable(g_sim.humanPlayer, u)) {
+                    if (ut.program && !pl.advTech) reason = "Requires Advanced Program";
+                    else if (ut.requires_ >= 0 && !g_sim.prereqMet(g_sim.humanPlayer, ut.requires_)) reason = BUILDS[ut.requires_].name;
+                    else if (chosenType(u) && g_sim.time < CHOSEN_OPEN) reason = "Not available yet";
+                    else reason = "Unavailable";
+                }
+                if (!reason && chosenType(u) && g_sim.chosenInProduction(g_sim.humanPlayer)) reason = "Already fielded or queued";
+                if (!reason && !g_sim.canAfford(g_sim.humanPlayer, cost)) reason = "Insufficient funds";
+                snprintf(tip, sizeof tip, "%s  $%d  [%s]  %s%s%s", ut.name, cost, kindHotkey(BK_TRAIN, u, hqRecruitPage),
+                         ut.desc, reason ? "  -  " : "", reason ? reason : "");
+                add(BK_TRAIN, u, !reason, ut.name, tip);
+                continue;
+            }
             if ((!ut.relic && ut.faction != pl.faction) || ut.builtBy != role) continue;
             bool ok = g_sim.unitAvailable(g_sim.humanPlayer, u);
             if (subType(u) && g_sim.subsOf(g_sim.humanPlayer) >= SUB_MAX) {   // (the twenty-submarine cap)
@@ -656,7 +716,8 @@ void Game::buildButtonsRaw() {
             snprintf(tip, sizeof tip, "%s  $%d  [%s]  %s%s%s", label, ut.cost, kindHotkey(BK_TRAIN, u), ut.desc, need, (!ok && !(ut.program && !pl.advTech) && ut.requires_ >= 0) ? BUILDS[ut.requires_].name : "");
             add(BK_TRAIN, u, ok, label, tip);
         }
-        if (role == BR_HQ || role == BR_TECH) {
+        if (hq && hqRecruitPage) return;
+        if (hq || role == BR_TECH) {
             bool tech = g_sim.hasRole(g_sim.humanPlayer, BR_TECH);
             const PowerType& pw = POWERS[pl.faction];
             snprintf(tip, sizeof tip, "%s  [X]  %s%s", pw.name, pw.desc, tech ? "" : "  Requires tech structure");
@@ -802,7 +863,7 @@ void Game::buildButtonsRaw() {
             }
             return;
         }
-        if (role == BR_BARRACKS || role == BR_FACTORY || role == BR_AIRFIELD || role == BR_SUPPLY || role == BR_NAVAL || role == BR_RELICFOUNDRY || role == BR_RELICPAD) add(BK_RALLY, 0, true, "Rally", role == BR_NAVAL ? "Set the point ships sail to (right-click the lake while the yard is selected)" : "Set rally point (right-click ground while selected)");
+        if (hq || role == BR_BARRACKS || role == BR_FACTORY || role == BR_AIRFIELD || role == BR_SUPPLY || role == BR_NAVAL || role == BR_RELICFOUNDRY || role == BR_RELICPAD) add(BK_RALLY, 0, true, "Rally", role == BR_NAVAL ? "Set the point ships sail to (right-click the lake while the yard is selected)" : "Set rally point (right-click ground while selected)");
         if (b->bt().relic) return;   // (a relic structure is held, never sold)
         add(BK_SELL, 0, true, "Sell", "Sell this structure for 50% of its cost");
         return;
@@ -903,6 +964,18 @@ float Game::ghostStrikeWait() const {
 }
 
 bool Game::launchNuke(Vec2 at) {
+    if (hqTargetSource.valid()) {
+        const Entity* b = selectedBuilding();
+        if (!ownHq(b) || !(g_sim.refOf(*b) == hqTargetSource) || hqBlocked(*b)
+            || g_sim.time < hqReadyAt(*b, hqSalvoMode ? BK_HQSALVO : BK_HQTRIDENT)) { cancelModes(); return false; }
+        bool ok = hqSalvoMode ? g_sim.cmdHqMissiles(g_sim.humanPlayer, at, hqTargetSource)
+                            : g_sim.cmdHqTrident(g_sim.humanPlayer, at, forceLatch || (SDL_GetModState() & KMOD_CTRL), hqTargetSource);
+        if (ok) {
+            addMessage(hqSalvoMode ? "Ballistic salvo launched" : "Trident launched", rgb(255, 150, 110));
+            cancelModes();
+        }
+        return ok;
+    }
     if (rainBunker.valid()) {
         if (!g_sim.cmdBunkerRain(g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, rainBunker), at, forceFireKey())) return false;   // (another one if that one was knocked offline meanwhile)
         addMessage("Rain Nukes launched", rgb(255, 120, 90));
@@ -959,6 +1032,7 @@ bool Game::launchNuke(Vec2 at) {
 }
 
 void Game::cancelModes() {
+    hqTargetSource = NOREF; hqSalvoMode = false;
     placingType = -1; attackMoveMode = false; forceMode = false; forceLatch = false; powerMode = false; nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeRelic = false; nukeSub = false; nukeGhost = false; bomberMode = false; dropMode = false; strikeMode = false; fleetMode = false; heliMode = false; aidMode = false; rallyMode = false; areaMode = false; areaDrag = false; dropoffMode = false; plantMode = false; bulkDrag = false; paraBunker = NOREF; tankBunker = NOREF; rainBunker = NOREF; nostopmeBunker = NOREF;
 }
 
@@ -994,6 +1068,21 @@ void Game::cmdSelection(int kind, int id) {
     case BK_GHOSTSTRIKE: if (ghostStrikeWait() == 0) { cancelModes(); nukeMode = true; nukeGhost = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_NOSTOPME: { Entity* b = selectedBuilding(); Ref r = g_sim.readyNostopmeBunker(g_sim.humanPlayer, b ? g_sim.refOf(*b) : NOREF); if (r.valid()) { cancelModes(); nukeMode = true; nostopmeBunker = r; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break; }
     case BK_DIVE: g_sim.cmdDive(selection, id == 0); g_audio.play(SND_ORDER, Vec2(), true); break;
+    case BK_HQMODE: case BK_HQPAGE: case BK_HQSCAN: case BK_HQTRIDENT: case BK_HQSALVO: {
+        Entity* b = selectedBuilding();
+        if (!ownHq(b)) { g_audio.play(SND_CANT, Vec2(), true); break; }
+        const Ref source = g_sim.refOf(*b);
+        bool ok = true;
+        if (kind == BK_HQMODE) { cancelModes(); ok = g_sim.cmdHqEmergency(source, id == 0); }
+        else if (kind == BK_HQPAGE) { cancelModes(); hqRecruitPage = id == 1; }
+        else {
+            ok = !hqBlocked(*b) && g_sim.time >= hqReadyAt(*b, kind);
+            if (ok && kind == BK_HQSCAN) ok = g_sim.cmdHqScan(g_sim.humanPlayer, source);
+            else if (ok) { cancelModes(); nukeMode = true; hqTargetSource = source; hqSalvoMode = kind == BK_HQSALVO; }
+        }
+        g_audio.play(ok ? SND_CLICK : SND_CANT, Vec2(), true);
+        break;
+    }
     case BK_RELICPAGE: relicPage = id == 1; g_audio.play(SND_CLICK, Vec2(), true); break;
     case BK_NUKEBOMBER: if (g_sim.bombersReady(g_sim.humanPlayer) > 0) { cancelModes(); bomberMode = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_AID: if (g_sim.aidsReady(g_sim.humanPlayer) > 0) { cancelModes(); aidMode = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
@@ -1057,7 +1146,7 @@ void Game::hotkey(SDL_Keycode k, u16 mod) {
     if (powerMode && c == 'F') { forceLatch = !forceLatch; g_audio.play(SND_CLICK, Vec2(), true); addMessage(forceLatch ? "Friendly fire ON: the blast hits your own and allied units too" : "Friendly fire off", rgb(255, 150, 110)); return; }
     buildButtons();
     for (auto& b : buttons) {
-        const char* hk = kindHotkey(b.kind, b.id);
+        const char* hk = kindHotkey(b.kind, b.id, hqRecruitPage);
         if (hk && hk[0] == c) { clickButton(b); return; }
     }
     if (c == 'S') { g_sim.cmdStop(selection); return; }
@@ -1661,10 +1750,6 @@ void Game::drawBuildingAnim(const Entity& e, Vec2 p, bool disabled) {
     bool powered = !(g_sim.players[e.owner < 0 ? 0 : e.owner].lowPower() && bt.power < 0);
     float pulse = powered ? 0.55f + 0.45f * std::sin(t * 3.0f) : 0.12f;
     switch (bt.role) {
-    case BR_HQ:
-        if (cy) g.glowAdd(p.x, p.y - 17, 22, Color{110, 232, 255, (u8)(70 + 80 * pulse)});
-        else { g.draw(g.prop[1], p.x - 39, p.y - 13, disabled ? 0.3f : t * 1.7f, 0.95f); }
-        break;
     case BR_POWER:
         if (cy) { g.glowAdd(p.x - 22, p.y + 7, 20, Color{110, 232, 255, (u8)(60 + 100 * pulse)}); g.glowAdd(p.x + 22, p.y + 7, 20, Color{110, 232, 255, (u8)(60 + 100 * (1 - pulse))}); }
         else { g.glowAdd(p.x + 28, p.y + 2, 9, Color{255, 120, 40, (u8)(40 + 50 * pulse)}); g.glowAdd(p.x + 39, p.y + 2, 9, Color{255, 120, 40, (u8)(40 + 50 * (1 - pulse))}); }
@@ -1981,6 +2066,28 @@ void Game::drawEntity(Entity& e) {
                     for (int b = -1; b <= 1; b += 2)
                         g.thickLine(op.x + sd.x * 2.2f * b, op.y + sd.y * 2.2f * b, op.x + sd.x * 2.2f * b + d.x * 12.0f, op.y + sd.y * 2.2f * b + d.y * 12.0f, oc, 2.2f);
                     g.fillCircle(op.x, op.y, 2.2f, oc);
+                }
+            }
+            if (bt.role == BR_HQ) {   // the dome's walls rise from the ground; the emplacements ride up on them
+                const float dome = clampf(e.hqDome, 0, 1), rise = dome * dome * (3 - 2 * dome);
+                const Sprite& d = g.armed[e.type];
+                if (rise > 0 && d.tex) {
+                    const int rows = std::max(1, (int)std::ceil(d.h * rise));
+                    SDL_Rect src = d.sub(0, d.h - rows, d.w, rows);
+                    SDL_FRect dst = { p.x - d.ox * d.dscale, p.y + (d.h - rows - d.oy) * d.dscale, d.w * d.dscale, rows * d.dscale };
+                    g.bind(d, tint, 255);
+                    g.copyScaled(d.tex, &src, dst);
+                }
+                const int army = bt.faction == F_CYBER ? 0 : 1;
+                const float half = HQ_TILES * TILE * 0.5f;
+                for (int i = 0; i < HQS_COUNT; i++) {   // (stations are listed north to south)
+                    const int kind = i <= HQS_AA_E ? 0 : i - 1;
+                    const Sprite& head = g.hqHead[army][kind];
+                    if (!head.tex) continue;
+                    const float x = HQ_STATION_X[i] - half, y = HQ_STATION_Y[i] - half;
+                    const float k = std::max(0.0f, 1.0f - (x * x + y * y) / (HQ_DOME_R * HQ_DOME_R));
+                    const float lift = std::max(0.0f, HQ_DOME_H * std::sqrt(k) * rise * m3d::OBL_K - g.hqHeadLift[army][kind]);
+                    g.draw(head.of(e.owner < 0 ? Sprite::TEAM_NEUTRAL : slotOf(owner)), p.x + x, p.y + y - lift, e.hqAng[i], 1, tint);
                 }
             }
             // rotating heads for defenses
@@ -2522,7 +2629,17 @@ void Game::renderWorld() {
             g.text((int)c.x - g.textW(why) / 2, (int)c.y - bt.h * TILE / 2 - 16, why, rgb(255, 180, 140));
         }
     }
-    if (nukeMode && rainBunker.valid()) {   // Rain Nukes: the wide circle the warheads fall in at random, and the size of one blast drifting round in it
+    if (nukeMode && hqTargetSource.valid() && mouseY < VIEW_H) {
+        Vec2 m(mouseX, mouseY);
+        const int count = hqSalvoMode ? 1 : HQ_TRIDENT_WARHEADS;
+        const float radius = TILE * (hqSalvoMode ? HQ_MISSILE_SPREAD : NUKE_RADIUS * std::sqrt(HQ_TRIDENT_SCALE));
+        for (int k = 0; k < count; k++) {
+            float a = k * 6.2831853f / HQ_TRIDENT_WARHEADS;
+            Vec2 c = hqSalvoMode ? m : m + Vec2(std::cos(a), std::sin(a)) * (TILE * HQ_TRIDENT_SPREAD);
+            g.discFill(c.x, c.y, radius, rgb(255, 90, 50, 28));
+            g.dashedCircle(c.x, c.y, radius, rgb(255, 140, 90), wallTime * 25.0f);
+        }
+    } else if (nukeMode && rainBunker.valid()) {   // Rain Nukes: the wide circle the warheads fall in at random, and the size of one blast drifting round in it
         Vec2 m = Vec2(mouseX, mouseY);
         float pulse = 0.6f + 0.4f * std::sin(wallTime * 8.0f), R = RAIN_NUKE_AREA * TILE, nr = NUKE_RADIUS * TILE * std::sqrt(RAIN_NUKE_SCALE);
         g.discFill(m.x, m.y, R, rgb(255, 60, 40, (int)(26 * pulse)));
@@ -2546,7 +2663,7 @@ void Game::renderWorld() {
         }
         g.dashedCircle(m.x, m.y, sp, rgb(170, 255, 200), wallTime * 20.0f);
         g.circle(m.x, m.y, 4, rgb(220, 255, 230), 12);
-    } else if (nukeMode) {
+    } else if (nukeMode && !hqTargetSource.valid()) {
         Vec2 m = Vec2(mouseX, mouseY);
         float pulse = 0.6f + 0.4f * std::sin(wallTime * 8.0f);
         float nr = NUKE_RADIUS * TILE * (nukeMini ? std::sqrt(MINI_NUKE_SCALE) : (nukeIsland ? std::sqrt(ISLAND_NUKE_SCALE) : (nukeSub ? std::sqrt(SUB_NUKE_SCALE) : (nukeDeep ? std::sqrt(UNUKE_SCALE) : 1.0f))));
@@ -2804,6 +2921,10 @@ void Game::renderWorld() {
         if (h && h->kind != EK_RESOURCE && h->owner >= 0) snprintf(buf, sizeof buf, "FORCE FIRE: %s%s", h->isUnit() ? h->ut().name : h->bt().name, h->owner == g_sim.humanPlayer ? " (yours)" : g_sim.enemies(g_sim.humanPlayer, h->owner) ? "" : " (ally)");
         else snprintf(buf, sizeof buf, "FORCE FIRE: pick a unit or structure");
         g.text(mouseX + 12, mouseY - 4, buf, rgb(255, 120, 90));
+    }
+    else if (nukeMode && hqTargetSource.valid()) {
+        const char* aim = hqSalvoMode ? "Ballistic Salvo: pick a target" : "Trident: pick a target";
+        if (mouseY < VIEW_H) g.text(std::min(mouseX + 12, SCREEN_W - g.textW(aim) - 6), mouseY - 4, aim, rgb(255, 140, 90));
     }
     else if (nukeMode && rainBunker.valid()) {
         char rb[128]; snprintf(rb, sizeof rb, "RAIN NUKES: %d WARHEADS FALL AT RANDOM IN THE BIG CIRCLE (YOU TOO)", RAIN_NUKES);
@@ -3180,12 +3301,19 @@ void Game::renderHud() {
                 if (bt.role != BR_BUNKER && bt.role != BR_ANTINUKE) {   // the description, word-wrapped to the room there is (two lines unless the row below is taken)
                     int maxW = (e->queue.empty() ? INFO_W - 96 : (INFO_W - 96) / 2);
                     std::vector<std::string> dl = wrapTip(g, bt.desc, maxW);
-                    bool twoLines = !(bt.role == BR_TECH || bt.role == BR_NAVAL) && e->queue.empty();
+                    bool twoLines = !(bt.role == BR_TECH || bt.role == BR_NAVAL || bt.role == BR_HQ) && e->queue.empty();
                     for (size_t li = 0; li < dl.size() && li < (twoLines ? 2u : 1u); li++) {
                         std::string ln = dl[li];
                         if (li + 1 == (twoLines ? 2u : 1u) && dl.size() > li + 1) ln += " ...";
                         g.text(INFO_X + 86, hy + 70 + (int)li * 10, ln.c_str(), hudDim());
                     }
+                }
+                if (bt.role == BR_HQ && e->constructed) {
+                    const char* mode = e->hqEmergency ? "Emergency" : "Standard";
+                    const char* transition = e->hqEmergency ? (e->hqDome < 1 ? " (closing)" : "") : (e->hqDome > 0 ? " (opening)" : "");
+                    const int reserve = e->hqReserve < 0 ? 100 : (int)std::lround(100 * clampf(e->hqReserve / (std::max(e->maxHp, 1.0f) * HQ_RESERVE), 0, 1));
+                    snprintf(buf, sizeof buf, "%s%s  Snipers %d/%d  Reserve %d%%", mode, transition, g_sim.hqSnipers(*e), HQ_SNIPER_POSTS, reserve);
+                    g.text(INFO_X + 86, hy + 84, buf, hudDim());
                 }
                 if (bt.role == BR_TECH && e->constructed) {
                     const ProgramType& pg = PROGRAMS[pl.faction];
@@ -3201,15 +3329,20 @@ void Game::renderHud() {
                     if (g_sim.revealed(g_sim.humanPlayer)) { snprintf(buf, sizeof buf, "%s: %ds left", SCANS[pl.faction].name, (int)std::ceil(pl.revealUntil - g_sim.time)); g.text(INFO_X + 86, hy + 98, buf, accent); }
                 }
                 if (!e->queue.empty()) {
-                    g.text(INFO_X + 330, hy + 58, "Queue (click to cancel)", hudDim());
+                    int hoverQueue = -1;
                     int qx = INFO_X + 330, qy = hy + 70;
                     for (int i = 0; i < (int)e->queue.size() && i < 9; i++) {
                         g.bevelPanel(qx + i * 30, qy, 28, 28, shade(base, 0.55f), false);
                         g.draw(g.unitBody[e->queue[i]][slotOf(e->owner)], qx + i * 30 + 14, qy + 14, 0, 0.8f);
                         if (i == 0) hpBar(g, qx, qy + 30, 28, e->queueProgress);
+                        if (mouseX >= qx + i * 30 && mouseX < qx + i * 30 + 28 && mouseY >= qy && mouseY < qy + 28) hoverQueue = i;
                     }
+                    if (hoverQueue >= 0) {
+                        snprintf(buf, sizeof buf, "Cancel for $%d", g_sim.trainCost(*e, e->queue[hoverQueue]));
+                        g.text(qx, hy + 58, buf, hudDim());
+                    } else g.text(qx, hy + 58, "Queue (click to cancel)", hudDim());
                     snprintf(buf, sizeof buf, "%s %d%%", UNITS[e->queue[0]].name, (int)(e->queueProgress * 100)); g.text(INFO_X + 330, hy + 104, buf, hudText());
-                } else if (e->constructed && (bt.role == BR_BARRACKS || bt.role == BR_FACTORY || bt.role == BR_AIRFIELD || bt.role == BR_HQ || bt.role == BR_SUPPLY || bt.role == BR_NAVAL)) g.text(INFO_X + 330, hy + 58, "Production idle", hudDim());
+                } else if (e->constructed && (bt.role == BR_BARRACKS || bt.role == BR_FACTORY || bt.role == BR_AIRFIELD || bt.role == BR_SUPPLY || bt.role == BR_NAVAL)) g.text(INFO_X + 330, hy + 58, "Production idle", hudDim());
                 if (pl.lowPower() && bt.power < 0 && bt.role != BR_ANTINUKE) g.text(INFO_X + 86, hy + (bt.role == BR_TECH || bt.role == BR_NUKE || bt.role == BR_UNUKE || bt.role == BR_INCOME || bt.role == BR_NAVAL ? 110 : 98), "LOW POWER: reduced output", rgb(255, 140, 120));
                 if (bt.role == BR_INCOME && e->constructed) {
                     bool half = pl.lowPower() && bt.power < 0;
@@ -3271,6 +3404,7 @@ void Game::renderHud() {
     }
     // command grid
     buildButtons();
+    const Entity* production = selectedBuilding();
     hoverButton = -1;
     for (size_t i = 0; i < buttons.size(); i++) {
         Button& b = buttons[i];
@@ -3291,8 +3425,16 @@ void Game::renderHud() {
             while (cut.size() > 2 && g.textW((cut + ".").c_str()) > b.x + b.w - 3 - tx) cut.pop_back();
             g.text(tx, b.y + ly, (cut + ".").c_str(), tc);
         } else g.text(tx, b.y + ly, b.label, tc);
-        int cost = b.kind == BK_BUILD ? BUILDS[b.id].cost : (b.kind == BK_TRAIN ? UNITS[b.id].cost : -1);
+        int cost = b.kind == BK_BUILD ? BUILDS[b.id].cost : (b.kind == BK_TRAIN && production ? g_sim.trainCost(*production, b.id) : -1);
         if (cost >= 0) { snprintf(buf, sizeof buf, "$%d", cost); g.text(tx, b.y + sy, buf, pl.money >= cost ? rgb(240, 220, 130) : rgb(255, 120, 100)); }
+        if (production && (b.kind == BK_HQTRIDENT || b.kind == BK_HQSALVO || b.kind == BK_HQSCAN)) {
+            if (const char* reason = hqBlocked(*production)) g.text(tx, b.y + sy, reason, hudDim());
+            else {
+                const int rem = (int)std::ceil(hqReadyAt(*production, b.kind) - g_sim.time);
+                if (rem > 0) { snprintf(buf, sizeof buf, "%d:%02d", rem / 60, rem % 60); g.text(tx, b.y + sy, buf, hudDim()); }
+                else g.text(tx, b.y + sy, "READY", accent);
+            }
+        }
         if (b.kind == BK_POWER || b.kind == BK_SCAN || b.kind == BK_DROP || b.kind == BK_AID || b.kind == BK_AIRSTRIKE || b.kind == BK_FLEET || b.kind == BK_HELICALL || b.kind == BK_BUNKERSCAN || b.kind == BK_NUKEBOMBER || b.kind == BK_ISLANDNUKE || b.kind == BK_RELICNUKE || b.kind == BK_SUBNUKE) {
             float rem = b.kind == BK_DROP ? g_sim.dropWait(g_sim.humanPlayer) : b.kind == BK_AID ? g_sim.aidWait(g_sim.humanPlayer) : b.kind == BK_AIRSTRIKE ? g_sim.strikeWait(g_sim.humanPlayer) : b.kind == BK_FLEET ? g_sim.fleetWait(g_sim.humanPlayer) : b.kind == BK_HELICALL ? g_sim.heliCallWait(g_sim.humanPlayer) : b.kind == BK_BUNKERSCAN ? g_sim.bunkerScanWait(g_sim.humanPlayer)
                       : b.kind == BK_NUKEBOMBER ? g_sim.bomberWait(g_sim.humanPlayer) : b.kind == BK_ISLANDNUKE ? g_sim.islandNukeWait(g_sim.humanPlayer) : b.kind == BK_RELICNUKE ? g_sim.relicNukeWait(g_sim.humanPlayer) : b.kind == BK_SUBNUKE ? g_sim.subNukeWait(g_sim.humanPlayer) : (b.kind == BK_POWER ? pl.powerReady : pl.scanReady) - g_sim.time;
@@ -3321,7 +3463,7 @@ void Game::renderHud() {
             if (rem > 0) { snprintf(buf, sizeof buf, "%d:%02d", (int)rem / 60, (int)rem % 60); g.text(tx, b.y + sy, buf, hudDim()); }
             else g.text(tx, b.y + sy, "READY", accent);
         }
-        const char* hk = kindHotkey(b.kind, b.id);
+        const char* hk = kindHotkey(b.kind, b.id, hqRecruitPage);
         if (hk) g.text(b.x + b.w - 12, b.y + sy, hk, accent);
         if (b.kind == BK_BUILD && placingType == b.id) g.box(b.x, b.y, b.w, b.h, accent);
     }
@@ -3348,6 +3490,7 @@ void Game::renderHud() {
             "Structure selected         train units; right-click ground for rally; Del sells",
             "F + click / Ctrl+right-click  force fire on your own or an ally's unit or structure (they never shoot back)",
             "F or Ctrl while aiming     a strike power hits friendly ground too (a nuke always does)",
+            "Command Center            M Emergency / Standard, K Trident, B Ballistic Salvo, O Satellite, R recruit page",
             "Tech structure            X strike, V map scan (30s), R Advanced Program, P airdrop, I Air Strike, L Fleet Call, B Nuclear Bomber, D aid drop, U/G/E/N/H/A upgrades",
             "Wall (pasture/defense)    W: unlimited thick wall segments; H: Hyper Protection, A: Anti-Rocket wall lasers (rockets, nukes, aircraft)",
             "Spy selected              right-click an enemy structure, an island launcher or a Bastion Wall to take it (swims across water)",
@@ -3495,6 +3638,17 @@ void Game::drawAidDrops() {
 
 void Game::drawNukes() {
     Gfx& g = g_gfx;
+    for (const auto& m : g_sim.hqMissiles) {   // a Command Center's ballistic salvo
+        if (m.t < 0) continue;
+        const Vec2 w = Sim::hqMissileAirPos(m, m.t);
+        const Vec2 d = (Sim::hqMissileAirPos(m, m.t + 0.03f) - Sim::hqMissileAirPos(m, std::max(0.0f, m.t - 0.03f))).norm();
+        const Vec2 s = worldToScreen(w), gs = worldToScreen(m.from + (m.pos - m.from) * clampf(m.t / m.dur, 0, 1));
+        g.drawSized(g.shadowSmall, gs.x, gs.y + 2, 14, 8, 0, rgb(255, 255, 255), 130);
+        g.glowAdd(s.x - d.x * 10, s.y - d.y * 10, 11, Color{255, 170, 90, 190});
+        g.draw(g.fxs.rocket, s.x, s.y, std::atan2(d.y, d.x), 1.35f);
+        if (frameDt > 0 && fxRng.f() < 30.0f * frameDt)
+            emitP(w.x - d.x * 12, w.y - d.y * 12, fxRng.f(-4, 4), fxRng.f(-4, 4), fxRng.f(0.8f, 1.5f), 2.5f, 9.0f, rgb(230, 226, 220, 170), PK_SMOKE, (u8)fxRng.range(0, 3), 0, 0.5f, fxRng.f(0, 6), 0.2f);
+    }
     for (auto& n : g_sim.nukes) {
         float k = clampf(n.t / Sim::flightOf(n), 0, 1);
         Vec2 tgt = worldToScreen(n.pos);

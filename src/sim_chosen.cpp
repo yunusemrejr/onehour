@@ -69,6 +69,11 @@ bool Sim::chosenAct(Entity& e, Entity& t) {
     if (e.cooldown > 0) return true;
     if (t.isBuilding()) {
         if (!(t.constructed || t.district >= 0) || !spyMayTake(e.owner, t)) return false;
+        if (isHq(t)) {   // no instant take on a Command Center: it goes to work at the wall like an infiltrator (a move order is left alone)
+            if (e.order == O_MOVE) return false;
+            if (e.order != O_CAPTURE || e.targetEnt != refOf(t)) { e.order = O_CAPTURE; e.targetEnt = refOf(t); e.actionTimer = 0; e.path.clear(); }
+            return true;
+        }
         std::vector<Ref> garrison = t.passengers;   // (a bunker's or stronghold's soldiers come out under the Chosen's eye: they change sides too)
         int from = t.owner;
         captureBuilding(t, e);

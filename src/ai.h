@@ -104,8 +104,9 @@ enum AiFeat2 { F2_CHOSEN = 1,     // The Chosen (ai_chosen.cpp): trained once a 
                F2_GHOSTS = 8388608, // Ghosts, Ghost2 and Bunkers from Hell (ai_ghosts.cpp, Normal and up)
                F2_CUNNING = 16777216, // hard to read (ai_cunning.cpp, Normal and up): a temper that changes with the war, approaches round known guns and used lanes,
                                   // attacks while the enemy's army is seen elsewhere, raids on unguarded haulers, uneven timing
-               F2_ALL = 7 | 16 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096,
-               F2_DEFAULT = F2_CHOSEN | F2_HELIHUNT | F2_SHARP | F2_VARY | F2_RELIC | F2_SUBS | F2_GAMBIT | F2_COMMAND | F2_EXPAND | F2_SPLIT | F2_PUSH | F2_PHANTOM | F2_WARY | F2_SPREAD | F2_FORTIFY | F2_TRAP | F2_FIRE | F2_GHOSTS | F2_CUNNING };   // (feints are not on: Hard 42-51 with them, 51-40 without, against a 50-42 baseline; no gain on Brutal)
+               F2_EMPIRE = 1 << 25, // additional Command Centers, island colonies, gates and independent raids
+               F2_ALL = 7 | 16 | 32 | 64 | 128 | 256 | 512 | 1024 | 2048 | 4096 | F2_EMPIRE,
+               F2_DEFAULT = F2_CHOSEN | F2_HELIHUNT | F2_SHARP | F2_VARY | F2_RELIC | F2_SUBS | F2_GAMBIT | F2_COMMAND | F2_EXPAND | F2_SPLIT | F2_PUSH | F2_PHANTOM | F2_WARY | F2_SPREAD | F2_FORTIFY | F2_TRAP | F2_FIRE | F2_GHOSTS | F2_CUNNING | F2_EMPIRE };   // (feints are not on: Hard 42-51 with them, 51-40 without, against a 50-42 baseline; no gain on Brutal)
                // (Nov 2026, Hard, 48 games each against the defaults: null control 21-26, F2_GAMBIT 21-23 (on: no loss of strength, more variety between
                // matches), F2_PINCER 22-25 (off: most flanks time out at 45 s and lose units on the way round), F2_SOFTSPOT 19-27 (off))
                // (Nov 2026, new side with one bit against the defaults, 48 games per seed, wins-losses, seeds 1 and 2 pooled; the null control is the same masks on both sides:
@@ -308,6 +309,47 @@ struct AiPlayer {
     Vec2 approachPoint(const std::vector<Ref>& units, const Entity& tgt);
     Entity* openDoor(const std::vector<Ref>& army);
     Entity* raidTarget(float guardMax);
+    // ---- F2_EMPIRE: independent clocks so a stalled project never blocks the main army
+    Rng empireRng{ 1 };
+    float nextHqTry = 0;               // the next look for a Command Center site
+    float nextEmpireHq = 0, nextHqPower = 0, nextEmpireWall = 0, nextWaymaker = 0, nextIsland = 0, nextEmpireRaid = 0, nextEmpireProduction = 0;
+    float promotedAt = -1000;
+    struct HqWatch { Ref hq; float dangerAt; };
+    std::vector<HqWatch> hqWatch;
+    std::vector<float> waymakerTimes;
+    struct Colony {
+        Vec2 ground;
+        Ref anchor;
+    };
+    std::vector<Colony> colonies;
+    struct IslandMission {
+        enum Stage { Acquire, Board, Fly, Build } stage = Acquire;
+        bool active = false;
+        Vec2 ground, landing;
+        Ref lifter, dozer, anchor;
+        float deadline = 0;
+    } island;
+    std::vector<std::pair<Vec2, float>> rejectedIslands;
+    std::vector<Ref> empireRaid;
+    Ref empireRaidGoal, lastEmpireRaidGoal;
+    Vec2 lastEmpireRaidAt;
+    float empireRaidUntil = 0;
+    bool empire() const { return on2(F2_EMPIRE) && g_sim.players[player].difficulty >= 1; }
+    bool islandReserved(Ref r) const { return island.active && (r == island.dozer || r == island.lifter); }
+    bool inEmpireRaid(Ref r) const { return std::find(empireRaid.begin(), empireRaid.end(), r) != empireRaid.end(); }
+    void promoteEmpire(int difficulty);
+    void empireOps(bool threatened, int enemyInf, int enemyVeh, int enemyAir);
+    void empireHqOps();
+    int empireHqLimit() const;
+    void empireProduction(int enemyInf, int enemyVeh, int enemyAir);
+    void islandOps();
+    void empireRaidOps(const std::vector<Ref>& idleArmy, bool threatened);
+    void empireWalls();
+    bool empireBuildAt(Ref dozer, int type, Vec2 near, int maxRing, bool clearHq = false);
+    bool trimForHq(Ref dozer, int type, Vec2 near, int maxRing);
+    bool layWaymaker(Ref dozer, int tx, int ty, int reserve);
+    void empireTrim();
+    void empireTrace(const char* event, Vec2 at, int value) const;
     void init(int p, u64 seed);
     void endWave(float remainingValue);
     void learnOutcomes();
@@ -405,7 +447,7 @@ struct AiPlayer {
     bool findBunkerSpot(int buildType, int& tx, int& ty);
 private:
     bool tryBuild(int buildType, Vec2 preferNear, int maxRing = 22);
-    int fortTry(int buildType, Vec2 want, int tol);   // F2_FORTIFY: a structure on the tile nearest to want (within tol tiles) that the usual rules allow: 1 ordered, 0 no dozer or money, 2 no such tile
+    int fortTry(int buildType, Vec2 want, int tol, Ref dozer = NOREF);   // F2_FORTIFY: a structure on the tile nearest to want (within tol tiles) that the usual rules allow: 1 ordered, 0 no dozer or money, 2 no such tile
     bool slotHeld(BuildRole role, Vec2 at, float tolTiles) const;   // F2_FORTIFY: one of ours (finished or not) of this role stands within tolTiles of at
     int chooseUnit(BuildRole role, int enemyInf, int enemyVeh, int enemyAir);
     Entity* softObjective(const std::vector<Ref>& attackers, const Entity* skip);   // F2_PUSH: the softest economic objective the army outguns (null: none)

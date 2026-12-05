@@ -394,10 +394,172 @@ bool AiPlayer::buildAt(int buildType, Vec2 site, Vec2 prefer, int maxRing) {
     return found && S.cmdBuild(S.refOf(*d), buildType, tx, ty);
 }
 
+void AiPlayer::islandOps() {
+    Sim& S = g_sim;
+    const Player& pl = S.players[player];
+    if (S.time < nextIsland) return;
+    nextIsland = S.time + 2;
+    const int cap = pl.difficulty >= 3 ? 4 : pl.difficulty;
+    const int base = firstBuildOf(pl.faction);
+    const bool cyber = pl.faction == F_CYBER;
+    const int liftType = cyber ? U_C_CARGO : U_K_CARGO;
+    const int bunker = cyber ? B_C_BUNKER : B_K_BUNKER;
+    const Vec2 home = g_map.nearestFree(pl.basePos, 8);
+    colonies.erase(std::remove_if(colonies.begin(), colonies.end(), [&](const Colony& c) {
+        const Entity* e = S.get(c.anchor); return !e || e->owner != player;
+    }), colonies.end());
+    rejectedIslands.erase(std::remove_if(rejectedIslands.begin(), rejectedIslands.end(), [&](const auto& r) {
+        return S.time >= r.second;
+    }), rejectedIslands.end());
+    auto finish = [&](bool failed) {
+        if (failed) rejectedIslands.push_back({island.ground, S.time + 200});
+        if (const Entity* h = S.get(island.lifter)) if (h->owner == player) {
+            if (!h->passengers.empty()) S.cmdUnload(island.lifter, true, home);
+            else S.cmdMove({island.lifter}, home, false);
+        }
+        if (const Entity* d = S.get(island.dozer)) if (d->owner == player && d->order == O_ENTER) S.cmdStop({island.dozer});
+        island = IslandMission{}; nextIsland = S.time + (failed ? 12 : 20);
+    };
+    if (!island.active) {
+        if (S.time < (pl.difficulty == 3 ? 175 : 230) || pl.money < 4000 || (int)colonies.size() >= cap) return;
+        float best = -1e9; Vec2 ground, landing;
+        auto sample = [&](float cx, float cy, float rx, float ry) {
+            Vec2 center(cx * TILE, cy * TILE);
+            for (const auto& c : colonies) if (dist(center, c.ground) < TILE) return;
+            for (const auto& r : rejectedIslands) if (dist(center, r.first) < TILE) return;
+            // Choose a genuine island tile, enough inland to leave room for the chopper's rear ramp.
+            bool occupied = false;
+            for (const auto& e : S.ents) {
+                if (!e.alive || e.owner < 0 || e.carrier.valid() || e.kind == EK_RESOURCE || e.isAir() || (e.isUnit() && e.ut().naval)) continue;
+                const float x = e.pos.x / TILE - cx, y = e.pos.y / TILE - cy;
+                if (x*x / (rx*rx) + y*y / (ry*ry) < 1.15f && (S.enemies(player, e.owner) || (e.owner != player && e.isBuilding()))) { occupied = true; break; }
+            }
+            if (occupied) return;
+            for (int i = 0; i < 25; ++i) {
+                float a = i * 2.3999632f, rad = 0.77f * std::sqrt(i / 24.0f);
+                const int x = tileOf((cx + std::cos(a) * rx * rad) * TILE), y = tileOf((cy + std::sin(a) * ry * rad) * TILE);
+                bool clear = true;
+                for (int j = -1; j <= 1 && clear; ++j) for (int k = -1; k <= 1; ++k) if (!g_map.passable(x+k, y+j)) { clear = false; break; }
+                if (!clear) continue;
+                Vec2 at = tileCenter(x, y);
+                if (g_map.sameGround(at, home) || S.inFallout(at, 3 * TILE)) continue;
+                const float score = std::min(20.0f, std::min(rx, ry)) * 3 - dist(home, at) / TILE * 0.45f - siteRisk(at) / 120.0f;
+                if (score > best) { best = score; ground = center; landing = at; }
+            }
+        };
+        for (const auto& i : g_map.islands) sample(i.cx, i.cy, i.r, i.r);
+        for (const auto& i : g_map.seaIslands) sample(i.cx, i.cy, i.rx, i.ry);
+        if (best == -1e9) { nextIsland = S.time + 35; return; }
+        island.active = true; island.ground = ground; island.landing = landing; island.deadline = S.time + 150;
+    }
+    if (S.time >= island.deadline) {
+        const Entity* anchor = S.get(island.anchor);
+        if (anchor && anchor->owner == player && anchor->constructed) { colonies.push_back({island.ground, island.anchor}); finish(false); }
+        else finish(true);
+        return;
+    }
+    Entity* d = S.get(island.dozer); Entity* h = S.get(island.lifter);
+    if ((island.dozer.valid() && (!d || d->owner != player)) || (island.lifter.valid() && (!h || h->owner != player))) {
+        const Entity* anchor = S.get(island.anchor);
+        if (anchor && anchor->owner == player && anchor->constructed) { colonies.push_back({island.ground, island.anchor}); finish(false); }
+        else finish(true);
+        return;
+    }
+    if (island.stage == IslandMission::Acquire) {
+        if (!S.techOnline(player)) {
+            if (S.countRole(player, BR_TECH, false) == 0 && pl.money > BUILDS[base+BR_TECH].cost + 1600) tryBuild(base+BR_TECH, pl.basePos);
+            return;
+        }
+        if (S.countRole(player, BR_AIRFIELD, true) == 0) {
+            if (S.countRole(player, BR_AIRFIELD, false) == 0 && pl.money > BUILDS[base+BR_AIRFIELD].cost + 1600) tryBuild(base+BR_AIRFIELD, pl.basePos);
+            return;
+        }
+        if (!h) {
+            bool queued = false; Entity* field = nullptr;
+            for (auto& u : S.ents) {
+                if (!u.alive || u.owner != player) continue;
+                if (u.isUnit() && u.type == liftType && u.passengers.empty() && !u.unloading && u.order == O_IDLE && u.hp >= u.maxHp * 0.45f) { h = &u; break; }
+                if (u.isBuilding() && u.constructed && u.bt().role == BR_AIRFIELD) {
+                    queued |= std::find(u.queue.begin(), u.queue.end(), liftType) != u.queue.end();
+                    if (!field || u.queue.size() < field->queue.size()) field = &u;
+                }
+            }
+            if (!h) {
+                if (!queued && field && field->queue.size() < 3 && pl.money >= UNITS[liftType].cost + 1500) S.cmdTrain(S.refOf(*field), liftType);
+                return;
+            }
+        }
+        int homeDozers = 0;
+        for (auto& u : S.ents) if (u.alive && u.owner == player && u.isUnit() && u.ut().role == UR_DOZER && !civicDozerType(u.type) && !u.carrier.valid() && g_map.sameGround(u.pos, home)) {
+            ++homeDozers;
+            if (u.order == O_IDLE && (!d || dist2(u.pos, h->pos) < dist2(d->pos, h->pos))) d = &u;
+        }
+        if (homeDozers < 2) {
+            const int type = firstUnitOf(pl.faction);
+            for (auto& b : S.ents) if (b.alive && b.owner == player && Sim::isHq(b) && b.constructed && b.queue.empty() &&
+                                        g_map.sameGround(g_map.nearestFree(b.pos, 6), home) && pl.money > S.trainCost(b, type) + 1600) { S.cmdTrain(S.refOf(b), type); break; }
+            return;
+        }
+        if (!d || !S.canBoard(*d, *h)) return;
+        island.dozer = S.refOf(*d); island.lifter = S.refOf(*h);
+        island.stage = IslandMission::Board; island.deadline = S.time + 45;
+        S.cmdMove({island.lifter}, d->pos, false);
+        S.cmdEnter({island.dozer}, island.lifter);
+        return;
+    }
+    if (island.stage == IslandMission::Board) {
+        if (d->carrier == island.lifter) {
+            island.stage = IslandMission::Fly; island.deadline = S.time + 90;
+            S.cmdUnload(island.lifter, true, island.landing);
+        } else if (h->order == O_IDLE && d->order != O_ENTER) S.cmdEnter({island.dozer}, island.lifter);
+        return;
+    }
+    if (island.stage == IslandMission::Fly) {
+        if (d->carrier.valid()) {
+            if (h->order != O_UNLOAD && !h->unloading) S.cmdUnload(island.lifter, true, island.landing);
+            return;
+        }
+        if (dist(d->pos, island.landing) > 6 * TILE || g_map.sameGround(d->pos, home)) { finish(true); return; }
+        empireTrace("ISLAND LANDING", d->pos, island.dozer.idx);
+        S.cmdMove({island.lifter}, home, false);
+        island.lifter = NOREF; island.stage = IslandMission::Build; island.deadline = S.time + 180;
+        island.landing = d->pos;
+    }
+    if (d->order != O_IDLE) return;
+    const Ref dz = island.dozer;
+    const Vec2 at = island.landing;
+    auto build = [&](int type, int reserve, bool clear = false) {
+        if (pl.money < BUILDS[type].cost + reserve || !empireBuildAt(dz, type, at, 8, clear)) return false;
+        if (const Entity* u = S.get(dz)) if (const Entity* b = S.get(u->targetEnt)) empireTrace("ISLAND BUILD", b->pos, type);
+        return true;
+    };
+    const Entity* anchor = S.get(island.anchor);
+    if (!anchor || anchor->owner != player) {
+        if (island.anchor.valid()) { finish(true); return; }
+        bool hq = false;
+        if (S.countRole(player, BR_HQ, false) < empireHqLimit()) hq = build(base+BR_HQ, 1500);
+        if (hq || build(bunker, 950)) island.anchor = S.get(dz)->targetEnt;
+        return;
+    }
+    if (!anchor->constructed) { S.cmdAssist({dz}, island.anchor); return; }
+    const int support[] = {base+BR_TURRET, base+BR_AATURRET, cyber ? B_C_ANTINUKE : B_K_ANTINUKE, base+BR_INCOME};
+    for (int type : support) {
+        bool has = false;
+        for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.type == type && dist(e.pos, at) < 14 * TILE &&
+            g_map.sameGround(g_map.nearestFree(e.pos, 5), d->pos)) { has = true; break; }
+        if (!has && build(type, 1600)) return;
+    }
+    colonies.push_back({island.ground, island.anchor});
+    finish(false);
+}
+
 void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::vector<Entity*>& enemyUnits, const std::vector<Ref>& idleArmy, int harvesters) {
     Sim& S = g_sim;
     Player& pl = S.players[player];
     const bool spread = on2(F2_SPREAD);
+    const bool push = empire() && pl.difficulty >= 2;
+    const bool promoted = push && S.time - promotedAt < 55;
+    bool openedSite = false;
     const int slots = pl.difficulty >= 3 ? 8 : (pl.difficulty == 2 ? 6 : (pl.difficulty == 1 ? 4 : 2));
     if (!on2(F2_EXPAND) || slots == 0 || S.time < nextExpand) return;
     nextExpand = S.time + 1.5f;
@@ -560,9 +722,9 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
         if (!coreReady) continue;   // (no new work while home is short of its core or under attack)
         if (!x.active) {
             // the slot's turn: later slots wait for the earlier one to be finished, or lost and resting (not for ever behind one that never finishes)
-            const float startT = 75.0f + 45.0f * i;
-            const float startTm = 1.25f + 0.75f * i;
-            const float needMoney = 1100.0f;
+            const float startT = push ? 58.0f + 30.0f * i : 75.0f + 45.0f * i;
+            const float startTm = push ? startT / 60.0f : 1.25f + 0.75f * i;
+            const int needMoney = push ? 600 : 1100;
             bool prevOk = true;
             if (i > 0) {
                 const Expansion& q = xs[i - 1];
@@ -571,7 +733,8 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
                 else if (q.active) prevOk = S.time - q.chosenAt > 60.0f;
                 else prevOk = q.lostAt > -999.0f || S.time > 75.0f + 45.0f * (i - 1) + 60.0f;
             }
-            if (!prevOk || S.time - x.lostAt < 150.0f || tm < startTm || S.time < startT || pl.money < needMoney || harvesters < 2 || S.time < x.nextStep) continue;
+            if (promoted && S.time >= promotedAt + 3.0f * i) prevOk = true;
+            if ((push && openedSite) || !prevOk || S.time - x.lostAt < (push ? 95.0f : 150.0f) || tm < startTm || S.time < startT || pl.money < needMoney || harvesters < (push ? 1 : 2) || S.time < x.nextStep) continue;
             Entity* d = idleDozer();
             if (!d) continue;
             Vec2 site; bool piles = false; float gapDeg = 0; int target = -1;
@@ -579,6 +742,7 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
                 target = foeFor(i);
                 if (target < 0 || !chooseForward(*d, i, target, site, piles, gapDeg)) { forward = false; target = -1; if (!chooseSite(*d, i, site, piles)) { x.nextStep = S.time + 20.0f; continue; } }
             } else if (!chooseSite(*d, i, site, piles)) { x.nextStep = S.time + 20.0f; continue; }
+            openedSite = true;
             x = Expansion(); x.active = true; x.pos = site; x.chosenAt = S.time; x.piles = piles; x.forward = forward; x.target = target;
             if (aiDebugX()) {
                 if (forward) fprintf(stderr, "[ai%d t=%.0f] EXPANSION %d (forward) chosen at %d,%d: against P%d, %.0f tiles from its home at %.0f deg, %.0f deg from the nearest base of the team, %.0f tiles from our home, %s\n", player, S.time, i, tileOf(site.x), tileOf(site.y), target, dist(site, S.players[target].basePos) / TILE,
@@ -614,7 +778,7 @@ void AiPlayer::expansionOps(float tm, bool coreReady, bool threat, const std::ve
         for (const Step& st : (x.forward ? forwardBase : economic)) {
             if (st.have >= st.want) continue;
             const int type = base + st.role;
-            if (pl.money < BUILDS[type].cost + 500) break;   // (the next piece in its turn: the army keeps its share of the money)
+            if (pl.money < BUILDS[type].cost + (push ? 250 : 500)) break;   // (the next piece in its turn: the army keeps its share of the money)
             if (buildAt(type, x.pos, st.at, 12)) {
                 ordered = true;
                 if (x.firstAt < 0) { x.firstAt = S.time; xFounded++; if (x.forward) xFwdFounded++; }

@@ -149,8 +149,11 @@ bool frontierMapTest(u64 seed) {
         return false;
     };
     std::vector<Vec2> path;
+    // Use the larger HQ footprint so the probe reaches the perimeter even at occupied starts.
+    const int startW=std::max(BUILDS[B_C_HQ].w,BUILDS[B_K_HQ].w);
+    const int startH=std::max(BUILDS[B_C_HQ].h,BUILDS[B_K_HQ].h);
     for(auto s:g_map.starts) {
-        VERIFY11(reached(s.tx-2,s.ty-2,4,4),"a start has no connected staging ground");
+        VERIFY11(reached(s.tx-startW/2,s.ty-startH/2,startW,startH),"a start has no connected staging ground");
         Vec2 to=g_map.nearestFree(tileCenter(s.tx,s.ty)+Vec2(0,6*TILE),10);
         VERIFY11(g_map.findPath(start,to,path),"default-budget pathfinding cannot cross the map");
         for(Vec2 p:path) VERIFY11(g_map.passable(tileOf(p.x),tileOf(p.y)),"a path waypoint crosses an obstacle");

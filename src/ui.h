@@ -64,6 +64,10 @@ struct Game {
     Ref nostopmeBunker;             // nukeMode for this Bunker from Hell's nostopme warhead
     float ghostStrikeWait() const;  // seconds until the human's Ghost Strike is ready (0 ready, -1 no pair)
     bool relicPage = false;         // the dozer bar shows the relic structures (an army holding a Relic Command)
+    bool hqRecruitPage = false;
+    Ref hqPageOwner;
+    Ref hqTargetSource;             // the Command Center that opened the target picker
+    bool hqSalvoMode = false;       // nukeMode with hqTargetSource: salvo instead of Trident
     bool launchNuke(Vec2 at);       // fires the missile (a selected ready bunker's, else any ready one); false if none could go
     bool dropMode = false;          // picking a paradrop zone
     bool strikeMode = false;        // picking the spot a Phone Strike package is called in on

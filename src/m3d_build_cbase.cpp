@@ -1,4 +1,4 @@
-// One Hour - 3D models: the CYBER base structures (Command Core, Supply Hub, Barracks, Assembly Plant, Drone Pad, Data Center,
+// One Hour - 3D models: the CYBER base structures (Supply Hub, Barracks, Assembly Plant, Drone Pad, Data Center,
 // Laser Turret, Patriot Battery, Bitcoin Datacenter, Nuke Ramp) plus the two aiming heads the game turns itself.
 // Plan positions follow the old 2D painters in artb.cpp (Bld::block(x, y, w, h, ht)); old heights convert with z = ht / 0.7.
 #include "m3d_parts.h"
@@ -49,51 +49,6 @@ inline void dish(Model& m, float x, float y, float zBase, float r, Color rim) {
     m.rod({ x, y, zBase + r * 0.5f }, { x + r * 0.8f, y + r * 0.8f, zBase + r * 1.15f }, 0.28f, pal::cSteel).m(METAL).f(F_NOSHADOW);
     m.ball(x + r * 0.82f, y + r * 0.82f, zBase + r * 1.18f, 0.7f, 0.7f, 0.7f, pal::cHull).m(METAL);
 }
-// radome: a drum with a seamed pale dome
-inline void radome(Model& m, float x, float y, float zBase, float r, float ht, Color drum) {
-    m.cyl('z', x, y, zBase + ht * 0.5f, r * 0.9f, ht * 0.5f, drum).m(MATTE).t(T_PANEL, 7).bev(0.5f);
-    m.dome(x, y, zBase + ht, r, r, r * 0.8f, pal::cRoof).t(T_PANEL, 5);
-    m.cyl('z', x, y, zBase + ht + r * 0.72f, r * 0.16f, 0.3f, pal::cTrim).bev(0.15f);
-}
-
-// ---------------------------------------------------------------- Command Core, 4 x 4 tiles
-// A blast-hardened concrete base with a second storey of tinted glass and a helipad, a radome, coolers, dishes and a comms mast on the roof.
-static void cHQ(Model& m, int) {
-    using namespace pal;
-    const float W = 4 * BPX, H = 4 * BPX, zLo = 16 * HT, zUp = zLo + 12 * HT;
-    m.dirt = 0.10f;
-    footing(m, W / 2, H / 2, W / 2 - 1, H / 2 - 1, true, 1);
-    // lower floor: thick concrete, a row of blast windows and a heavy door on the south face
-    m.slab(64, 87, 56, 31, 0.9f, zLo - 0.9f, cWall).m(PAINT).t(T_PANEL, 14).bev(0.8f);
-    m.box(64, 118.4f, zLo * 0.52f, 55, 0.35f, 4.2f, cWall2).t(T_WINDOWS, 8, cWin).bev(0.2f);
-    m.box(64, 87, zLo + 0.35f, 53, 28, 0.4f, cWall2).m(MATTE).t(T_PANEL, 12).bev(0.3f);      // recessed roof panel
-    rollDoor(m, 64, 118, 0.9f, 16, 12 * HT, cSteel);
-    m.box(64, 118.6f, 12 * HT + 2.4f, 1.2f, 0.5f, 0.7f, cGlow).m(EMIT);
-    for (int s = -1; s <= 1; s += 2) m.slab(64 + s * 22, 125, 7, 2, 0.9f, 3 * HT, cConc).m(MATTE).t(T_PANEL, 6).bev(0.5f);   // jersey barriers
-    // second storey: pale cladding, glazed office band, its own roof with a helipad
-    m.slab(64, 75, 34, 15, zLo, 12 * HT, cHull).m(PAINT).t(T_PANEL, 9).bev(0.7f);
-    m.box(64, 90.4f, zLo + 6 * HT, 33, 0.35f, 4.0f, cWall2).t(T_WINDOWS, 7.5f, cWin).bev(0.2f);
-    m.slab(64, 75, 33, 14, zUp, 0.45f, cRoof).m(PAINT).t(T_PANEL, 8).bev(0.2f);
-    m.cyl('z', 64, 75, zUp + 0.5f, 9.2f, 0.22f, OWNER).bev(0.2f);                             // helipad ring in the owner's colour
-    m.box(60.6f, 75, zUp + 0.62f, 0.6f, 4.6f, 0.2f, cRoof).bev(0.1f).f(F_NOSHADOW);
-    m.box(67.4f, 75, zUp + 0.62f, 0.6f, 4.6f, 0.2f, cRoof).bev(0.1f).f(F_NOSHADOW);
-    m.box(64, 75, zUp + 0.62f, 3.4f, 0.6f, 0.2f, cRoof).bev(0.1f).f(F_NOSHADOW);
-    m.slab(64, 63.2f, 30, 1.6f, zUp + 0.45f, 0.5f, OWNER).bev(0.15f);                         // owner's band on the roof's north edge
-    mast(m, 36, 69, zUp, 9 * HT, cAvRed);
-    // roof plant west and east of the storey, dishes and the comms mast on the lower roof
-    plant(m, 18, 93, 16, 10, zLo, 5 * HT, true, 3.9f);
-    plant(m, 108.5f, 75.5f, 17, 11, zLo, 5 * HT, true, 4.2f);
-    radome(m, 19, 80, zLo, 8, 12 * HT, cConc);
-    dish(m, 108, 73, zLo, 6.5f, cHull2);
-    dish(m, 111, 104, zLo, 4.5f, cHull2);
-    mast(m, 103, 62, zLo, 29 * HT, cAvRed);
-    for (int s = -1; s <= 1; s += 2) m.rod({ 103 + s * 2.0f, 62, zLo }, { 103 + s * 6.5f, 62, zLo + 20 }, 0.24f, cSteel).m(METAL).f(F_NOSHADOW);
-    m.box(52, 124, 0.9f + 1.0f, 8, 2.0f, 0.25f, cPaint).t(T_HAZARD, 2.2f, cDark).bev(0.1f);   // kerb stripes on the apron
-    m.box(76, 124, 0.9f + 1.0f, 8, 2.0f, 0.25f, cPaint).t(T_HAZARD, 2.2f, cDark).bev(0.1f);
-    m.ball(24, 116, 2.2f, 1.0f, 1.0f, 1.0f, cGlow).m(EMIT); m.ball(104, 116, 2.2f, 1.0f, 1.0f, 1.0f, cGlow).m(EMIT);
-}
-M3D_BUILD(B_C_HQ, cHQ)
-
 // ---------------------------------------------------------------- Supply Hub, 3 x 3 tiles
 // A steel-clad warehouse with a skylit roof over a loading dock, an office block, stacked containers, pallets and a forklift.
 static void cSupply(Model& m, int) {

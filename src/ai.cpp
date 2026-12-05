@@ -279,6 +279,7 @@ void AiPlayer::observe(int enemyInf, int enemyVeh, int enemyAir, float threatVal
 }
 void AiPlayer::init(int p, u64 seed) {
     player = p; rng = Rng(seed);
+    empireRng = Rng(seed * 0xD1342543DE82EF95ull + 0x4E4241);
     varyRng = Rng(seed * 0x9E3779B97F4A7C15ull + 0x5EED); waveTaste = (u32)varyRng.next(); pace = 0.92f + 0.16f * (varyRng.next() % 1001) / 1000.0f;
     // F2_GAMBIT: one commander in three-and-a-bit does not lean on anything; the others favour air, armour or (where the map has a shore site for a naval
     // yard near home) navy for the first 12 minutes
@@ -340,7 +341,7 @@ Entity* AiPlayer::idleDozer(bool civic) {
     Entity* best = nullptr; int bestRank = 99;
     for (auto& e : g_sim.ents) {
         int rank = dozerBuildRank(e, player, civic);
-        if (rank < bestRank) { bestRank = rank; best = &e; if (rank == 0) break; }
+        if (rank < bestRank && !islandReserved(g_sim.refOf(e))) { bestRank = rank; best = &e; if (rank == 0) break; }
     }
     return best;
 }
@@ -482,7 +483,7 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
         if (o.owner == player && producer(o.bt().role)) aprons.push_back({o.tx - 1, o.ty + o.bt().h, o.tx + o.bt().w, o.ty + o.bt().h + 1});
     }
     const bool iProduce = producer(b.role);
-    for (int ring = 3; ring <= maxRing; ring++) {
+    for (int ring = b.role == BR_HQ ? 0 : 3; ring <= maxRing; ring++) {
         for (int dy = -ring; dy <= ring; dy++) for (int dx = -ring; dx <= ring; dx++) {
             if (std::abs(dx) != ring && std::abs(dy) != ring) continue;
             int x = cx + dx, y = cy + dy;
@@ -1171,12 +1172,12 @@ void AiPlayer::think() {
             else if (ut.role == UR_SCOUT) scouts.push_back(S.refOf(e));      // spy drones see what is hidden and coordinate as a swarm
             else if (ut.role == UR_TRANSPORT) {}                             // (the commander has no use for cargo choppers)
             else if (ut.role == UR_DECON) decon.push_back(S.refOf(e));       // anti-radiation trucks scrub fallout off the base: never part of a wave
-            else if (ut.kind == UK_AIR) { if (!ut.temp) aircraft.push_back(S.refOf(e)); }   // (a Hotline Strike fighter is on loan: it flies its own run)
+            else if (ut.kind == UK_AIR) { if (!ut.temp && !inEmpireRaid(S.refOf(e))) aircraft.push_back(S.refOf(e)); }   // (a Hotline Strike fighter is on loan: it flies its own run)
             else if (smart && ut.role == UR_HEALER) medics.push_back(S.refOf(e));   // medics trail the army instead of leading the charge
             else if (subType(e.type)) {}   // (the submarines keep to themselves: subOps)
             else if (ut.naval) { fleet.push_back(S.refOf(e)); fleetValue += unitValue(e); shipsOrJeeps++; }   // (the fleet is handled apart from the land army)
             else {
-                if (e.carrier.valid() || e.order == O_ENTER || isTorcher(S.refOf(e)) || isHellGuard(S.refOf(e))) continue;
+                if (e.carrier.valid() || e.order == O_ENTER || isTorcher(S.refOf(e)) || isHellGuard(S.refOf(e)) || inEmpireRaid(S.refOf(e))) continue;
                 army.push_back(S.refOf(e)); armyCount++; armyValue += unitValue(e);
                 if (e.order == O_IDLE && !e.carrier.valid() && !(wingsPosted > 0 && inWing(S.refOf(e)))) idleArmy.push_back(S.refOf(e));   // (F2_TRAP: the ambush wings stay where they hide)
                 if (ut.cargoCap > 0 && ut.kind == UK_VEH) { jeeps.push_back(S.refOf(e)); shipsOrJeeps++; }
@@ -1208,7 +1209,9 @@ void AiPlayer::think() {
             }
             if (e.constructed && e.hp < e.maxHp * 0.6f && !(smart && S.inFallout(e.pos))) damaged.push_back(&e);
             switch (e.bt().role) {
-            case BR_HQ: hq = &e; break;
+            case BR_HQ:
+                if (!hq || !empire() || (e.constructed != hq->constructed ? e.constructed : dist2(e.pos, pl.basePos) < dist2(hq->pos, pl.basePos))) hq = &e;
+                break;
             case BR_SUPPLY: supplyHubs.push_back(&e); break;
             case BR_BARRACKS: barracks.push_back(&e); break;
             case BR_FACTORY: factories.push_back(&e); break;
@@ -1632,8 +1635,8 @@ void AiPlayer::think() {
         int wallType = pl.faction == F_CYBER ? B_C_WALL : B_K_WALL;
         int wantWalls = pl.difficulty >= 3 ? 90 : (pl.difficulty == 2 ? 52 : (pl.difficulty == 1 ? 24 : 0));
         if (tu[TU_WALLS] != 1.0f) wantWalls = (int)(wantWalls * tu[TU_WALLS] + 0.5f);
-        if (!built && smart && walls < wantWalls && minutes > 1.5f && pl.money > 650 && fortify && !lanes.empty()) built = fortWallsOps();   // (the funnels and chokes first)
-        if (!built && smart && walls + (fortify && !lanes.empty() ? fortWallsPending : 0) < wantWalls && minutes > 1.5f && pl.money > 650) {
+        if (!built && smart && !(empire() && pl.difficulty >= 2) && walls < wantWalls && minutes > 1.5f && pl.money > 650 && fortify && !lanes.empty()) built = fortWallsOps();   // (the funnels and chokes first)
+        if (!built && smart && !(empire() && pl.difficulty >= 2) && walls + (fortify && !lanes.empty() ? fortWallsPending : 0) < wantWalls && minutes > 1.5f && pl.money > 650) {
             float ang = walls * 0.62f + 0.35f;
             float rad = (7.5f + 0.55f * (walls % 14)) * TILE;
             Vec2 spot = pl.basePos + Vec2(std::cos(ang), std::sin(ang) * 0.85f) * rad;
@@ -1699,6 +1702,11 @@ void AiPlayer::think() {
                  + (powerPlants == 0 ? BUILDS[base + BR_POWER].cost : 0) + (barracks.empty() ? BUILDS[base + BR_BARRACKS].cost : 0) + (factories.empty() ? BUILDS[base + BR_FACTORY].cost : 0);
         if (hq && dozers < 2) need += UNITS[ubase].cost;
         reserve = std::max(reserve, need + 200);
+    }
+    // bank the price of another Command Center when one is due (empireOps founds it)
+    if (empire() && !recovering && !threat && dozers > 0 && S.time >= nextEmpireHq && S.time >= (pl.difficulty >= 3 ? 180 : 240)) {
+        const int have = S.countRole(player, BR_HQ, false);
+        if (have > 0 && have < empireHqLimit() && have == S.countRole(player, BR_HQ, true)) reserve = std::max(reserve, BUILDS[base + BR_HQ].cost + 600);
     }
     // save up for a nuke ramp once the tech structure stands
     if (techs > 0 && ramps < (pl.difficulty >= 3 ? 2 : 1) && pl.difficulty >= 1 && tm > (pl.difficulty >= 3 ? 6.5f : (pl.difficulty == 2 ? 8.0f : 12.0f)) && !threat) reserve = std::max(reserve, 5300);
@@ -2074,12 +2082,22 @@ void AiPlayer::think() {
     }
 
     prof.mark("air_strike");
+    if (empire() && pl.difficulty >= 2) {
+        empireRaidOps(idleArmy, threat != nullptr);
+        if (!empireRaid.empty()) {
+            auto raid = [&](Ref r) { return inEmpireRaid(r); };
+            army.erase(std::remove_if(army.begin(), army.end(), raid), army.end());
+            idleArmy.erase(std::remove_if(idleArmy.begin(), idleArmy.end(), raid), idleArmy.end());
+            aircraft.erase(std::remove_if(aircraft.begin(), aircraft.end(), raid), aircraft.end());
+        }
+    }
     // ---------- army
     float waveThreshold = 3200.0f + minutes * 320.0f;
     if (pl.difficulty == 0) waveThreshold *= 1.7f; else if (pl.difficulty == 2) waveThreshold *= 0.85f; else if (pl.difficulty == 3) waveThreshold *= 0.6f;
     waveThreshold = std::min(waveThreshold * style.thr * tu[TU_THR] * (on(FEAT_PERSONA) ? pers().patience : 1.0f), 11000.0f);
     float firstWaveAt = (pl.difficulty >= 3 ? 120.0f : (pl.difficulty == 2 ? 180.0f : (pl.difficulty == 1 ? 240.0f : 420.0f))) * style.first * tu[TU_FIRST] * (on2(F2_VARY) ? pace : 1.0f) * (cunning() ? opening : 1.0f);
     if (on2(F2_COMMAND) && pl.difficulty >= 1) waveThreshold = std::min(waveThreshold * (1.0f + 0.04f * failStreak), 12500.0f);   // beaten back: the next wave is heavier
+    if (empire() && pl.difficulty >= 3) { waveThreshold *= 0.85f; firstWaveAt *= 0.85f; }
     updateTemper(armyValue, enemyArmyValue);
     waveThreshold *= temperThreshold();
     if (S.time < surgeUntil) { waveThreshold *= 0.7f; firstWaveAt = 0; }   // its difficulty was just raised: it presses now, with what it has
@@ -2692,5 +2710,6 @@ void AiPlayer::think() {
     if (on(FEAT_FRONTIER)) frontier();
     relicOps();
     if (on2(F2_GHOSTS) && pl.difficulty >= 1) ghostOps(threat);
+    empireOps(threat != nullptr, enemyInf, enemyVeh, enemyAir);
     prof.mark("ghosts");
 }

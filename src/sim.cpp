@@ -9,7 +9,7 @@ static const float EMP_DURATION = 8.0f;
 
 // ------------------------------------------------------------ init
 void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const int* difficulties, const int* teams, u64 seed) {
-    ents.clear(); freeList.clear(); projs.clear(); fx.clear(); events.clear(); storms.clear(); nukes.clear(); airlifts.clear(); aidDrops.clear(); fleetArrivals.clear(); fleetMarks.clear(); fallouts.clear(); interceptors.clear(); strikeMarks.clear(); strikeWaves.clear(); nukeSeq = 0; anyBunkerLasers = false;   // (strikeWaves: an Air Strike still coming in when a match ended used to fly into the next one)
+    ents.clear(); freeList.clear(); projs.clear(); fx.clear(); events.clear(); storms.clear(); nukes.clear(); hqMissiles.clear(); airlifts.clear(); aidDrops.clear(); fleetArrivals.clear(); fleetMarks.clear(); fallouts.clear(); interceptors.clear(); strikeMarks.clear(); strikeWaves.clear(); nukeSeq = 0; anyBunkerLasers = false;   // (strikeWaves: an Air Strike still coming in when a match ended used to fly into the next one)
     districts.clear(); riots.clear(); riotSeq = 0; riotsOn = riotsDefault && !getenv("ONEHOUR_NORIOTS");   // (ONEHOUR_NORIOTS=1: a match without riots)
     for (int p = 0; p < MAX_PLAYERS; p++) { unrest[p] = 0; control[p] = 1; riotsRaised[p] = 0; lossHeat[p] = 0; basePeak[p] = 0; riotNoteAt[p] = -100; beatenSince[p] = 0; }
     cellBeg.clear(); cellEnd.clear(); gridIdx.clear(); gridOwners.clear(); gridUsed.clear();
@@ -34,7 +34,7 @@ void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const in
         pl.explored.assign(MAP_W * MAP_H, 0);
         StartSpot s = g_map.starts[pl.startIdx];
         int hqType = firstBuildOf(pl.faction) + BR_HQ;
-        int tx = s.tx - 2, ty = s.ty - 2;
+        int tx = s.tx - BUILDS[hqType].w / 2, ty = s.ty - BUILDS[hqType].h / 2;
         pl.basePos = buildingCenter(hqType, tx, ty);
         placeBuilding(hqType, p, tx, ty, true);
         // one dozer, ready to work
@@ -99,6 +99,7 @@ Ref Sim::placeBuilding(int type, int owner, int tx, int ty, bool instant) {
     e.progress = instant ? 1.0f : 0.0f;
     e.hp = instant ? e.maxHp : e.maxHp * 0.1f;
     e.rally = e.pos + Vec2(0, b.h * TILE * 0.5f + 40);
+    if (b.role == BR_HQ && instant) hqArm(e);
     if (b.role == BR_BUNKER && instant) { e.hatchMax = e.hatch = BUNKER_HATCH_HP; e.siloTimer = time + MINI_NUKE_ARM; }
     if (b.role == BR_UNUKE && instant) { e.hatchMax = e.hatch = UNUKE_DOOR_HP; e.actionTimer = time + UNUKE_ARM; }
     if (b.role == BR_CIVIC && instant) e.dozerAt = time + CIVICS[civicKind(type)].dozerEvery;
@@ -242,7 +243,7 @@ void Sim::destroy(Entity& e, bool violent) {
         if (e.bt().role != BR_WAYMAKER && e.bt().role != BR_BRIDGE) g_map.setStructure(e.tx, e.ty, e.bt().w, e.bt().h, false);   // (a Waymaker and a bridge never marked it)
         if (!e.passengers.empty()) ejectAll(e, violent);   // a bunker that falls drops its garrison onto the ground, exposed
         // refund queued units
-        if (e.owner >= 0) for (int t : e.queue) players[e.owner].money += UNITS[t].cost;
+        if (e.owner >= 0) for (int t : e.queue) players[e.owner].money += trainCost(e, t);
         if (e.owner >= 0 && violent) players[e.owner].structuresLost++;
     } else if (e.kind == EK_RESOURCE) {
         g_map.setResource(e.tx, e.ty, false);
@@ -863,13 +864,15 @@ bool Sim::cmdTrain(Ref building, int unitType) {
         if (const char* why = ghostTrainBlockReason(b->owner)) { emit(EV_MSG, b->owner, SND_CANT, b->pos, why); return false; }
     }
     if (subType(unitType) && subsOf(b->owner) >= SUB_MAX) { emit(EV_MSG, b->owner, SND_CANT, b->pos, "No more than 20 submarines"); return false; }
-    if (t.builtBy != b->bt().role || !unitAvailable(b->owner, unitType)) return false;
+    if (!trainsHere(*b, unitType) || !unitAvailable(b->owner, unitType)) return false;
     if (b->queue.size() >= 9) return false;
+    if (hqHolds(*b, unitType)) { emit(EV_MSG, b->owner, SND_CANT, b->pos, "Emergency mode: soldiers and jeeps wait until the dome is open"); return false; }
     if (chosenType(unitType) && chosenInProduction(b->owner)) { emit(EV_MSG, b->owner, SND_CANT, b->pos, "There is only ever one Chosen"); return false; }
     if (phantomType(unitType) && phantomInProduction(b->owner)) { emit(EV_MSG, b->owner, SND_CANT, b->pos, "There is only ever one Phantom Jeep"); return false; }
-    if (!canAfford(b->owner, t.cost)) { emit(EV_NOFUNDS, b->owner, SND_NOFUNDS, b->pos, "Insufficient funds"); return false; }
-    players[b->owner].money -= t.cost;
-    players[b->owner].spentOn[unitType] += t.cost;
+    const int cost = trainCost(*b, unitType);
+    if (!canAfford(b->owner, cost)) { emit(EV_NOFUNDS, b->owner, SND_NOFUNDS, b->pos, "Insufficient funds"); return false; }
+    players[b->owner].money -= cost;
+    players[b->owner].spentOn[unitType] += cost;
     b->queue.push_back(unitType);
     return true;
 }
@@ -877,7 +880,7 @@ bool Sim::cmdTrain(Ref building, int unitType) {
 void Sim::cmdCancelTrain(Ref building, int queueIndex) {
     Entity* b = get(building);
     if (!b || !b->isBuilding() || queueIndex < 0 || queueIndex >= (int)b->queue.size()) return;
-    players[b->owner].money += UNITS[b->queue[queueIndex]].cost;
+    players[b->owner].money += trainCost(*b, b->queue[queueIndex]);
     b->queue.erase(b->queue.begin() + queueIndex);
     if (queueIndex == 0) b->queueProgress = 0;
 }
@@ -1543,7 +1546,7 @@ static const int NUKE_SMALL_AREA = 6;
 void Sim::updateNukes() {
     for (auto& n : nukes) { n.t += SIM_DT; if (n.id == 0) n.id = ++nukeSeq; }
     // anti-nuke defences and Anti-Rocket walls engage warheads closing in; all of them also take aircraft under fire
-    for (auto& b : ents) if (b.alive && b.isBuilding() && b.constructed && (b.bt().role == BR_ANTINUKE || isAntiRocketWall(b))) {
+    for (auto& b : ents) if (b.alive && b.isBuilding() && b.constructed && (b.bt().role == BR_ANTINUKE || b.bt().role == BR_HQ || isAntiRocketWall(b))) {
         updateAntiNuke(b);
         if (time >= b.pdAt && (tick + b.gen) % 3 == 0) updatePointDefenseAir(b);   // (the sky is searched seven times a second, not every tick: a wall of them was a big share of a late tick)
     }
@@ -2046,6 +2049,7 @@ float Sim::aaCover(const Entity& t, int owner) {
     forEachNearMask(t.pos, 11.0f * TILE, enemyMask(owner), [&](Entity& g) {
         if (g.kind == EK_RESOURCE || !enemies(owner, g.owner) || !g.alive) return;
         if (g.isBuilding() && !g.constructed) return;
+        if (isHq(g)) { if (distToEntity(t.pos, g) <= (WEAPONS[W_HQ_BASE].range + 1.0f) * TILE) n += 4.0f; return; }   // its two flak emplacements
         int w = g.weapon();
         if (w < 0 || !WEAPONS[w].air) return;
         if (distToEntity(t.pos, g) <= (WEAPONS[w].range + 1.0f) * TILE) n += WEAPONS[w].mult[AR_AIR] >= 1.5f ? 2.0f : 1.0f;
@@ -2086,10 +2090,11 @@ float Sim::targetScore(const Entity& e, const Entity& t, const Weapon& wp, int w
         float base = 0.6f;   // nothing to fear from it: what its loss costs the enemy
         if (t.isUnit()) base = t.ut().role == UR_HARVESTER ? 5.0f : (t.ut().role == UR_DOZER ? 4.0f : (t.ut().role == UR_HEALER ? 6.0f : 1.5f));
         else if (!t.constructed) base = 0.35f;
-        else if (t.bt().role == BR_HQ) base = 0.3f;
+        else if (t.bt().role == BR_HQ) base = 0.02f;
         float value = (threat + base) / ttk;
         float reach = d > wp.range + 0.15f ? (d - wp.range) * 1.6f : 0.0f;   // it would have to walk there under fire
         float score = d * 0.35f + reach - 3.0f * std::log(value + 1e-4f);
+        if (t.isBuilding() && t.bt().role == BR_HQ) score += HQ_TARGET_PENALTY;
         if (wpn >= 0 && t.isAir()) score -= 1.5f;   // a roof gun is there to keep aircraft off the base first
         size_t ti = (size_t)(&t - &ents[0]);
         if (ti < incoming.size() && incoming[ti] > 0) {
@@ -2102,7 +2107,7 @@ float Sim::targetScore(const Entity& e, const Entity& t, const Weapon& wp, int w
     if (t.isUnit() && t.weapon() >= 0) score -= 1.5f;          // shoot back at things that shoot
     if (t.isUnit() && t.ut().role == UR_HARVESTER) score -= 0.5f;
     if (t.isBuilding() && !t.constructed) score += 1.0f;
-    if (t.isBuilding() && t.bt().role == BR_HQ) score += 2.0f;  // HQ is a slog; prefer softer targets
+    if (t.isBuilding() && t.bt().role == BR_HQ) score += HQ_TARGET_PENALTY;  // HQ is a slog; prefer softer targets
     if (wpn >= 0 && t.isAir()) score -= 1.0f;                  // a roof gun is there to keep aircraft off the base first
     score += sharpScore(e, t, d, wp);
     if (e.isAir() && !t.isAir()) {
@@ -2117,7 +2122,7 @@ float Sim::targetScore(const Entity& e, const Entity& t, const Weapon& wp, int w
 float Sim::chosenScore(const Entity& t, float d) const {
     if (t.isBuilding()) {
         const BuildRole r = t.bt().role;
-        float w = (r == BR_FACTORY || r == BR_AIRFIELD || r == BR_NAVAL || r == BR_TECH || r == BR_NUKE || r == BR_UNUKE) ? 5.0f : (r == BR_HQ || r == BR_BARRACKS || r == BR_BUNKER) ? 4.0f : (r == BR_TURRET || r == BR_AATURRET) ? 3.5f : 1.5f;
+        float w = (r == BR_FACTORY || r == BR_AIRFIELD || r == BR_NAVAL || r == BR_TECH || r == BR_NUKE || r == BR_UNUKE) ? 5.0f : r == BR_HQ ? 0.5f : (r == BR_BARRACKS || r == BR_BUNKER) ? 4.0f : (r == BR_TURRET || r == BR_AATURRET) ? 3.5f : 1.5f;
         return d * 0.5f - w;
     }
     return d * 0.6f - std::log((float)t.ut().cost + 60.0f) * 0.7f - (t.weapon() >= 0 ? 0.6f : 0.0f);
@@ -2186,7 +2191,7 @@ Entity* Sim::acquireZoneTarget(Entity& e) {
         if (t.isUnit() && t.ut().role == UR_HARVESTER) score -= 0.5f;
         score += sharpScore(e, t, d, wp);
         if (t.isBuilding() && !t.constructed) score += 1.0f;
-        if (t.isBuilding() && t.bt().role == BR_HQ) score += 2.0f;
+        if (t.isBuilding() && t.bt().role == BR_HQ) score += HQ_TARGET_PENALTY;
         if (e.isAir() && !t.isAir() && (e.ut().jet || e.ut().heli)) score += std::min(8.0f, aaCover(t, e.owner) * (e.ut().heli ? 1.2f : 1.6f));
         if (e.isAir() && !t.isAir() && e.ut().bomber) { score += std::min(7.0f, aaCover(t, e.owner) * 1.2f); if (t.isBuilding()) score -= 3.0f; }
         if (score < bs) { bs = score; best = &t; }
@@ -2345,7 +2350,11 @@ void Sim::applyDamage(Entity& tgt, float dmg, int attackerOwner, Ref attacker, c
         if (tgt.bt().relic) real *= RELIC_ARMOR;                     // the relic bases' massive old concrete
         if (tgt.bt().role == BR_ISLANDNUKE) real *= ISLAND_NUKE_ARMOR;   // an island launcher's armoured chamber
         if (tgt.bt().role == BR_BUNKER && bunkerHas(tgt, BU_SHELL) && !nuke) real *= BUNKER_SHELL_ARMOR;   // its own super-thick shell
-        if (tgt.bt().role == BR_HQ) real *= HQ_ARMOR;
+        if (tgt.bt().role == BR_HQ) {   // the keystone's armour, and what the shut dome stops on top of it (of a warhead's ceiling too)
+            const float dome = 1.0f - (1.0f - HQ_DOME_ARMOR) * tgt.hqDome;
+            real *= HQ_ARMOR * dome;
+            if (cap > 0) cap *= dome;
+        }
         if (tgt.bt().role == BR_WALL && !nuke) {
             real *= WALL_ARMOR;
             if ((attU && attU->isUnit() && attU->isAir()) ||
@@ -3865,13 +3874,14 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
             e.angle = e.turret = std::atan2(b->pos.y - e.pos.y, b->pos.x - e.pos.x);
             e.actionTimer += SIM_DT;
             if (tick % 5 == 0) fx.push_back({FX_SPARK, b->pos + Vec2(rng.f(-b->bt().w * 14.0f, b->bt().w * 14.0f), rng.f(-b->bt().h * 14.0f, b->bt().h * 14.0f)), Vec2(), 0, 0.25f, players[e.owner].faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), 3});
-            if (chosenType(e.type)) { e.cooldown = 0; chosenAct(e, *b); e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos; break; }   // The Chosen: at once
+            if (chosenType(e.type) && !isHq(*b)) { e.cooldown = 0; chosenAct(e, *b); e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos; break; }   // The Chosen: at once
+            if (isHq(*b) && e.actionTimer <= SIM_DT * 1.5f) emit(EV_UNDER_ATTACK, b->owner, SND_ATTACKED, b->pos, "An infiltrator is at a command center: its snipers are firing on him");
             if (int ns = bunkerSnipers(*b)) {   // snipers in the bunker hold the shaft: they hear the intruder at the hatch, and every hit sets the work back
                 for (int q = 0; q < numPlayers; q++) if (players[q].team == players[b->owner].team) e.detUntil[q] = std::max(e.detUntil[q], time + 0.6f);
                 if (e.lastDamaged > e.capHit) { e.capHit = e.lastDamaged; e.actionTimer *= BUNKER_SNIPER_SETBACK; }
                 if (e.actionTimer <= SIM_DT * 1.5f) emit(EV_UNDER_ATTACK, b->owner, SND_ATTACKED, b->pos, ns > 1 ? "An infiltrator is breaking into a bunker: its snipers are holding the shaft" : "An infiltrator is breaking into a bunker: its sniper is holding the shaft");
             }
-            if (e.actionTimer >= captureTime(*b, e)) { Ref bref = refOf(*b); captureBuilding(*b, e); e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos; (void)bref; }
+            if (e.actionTimer >= captureTime(*b, e)) { Ref bref = refOf(*b); captureBuilding(*b, e); if (chosenType(e.type) && b->owner == e.owner) players[e.owner].chosenTaken++; e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos; (void)bref; }
         } else {
             e.actionTimer = 0;
             if (e.pathIdx >= e.path.size() || (e.repathTimer <= 0 && dist(e.path.back(), b->pos) > b->radius() + 60)) requestSidePath(e, *b);
@@ -3934,6 +3944,7 @@ void Sim::finishBuilding(Entity& b) {
     b.constructed = true; b.progress = 1; b.hp = std::max(b.hp, b.maxHp);
     if (b.district >= 0) return;   // a town block raised again from its ruins: no fanfare (see updateDistrictBlock)
     if (b.bt().role == BR_RELICSILO) b.siloTimer = time + RELIC_SILO_ARM;
+    if (b.bt().role == BR_HQ) hqArm(b);
     if (b.bt().role == BR_BUNKER) { b.hatchMax = b.hatch = BUNKER_HATCH_HP; b.siloTimer = time + MINI_NUKE_ARM; bunkerStartGarrison(b); }
     if (b.bt().role == BR_UNUKE) b.hatchMax = b.hatch = UNUKE_DOOR_HP;
     emit(EV_BUILD_DONE, b.owner, SND_BUILD_DONE, b.pos, b.bt().name);
@@ -4013,6 +4024,7 @@ void Sim::updateBuilding(Entity& b) {
     if (!b.constructed) return;
     if (b.bt().role == BR_ISLANDNUKE) { b.disabledUntil = -1; updateIslandNuke(b); return; }   // (an island launcher keeps its clock and is never switched off; no upgrades, no guns)
     if (invulnerable(b)) { b.disabledUntil = -1; if (b.owner >= 0 && b.bt().weapon >= 0) updateStructureGun(b); return; }   // (a Bastion Wall: burning or not, nothing switches it off; no upgrades, only its weak sentry laser)
+    if (isHq(b)) { b.disabledUntil = -1; if (b.owner >= 0) updateHq(b); }   // (a Command Center is never knocked offline)
     if (b.disabledUntil > time) { if (b.bt().role == BR_BUNKER && b.owner >= 0) bunkerMend(b); return; }   // (knocked offline, a bunker still mends itself)
     if (b.owner < 0) return;   // a neutral map landmark has nobody to pay, repair or command it until it is garrisoned
     const BuildType& bt = b.bt();
@@ -4020,14 +4032,14 @@ void Sim::updateBuilding(Entity& b) {
     Player& pl = players[b.owner];
     if (bt.relic) updateRelic(b);
     bool powered = !(pl.lowPower() && bt.power < 0);
-    if (pl.upg[UPG_REPAIR] && b.hp < b.maxHp && !inFallout(b.pos) && bt.role != BR_BUNKER && !bt.relic) {   // Self-Repair: full rate once out of combat, a trickle under fire (a bunker mends itself anyway: Repair Crews only speed that up, see bunkerMend)
+    if (pl.upg[UPG_REPAIR] && b.hp < b.maxHp && !inFallout(b.pos) && bt.role != BR_BUNKER && bt.role != BR_HQ && !bt.relic) {   // Self-Repair: full rate once out of combat, a trickle under fire (a bunker mends itself anyway: Repair Crews only speed that up, see bunkerMend)
         float rate = SELF_REPAIR_RATE * (time - b.lastDamaged >= SELF_REPAIR_DELAY ? 1.0f : SELF_REPAIR_HOT);
         b.hp = std::min(b.maxHp, b.hp + b.maxHp * rate * SIM_DT);
         if ((tick + b.gen) % 40 == 0) fx.push_back({FX_SPARK, b.pos + Vec2(rng.f(-bt.w * 12.0f, bt.w * 12.0f), rng.f(-bt.h * 12.0f, bt.h * 12.0f)), Vec2(), 0, 0.3f, pl.faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), 3});
     }
     if (bt.role == BR_CIVIC) { updateCivic(b); return; }
     if (bt.role == BR_HEALANT) { updateHealAntenna(b); return; }   // (no guns, no queue: it mends what stands round it)   // the town has no roof guns, no queue: it pays and sends out dozers (may spawn a unit: b is done with)
-    if ((pl.upg[UPG_GUNS] || bt.role == BR_WALL) && bt.role != BR_BUNKER) updateRoofGun(b, powered);   // (an ordinary wall's sentry laser needs no upgrade)
+    if ((pl.upg[UPG_GUNS] || bt.role == BR_WALL) && bt.role != BR_BUNKER && bt.role != BR_HQ) updateRoofGun(b, powered);   // (an ordinary wall's sentry laser needs no upgrade)
     if (bt.role == BR_BUNKER) { if (hellBunker(b.type)) { updateHellBunker(b); updateHellLaunchers(b); } updateBunkerSelf(b); updateBunkerUpgrades(b); updateBunkerWard(b); updateBunker(b); }
     if (bt.role == BR_UNUKE) updateSilo(b);
     if (bt.role == BR_INCOME) {
@@ -4040,15 +4052,21 @@ void Sim::updateBuilding(Entity& b) {
         }
     }
     if (bt.weapon >= 0 && powered) updateStructureGun(b);
+    if (!b.queue.empty() && hqHolds(b, b.queue.front())) {   // sealed: soldiers and jeeps wait, a dozer queued behind them goes first
+        auto it = std::find_if(b.queue.begin(), b.queue.end(), [&](int t) { return !hqHolds(b, t); });
+        if (it != b.queue.end()) {
+            if (b.queueProgress > 0) b.hqHeld = b.queueProgress;
+            std::rotate(b.queue.begin(), it, it + 1); b.queueProgress = 0;
+        }
+    } else if (b.hqHeld > 0 && !b.queue.empty() && !hqSealed(b) && trainCost(b, b.queue.front()) != UNITS[b.queue.front()].cost) {
+        b.queueProgress = std::max(b.queueProgress, b.hqHeld); b.hqHeld = 0;   // the dome is open: take up where it stopped
+    }
     if (!b.queue.empty()) {
         const UnitType& ut = UNITS[b.queue.front()];
-        bool blocked = false;
+        bool blocked = hqHolds(b, b.queue.front());
         if (bt.role == BR_AIRFIELD && !ut.heli && padsUsed(b) >= AIRFIELD_CAP) blocked = true;   // a plane waits for a free pad; helicopters never wait
         if (!blocked) {
-            // Barracks infantry production is always three times the base speed, even on low power.
-            float rate = (bt.role == BR_BARRACKS) ? BARRACKS_SPEED / ut.buildTime : (pl.lowPower() ? 0.5f : 1.0f) / ut.buildTime;
-            rate *= pl.buildMul();
-            b.queueProgress += SIM_DT * rate;
+            b.queueProgress += SIM_DT * trainRate(b, b.queue.front());
             if (b.queueProgress >= 1.0f) spawnFromQueue(b);
         }
     }
@@ -4104,8 +4122,9 @@ void Sim::updateDetection() {
                 if (q == d.owner || players[q].team == players[d.owner].team) t.detUntil[q] = std::max(t.detUntil[q], time + linger);
         });
     };
-    for (size_t i = 0; i < ents.size(); i++) {   // surfaced submarines: whatever of an enemy's is within SUB_SPOT sees the low hull
+    for (size_t i = 0; i < ents.size(); i++) {   // Command Center snipers; surfaced submarines: whatever of an enemy's is within SUB_SPOT sees the low hull
         Entity& sb = ents[i];
+        if (sb.alive && isHq(sb) && sb.constructed && sb.owner >= 0) { sweep(sb, sb.pos, HQ_SNIPER_DETECT, DET_SPOTTER | DET_INFIL | DET_CHOSEN, true); continue; }   // the snipers in its towers
         if (!sb.alive || !sb.isUnit() || !subType(sb.type) || sb.subState == 2 || sb.owner < 0) continue;
         forEachNearMask(sb.pos, SUB_SPOT * TILE, enemyMask(sb.owner), [&](Entity& w) {
             if (w.owner < 0 || w.owner >= numPlayers || !enemies(sb.owner, w.owner) || w.carrier.valid() || w.kind == EK_RESOURCE) return;
@@ -4794,6 +4813,7 @@ int Sim::civicPeople(const Entity& b) const {
 
 float Sim::captureTime(const Entity& b) const {
     if (b.district >= 0) return DISTRICT_CAPTURE;   // a town is taken as a whole, through any of its blocks
+    if (isHq(b)) return HQ_CAPTURE_TIME;
     return SPY_CAPTURE_BASE + SPY_CAPTURE_PER_TILE * (b.bt().w * b.bt().h);
 }
 
@@ -4817,12 +4837,13 @@ void Sim::captureBuilding(Entity& b, Entity& spy) {
     if (to < 0 || from == to) return;
     if (b.district >= 0) { captureDistrict(b.district, to); return; }   // the whole town changes hands
     if (!b.passengers.empty()) ejectAll(b, false);
-    if (from >= 0) for (int t : b.queue) players[from].money += UNITS[t].cost;
+    if (from >= 0) for (int t : b.queue) players[from].money += trainCost(b, t);
     b.queue.clear(); b.queueProgress = 0; b.hasRally = false; b.engaged = NOREF; b.engaged2 = NOREF; b.forceTarget = NOREF; b.unloading = false;
     b.bunkerQueue = 0;   // (the old owner's Upgrade All queue is not the new owner's to pay for)
     float oldMax = b.maxHp;
     b.takenFrom = from; b.takenByChosen = spy.isUnit() && chosenType(spy.type);
     b.owner = to;
+    if (isHq(b)) { b.hqEmergency = 0; b.hqDome = 0; hqArm(b); }   // Standard mode, and the new crew needs its time
     if (b.bt().role == BR_ISLANDNUKE) { b.siloTimer = std::max(b.siloTimer, time + ISLAND_NUKE_ARM); players[to].launchersTaken++; }   // the new crew needs a while to take over the launch codes
     if (b.bt().role == BR_RELICSILO) b.siloTimer = std::max(b.siloTimer, time + RELIC_SILO_ARM);   // (and the Hydra's old launch codes take a while to crack)
     if (b.secret) for (int q = 0; q < numPlayers; q++) if (players[q].team == players[to].team) b.discovered |= (u8)(1u << q);
@@ -4870,6 +4891,7 @@ void Sim::awardKill(Ref killer, const Entity& victim) {
 
 // ------------------------------------------------------------ Defense Guns: every structure's roof laser / machine gun
 int Sim::roofGun(const Entity& b) const {
+    if (isHq(b)) return -1;   // its own emplacements instead (updateHqGuns)
     if (!b.isBuilding() || !b.constructed || noArmyUpgrades(b.bt())) return -1;   // (no roof gun on the town, the map's neutral structures, a relic structure or a Bastion Wall)
     if (hasUpgrade(b.owner, UPG_GUNS)) return BUILDS[b.type].faction == F_CYBER ? W_DEFENSE_LASER : W_DEFENSE_MG;
     return b.owner >= 0 && b.bt().role == BR_WALL ? W_WALL_SENTRY : -1;   // an ordinary wall carries a light sentry laser until Defense Guns replaces it
@@ -5205,6 +5227,7 @@ void Sim::step() {
         else if (e.isBuilding()) updateBuilding(e);
     }
     updateProjectiles();
+    updateHqMissiles();
     updateStorms();
     updateNukes();
     updateAirlifts();

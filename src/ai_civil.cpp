@@ -252,6 +252,7 @@ bool AiManager::raiseDifficulty(int p) {
     pl.difficulty++;
     AiPlayer& a = ais[p];
     const int d = pl.difficulty;
+    if (a.on2(F2_EMPIRE)) a.promoteEmpire(d);
     int incomes = d <= 0 ? 2 : (d == 1 ? 3 : 4);
     if (a.doctrine == DOC_RUSH) incomes = std::max(2, incomes - 1);
     if (a.doctrine == DOC_BOOM) incomes = std::min(INCOME_MAX, incomes + 1);

@@ -33,7 +33,7 @@ void Sim::updateNuclearWarfare() {
         }
         if (!enemy) { pl.nuclearWar = false; emit(EV_MSG, p, SND_UNIT_READY, pl.basePos, "Nuclear Warfare: all clear, enemies defeated"); continue; }
         pl.hunting = true; pl.protecting = false;
-        if (pl.revealUntil < time + 5.0f && !cmdBunkerScan(p)) cmdScan(p);
+        if (pl.revealUntil < time + 5.0f && !cmdBunkerScan(p) && !cmdHqScan(p)) cmdScan(p);
         if (pl.money > 12000 && !pl.advTech && !pl.researching) cmdResearch(p);
 
         // Reuse the hunt's preferred target, then score alternatives with the same
@@ -75,7 +75,7 @@ void Sim::updateNuclearWarfare() {
             BuildRole role = e->bt().role;
             if (e->queue.size() < 2) {
                 std::vector<int> choices;
-                for (int u = 0; u < U_COUNT; ++u) if (UNITS[u].builtBy == role && UNITS[u].role == UR_COMBAT && UNITS[u].weapon >= 0 && !UNITS[u].temp && unitAvailable(p, u) && canAfford(p, UNITS[u].cost)) choices.push_back(u);
+                for (int u = 0; u < U_COUNT; ++u) if (trainsHere(*e, u) && !hqHolds(*e, u) && UNITS[u].role == UR_COMBAT && UNITS[u].weapon >= 0 && !UNITS[u].temp && unitAvailable(p, u) && canAfford(p, trainCost(*e, u))) choices.push_back(u);
                 if (!choices.empty()) { size_t start = (tick / every + r.idx) % choices.size(); for (size_t i = 0; i < choices.size(); ++i) if (cmdTrain(r, choices[(start + i) % choices.size()])) break; }
             }
             e = get(r); if (!e) continue;
@@ -85,6 +85,9 @@ void Sim::updateNuclearWarfare() {
                 if (bunkerRainWait(*e) == 0 && spot((RAIN_NUKE_AREA + NUKE_RADIUS * std::sqrt(RAIN_NUKE_SCALE)) * TILE, at) && cmdBunkerRain(r, at)) reserve(at);
                 if (time >= e->siloTimer && spot(NUKE_RADIUS * TILE * std::sqrt(MINI_NUKE_SCALE), at) && cmdMiniNuke(p, at, false, r)) reserve(at);
                 if ((bunkerParaWait(*e) == 0 || bunkerTankWait(*e) == 0) && spot(NUKE_RADIUS * TILE, at)) { cmdBunkerPara(r, at, true); cmdTankDrop(r, at, true); }
+            } else if (role == BR_HQ) {
+                if (time >= e->hqTridentAt && spot((HQ_TRIDENT_SPREAD + NUKE_RADIUS * std::sqrt(HQ_TRIDENT_SCALE)) * TILE, at) && cmdHqTrident(p, at, false, r)) reserve(at);
+                if (time >= e->hqMissileAt && spot((HQ_MISSILE_SPREAD + HQ_MISSILE_RADIUS) * TILE, at) && cmdHqMissiles(p, at, r)) reserve(at);
             } else if (role == BR_UNUKE) { if (!pl.lowPower() && time >= e->actionTimer && spot(NUKE_RADIUS * TILE * std::sqrt(UNUKE_SCALE), at) && cmdDeepNuke(p, at, false, r)) reserve(at); }
             else if (role == BR_ISLANDNUKE) { if (time >= e->siloTimer && spot(NUKE_RADIUS * TILE * std::sqrt(ISLAND_NUKE_SCALE), at) && cmdIslandNuke(p, at, false, r)) reserve(at); }
             else if (role == BR_RELICSILO) { if (time >= e->siloTimer && spot((RELIC_SILO_SPREAD + NUKE_RADIUS * std::sqrt(RELIC_SILO_SCALE)) * TILE, at) && cmdRelicNuke(p, at, false, r)) reserve(at); }

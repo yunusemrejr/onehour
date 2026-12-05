@@ -20,18 +20,6 @@ static void sandLine(Model& m, float x0, float y0, float x1, float y1, float z0,
             m.ball(x0 + dx * k, y0 + dy * k, z0 + 1.6f + r * 2.5f, 3.1f, 2.3f, 1.85f, (i + 2 * r) % 3 ? kSand : kSand2).m(MATTE);
         }
 }
-// a low sandbag parapet: a matte berm with a scalloped crest, much cheaper than filling it with bags
-static void sandWall(Model& m, float x0, float y0, float x1, float y1, float z0, float h) {
-    const float dx = x1 - x0, dy = y1 - y0, len = std::sqrt(dx * dx + dy * dy);
-    if (len < 1.0f) return;
-    const float ang = std::atan2(dy, dx) * 57.29578f;
-    m.box((x0 + x1) * 0.5f, (y0 + y1) * 0.5f, z0 + h * 0.5f, len * 0.5f, 1.9f, h * 0.5f, kSand).m(MATTE).t(T_NOISE, 3.2f, kSand2).bev(0.6f).rz(ang);
-    const int n = std::max(2, (int)(len / 11.0f));
-    for (int i = 0; i < n; i++) {
-        const float k = (i + 0.5f) / n;
-        m.ball(x0 + dx * k, y0 + dy * k, z0 + h + 0.7f, 3.4f, 2.2f, 1.7f, i % 2 ? kSand : kSand2).m(MATTE);
-    }
-}
 // a tarred drum
 static void drum(Model& m, float cx, float cy, float z0, float r, Color c) {
     m.cyl('z', cx, cy, z0 + r * 1.1f, r, r * 1.1f, c).t(T_BAND, 0.7f, kSoot).bev(0.35f);
@@ -59,77 +47,6 @@ static void tarpHeap(Model& m, float cx, float cy, float z0, float rx, float ry,
     m.dome(cx, cy, z0, rx, ry, rz, kTarpaulin).m(MATTE).t(T_NOISE, 3.4f, C(0x6E7C54));
     for (int s = -1; s <= 1; s += 2) m.rod({ cx - rx * 0.55f, cy + s * ry * 0.45f, z0 + rz * 0.75f }, { cx + rx * 0.55f, cy + s * ry * 0.45f, z0 + rz * 0.75f }, 0.3f, C(0x3E4630)).f(F_NOSHADOW);
 }
-
-// ---------------------------------------------------------------- Clanker Command Post, 4 x 4 tiles
-// Old painter: hqClanker. A khaki-roofed command bunker in the middle, three fuel tanks across the back, a radio shack with the radar
-// turntable, a generator shed, a sandbagged perimeter and the gate open on the south.
-static void kHQ(Model& m, int) {
-    using namespace pal;
-    const float W = 4 * BPX, H = 4 * BPX;
-    m.dirt = 0.4f;
-    footing(m, W * 0.5f, H * 0.5f, W * 0.5f - 1, H * 0.5f - 1, false, 11);
-
-    // ---- fuel tanks across the back, each on a pair of concrete saddles
-    for (int i = 0; i < 3; i++) {
-        const float x = 34 + i * 30.0f, y = 22, h = 8 / 0.7f;
-        m.cyl('z', x, y, 0.9f + h * 0.5f, 8, h * 0.5f, kRust, 0.94f).t(T_PANEL, 8).bev(0.5f);
-        m.cyl('z', x, y, 0.9f + h + 0.25f, 7.4f, 0.25f, kSteel).m(METAL).bev(0.2f);
-        m.cyl('z', x, y, 0.9f + h * 0.5f, 8.3f, 0.5f, kDark).bev(0.2f);                       // belly band
-        m.box(x, y + 9.2f, 1.9f + h * 0.5f, 0.35f, 0.3f, h * 0.42f, kHaz).t(T_HAZARD, 1.8f, kDark).bev(0.1f);
-        for (int s = -1; s <= 1; s += 2) m.box(x + s * 6.5f, y, 1.6f, 1.4f, 4.6f, 1.2f, kConc).m(MATTE);
-        m.rod({ x + 9.4f, y - 2.0f, 0.9f }, { x + 9.4f, y - 2.0f, 0.9f + h * 0.8f }, 0.4f, kSteel).m(METAL).f(F_NOSHADOW);   // ladder
-    }
-    // ---- radio shack: a windowed hut with a ribbed gable, the radar turntable on top
-    m.slab(20, 58, 12, 14, 0.9f, 14.3f, kHull2).t(T_WINDOWS, 6.5f, kWin).bev(0.6f);
-    m.profileX({ { 44, 15.2f }, { 44, 16.4f }, { 58, 20.6f }, { 72, 16.4f }, { 72, 15.2f } }, 8, 32, kRoof).t(T_RIBS, 2.6f).bev(0.4f);
-    m.cyl('z', 25, 51, 21.9f, 7.2f, 1.3f, kSteel).m(METAL).bev(0.4f);                         // radar turntable
-    m.cyl('z', 25, 51, 23.4f, 3.2f, 0.4f, kDark).bev(0.2f);
-    m.slab(20, 71.4f, 5, 0.5f, 8.0f, 3.4f, kGlow).m(EMIT);                                     // lit window over the door
-    m.box(20, 72.2f, 4.6f, 3.2f, 0.6f, 4.4f, kDark).t(T_PLANKS, 1.6f).bev(0.2f);               // its door, south wall
-    // ---- generator shed with a gable roof and a louvred fan
-    m.slab(108, 64, 12, 16, 0.9f, 14.3f, kHull).t(T_PANEL, 6).bev(0.6f);
-    m.profileX({ { 48, 15.2f }, { 48, 16.4f }, { 64, 22.0f }, { 80, 16.4f }, { 80, 15.2f } }, 96, 120, kRoofD).t(T_RIBS, 2.6f).bev(0.4f);
-    m.cyl('z', 108, 56, 16.4f, 4.2f, 0.5f, kDark).t(T_GRILLE, 1.5f).bev(0.2f).rx(-90);          // roof fan well
-    m.box(108, 80.4f, 5.0f, 6.5f, 0.5f, 3.2f, kDark).t(T_GRILLE, 1.4f).bev(0.1f);               // intake louvres, south wall
-    m.box(104, 80.6f, 12.6f, 5, 0.4f, 1.0f, OWNER).bev(0.1f);                                   // owner's band on the shed
-    m.rod({ 112, 48, 9 }, { 112, 32, 9 }, 1.4f, kSteel).m(METAL).t(T_PANEL, 4);                 // exhaust run to the north
-    m.cyl('z', 112, 32, 9, 1.6f, 0.7f, kSoot).bev(0.2f);
-    // ---- the command bunker: olive plate below, lit window band over it, a khaki ribbed roof
-    m.slab(64, 64, 30, 28, 0.9f, 13.0f, kHull2).t(T_PANEL, 9).bev(0.7f);
-    m.slab(64, 64, 29.4f, 27.4f, 13.9f, 9.0f, kHull).t(T_WINDOWS, 7.2f, kWin).bev(0.6f);
-    m.slab(64, 64, 30.6f, 28.6f, 22.9f, 0.9f, kRoof).t(T_PANEL, 12).bev(0.5f);                  // roof slab
-    m.slab(64, 64, 26, 24, 23.8f, 0.6f, kRoofD).t(T_RIBS, 3.6f).bev(0.3f);                      // ribbed sheeting inside the parapet
-    m.box(74, 78, 24.6f, 16, 5.5f, 0.25f, OWNER).bev(0.15f);                                     // the owner's colour on the roof
-    m.box(46, 34, 24.6f, 12, 5.0f, 0.25f, OWNER).bev(0.15f);
-    m.box(104, 60, 22.4f, 7.0f, 4.0f, 0.3f, OWNER).bev(0.15f).ry(14);                           // owner's sheet on the east gable
-    // roof furniture: hatch, vent stack, sandbagged corners
-    m.box(46, 46, 24.5f, 6, 4.5f, 0.6f, kSteel).t(T_PANEL, 3).bev(0.3f);
-    m.box(46, 46, 25.3f, 4.4f, 3.2f, 0.35f, kHull2).bev(0.2f);
-    stack(m, 82, 48, 24.0f, 5.0f, 9.0f, kRust);
-    m.cyl('z', 40, 66, 24.6f, 4.4f, 0.6f, kDark).t(T_GRILLE, 1.6f).bev(0.2f);                  // deck vent
-    for (int i = 0; i < 4; i++) m.ball(37 + (i & 1) * 6.5f, 79 + (i >> 1) * 5.0f, 25.0f, 3.0f, 2.2f, 1.7f, i % 2 ? kSand : kSand2).m(MATTE);
-    // south face: firing slits, the blast door, a hazard bar and a banner in the owner's colour
-    for (int i = 0; i < 4; i++) m.box(44 + i * 13.0f, 92.2f, 19.0f, 4.0f, 0.35f, 1.1f, kDark).bev(0.1f);
-    m.box(64, 92.4f, 9.4f, 7.0f, 0.5f, 9.0f, kDark).t(T_PLANKS, 2.2f).bev(0.3f);               // the blast door
-    m.box(64, 92.8f, 17.6f, 8.4f, 0.45f, 0.9f, kHaz).t(T_HAZARD, 2.2f, kDark).bev(0.1f);
-    m.box(64, 93.0f, 13.0f, 6.0f, 0.35f, 1.1f, OWNER).bev(0.1f);                                // door banner
-    m.box(50, 92.6f, 20.4f, 2.0f, 0.4f, 0.7f, kGlow).m(EMIT);                                   // lamp over the door
-    // a plank lean-to on the west of the gate, stores under it
-    m.box(51, 89, 11.2f, 10, 3.4f, 0.4f, kPlank).m(MATTE).t(T_PLANKS, 1.8f).bev(0.2f);
-    for (int s = -1; s <= 1; s += 2) m.rod({ 51 + s * 8.0f, 91.6f, 0.9f }, { 51 + s * 8.0f, 91.6f, 11.2f }, 0.5f, kWood).m(MATTE);
-    for (int i = 0; i < 3; i++) drum(m, 40 + (i & 1) * 5.0f, 84 + (i >> 1) * 5.0f, 0.9f, 2.7f, i == 1 ? kRust : kHull2);
-    for (int i = 0; i < 2; i++) crate(m, 46 + i * 8.0f, 86, 0.9f, 4.0f, 3.4f, 4.5f, kWood);
-    // ---- the mast on the west pad, braced to the shack roof
-    mast(m, 14, 40, 0.9f, 46, C(0xFF5A48));
-    for (int s = -1; s <= 1; s += 2) m.rod({ 14, 40, 40 }, { 14 + s * 7.0f, 40 + 12.0f, 16 }, 0.25f, kDark).f(F_NOSHADOW);
-    m.cyl('z', 14, 24, 0.9f + 3.0f, 2.6f, 3.0f, kConc).m(MATTE);                                // its footing
-    // ---- sandbag perimeter, the gate left open on the south
-    sandWall(m, 4, 124, 44, 124, 0.9f, 3.4f);
-    sandWall(m, 84, 124, 124, 124, 0.9f, 3.4f);
-    sandWall(m, 4, 12, 4, 120, 0.9f, 3.4f);
-    sandWall(m, 124, 12, 124, 120, 0.9f, 3.4f);
-}
-M3D_BUILD(B_K_HQ, kHQ)
 
 // ---------------------------------------------------------------- Clanker Supply Depot, 3 x 3 tiles
 // Old painter: supplyClanker. A long corrugated warehouse with two roll-up doors, a yard of crate stacks, a tarped heap under a

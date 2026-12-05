@@ -11,6 +11,16 @@ One map, two armies, you against one to three AI opponents, with an optional com
 Requirements: g++, make, and the SDL2 runtime (`libsdl2-2.0-0`). SDL2 headers are vendored
 under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of the box.
 
+## The Command Center update: a fortress at the heart of each army, and bots that build an empire
+
+- **The Command Core / Post is now a 6x6 compound**: three buildings inside a fence, four sniper towers, antenna masts and an underground silo. Each army has its own design. Up to **5** per army.
+- **Hardest structure in the game**: 120,000 / 125,000 hp, takes 20% of conventional damage, and a warhead takes 0.12% of it. Its tower snipers are always there and make capture very hard.
+- **Defends itself** with anti-air, anti-tank, anti-infantry and anti-ship guns and an anti-nuke battery.
+- **Silo**: Trident (`K`, three warheads) and Ballistic Salvo (`B`, five conventional missiles). **Satellite** (`O`) on a long cooldown. A small, slow income.
+- **Recruit** (`R`): barracks infantry and jeeps at half speed and 1.3x price.
+- **Emergency mode** (`M`): a steel dome closes over the compound, halves damage and repairs it from a reserve. Silo, satellite, infantry and jeeps wait until it opens. Standard mode repairs very slowly.
+- **Computer armies** (Normal and up) found more Command Centers, raise walls, clear forest with the Waymaker, land colonies on islands, raid beside their main attacks, and change pace when you raise their difficulty mid-match.
+
 ## The Cunning update: computer armies that are harder to read
 Normal and up (`F2_CUNNING`, `src/ai_cunning.cpp`).
 - **Tempers.** Every two to five minutes a commander changes its temper, never to the same one twice in a row: steady, pressing (smaller waves, sooner back), biding (bigger waves), raiding (more raids, waves that go for hubs, power and income), or leaning on aircraft or armour. Beaten armies tend to raid or bide, stronger ones to press.

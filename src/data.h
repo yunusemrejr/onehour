@@ -241,11 +241,11 @@ static const float RUGGED_NUKE = 0.55f;       // Rugged: fraction of max health 
 static const float HYPER_HP = 2.0f;           // structure health multiplier
 static const float HYPER_ARMOR = 0.60f;       // fraction of conventional damage a protected structure takes
 static const float HYPER_NUKE = 0.42f;        // hard ceiling: one warhead takes at most this share of max health
-// The Command Core / Post is the keystone: the highest health pool in the game, heavy armour against conventional fire, and a high
-// per-warhead ceiling - three direct hits bring it down and nothing less. The Underground Nuke silo is second, the bunker third, the
-// tech structure fourth (Hyper Protection and Rugged Nanoshell multiply every structure the same way, so the order holds).
-static const float HQ_ARMOR = 0.5f;          // fraction of conventional damage a Command structure takes
-static const float HQ_NUKE = 0.40f;           // hard ceiling: one warhead takes at most this share of its max health (three direct hits kill it)
+// The Command Core / Post is the keystone: far the highest health pool in the game, the heaviest armour and the lowest per-warhead ceiling, with its
+// own guns, snipers, interceptors and a steel dome (hq.h, sim_hq.cpp).
+static const float HQ_ARMOR = 0.2f;          // fraction of conventional damage a Command structure takes
+static const float HQ_NUKE = 0.0012f;           // hard ceiling: one warhead takes at most this share of its max health
+static const float HQ_TARGET_PENALTY = 8.0f;  // how much less a unit choosing its own target wants a Command structure (target score, about tiles)
 // Walls: a cheap, unlimited 1x1 segment. Sturdy enough to soak small arms and light vehicles (their armour), but a warhead flattens one
 // at ground zero like any other small structure; Hyper Protection doubles its pool and caps a single warhead.
 static const float WALL_HP = 1800.0f;
@@ -764,7 +764,7 @@ static const int   INCOME_CYBER = 450;        // credits per payout of a Bitcoin
 static const int   INCOME_CLANKER = 380;      // credits per payout of an Oil Well
 static const int   INCOME_MAX = 4;            // income structures per player
 static const float REARM_TIME = 0.45f;    // seconds to reload one round of aircraft ammunition on the pad
-static const int   HQ_MAX = 3;                // Command Cores / Posts per player (a dozer can rebuild a lost one, or found a second base)
+static const int   HQ_MAX = 5;                // Command Cores / Posts per player (a dozer can rebuild a lost one, or found a second base)
 static const float HEAL_RADIUS = 5.0f;        // tiles: a Medic's healing aura
 static const float HEAL_RATE = 0.06f;         // fraction of max health restored per second to units in the aura (a third of that for structures)
 static const float BOMBER_TURN = 2.3f;        // rad/s: a bomber swings a wide circle (about 110 px at its cruise speed) between runs

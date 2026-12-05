@@ -1,4 +1,5 @@
 // One Hour - entry point
+#include <functional>
 #include <filesystem>
 #include <system_error>
 #include <ctime>
@@ -57,6 +58,14 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
         g_sim.step();
         g_ai.update();
         g_sim.events.clear();
+        // ONEHOUR_PROMOTE=secs: raise every computer army to Brutal then, as the pause menu does; ONEHOUR_EMPIRE=1: what each army holds, every 5 minutes
+        static const int promoteAt = getenv("ONEHOUR_PROMOTE") ? atoi(getenv("ONEHOUR_PROMOTE")) * SIM_HZ : -1;
+        if (t == promoteAt) for (int p = 0; p < g_sim.numPlayers; p++) while (g_ai.raiseDifficulty(p)) {}
+        if (getenv("ONEHOUR_EMPIRE") && (t % (300 * SIM_HZ) == 0 || t == ticks - 1)) for (int p = 0; p < g_sim.numPlayers; p++) {
+            const Vec2 home = g_map.nearestFree(g_sim.players[p].basePos, 8);
+            int away = 0; for (const auto& e : g_sim.ents) if (e.alive && e.owner == p && e.isBuilding() && !g_map.sameGround(g_map.nearestFree(e.pos, 6), home)) away++;
+            printf("empire t=%d P%d d%d centers=%d walls=%d other-ground=%d\n", t / SIM_HZ, p, g_sim.players[p].difficulty, g_sim.countRole(p, BR_HQ, false), g_sim.countRole(p, BR_WALL, false), away);
+        }
         if (const char* tr = getenv("ONEHOUR_TRACE")) { int ti = 0, t0 = 0, t1 = 0; sscanf(tr, "%d,%d,%d", &ti, &t0, &t1); if (t >= t0 * SIM_HZ && t < t1 * SIM_HZ) { traceIdx = ti; traceUntil = t + 2; } }
         if (traceIdx >= 0 && t < traceUntil && t % 30 == 0 && getenv("ONEHOUR_TRACENEAR")) { Entity& e = g_sim.ents[traceIdx]; for (auto& o : g_sim.ents) if (o.alive && &o != &e && o.kind != EK_RESOURCE && g_sim.distToEntity(e.pos, o) < 48) fprintf(stderr, "    near: %s P%d %s order %d pos %.1f,%.1f\n", o.isUnit() ? o.ut().name : o.bt().name, o.owner, o.isUnit() ? "unit" : "bld", (int)o.order, o.pos.x, o.pos.y); int cx = tileOf(e.pos.x), cy = tileOf(e.pos.y); for (int dy = -3; dy <= 4; dy++) { fprintf(stderr, "    "); for (int dx = -4; dx <= 4; dx++) { int x = cx + dx, y = cy + dy; fputc(!inMap(x, y) ? ' ' : (dx == 0 && dy == 0) ? '@' : g_map.passable(x, y) ? '.' : (g_map.blocked[y * MAP_W + x] & 2) ? 'B' : (g_map.blocked[y * MAP_W + x] & 4) ? 'R' : '#', stderr); } fputc('\n', stderr); } }
         if (traceIdx >= 0 && t < traceUntil && t % (getenv("ONEHOUR_TRACEALL") ? 1 : 3) == 0) { Entity& e = g_sim.ents[traceIdx]; Entity* tg = g_sim.get(e.targetEnt); if (e.isUnit() && e.ut().naval) { int cx = tileOf(e.pos.x), cy = tileOf(e.pos.y); fprintf(stderr, "  ship: airspeed %.1f angle %.2f nav (rows y-1..y+1, cols x-1..x+1):", e.airspeed, e.angle); for (int dy = -1; dy <= 1; dy++) { fprintf(stderr, " "); for (int dx = -1; dx <= 1; dx++) fputc(g_map.navTile(cx + dx, cy + dy) ? 'w' : (g_map.tiles[(cy + dy) * MAP_W + cx + dx] == T_WATER ? 'S' : '#'), stderr); } fprintf(stderr, "  wp %.0f,%.0f\n", e.pathIdx < e.path.size() ? e.path[e.pathIdx].x : -1.0f, e.pathIdx < e.path.size() ? e.path[e.pathIdx].y : -1.0f); }
@@ -752,6 +761,8 @@ bool fireTest(u64 seed);
 bool ghostTest(u64 seed);        // tests29.cpp: the Ghosts submarine and jet pair (training, joint movement, dive, invisibility, Ghost2 sightings, the joint strike)
 bool trapTest(u64 seed);         // tests27.cpp: the kill zones (lanes, guns and walls at the gate, no sealed route), the ambush wings, the spring, the lure, and the feature off
 bool phantomTest(u64 seed);      // tests26.cpp: the Phantom Jeep (stealth, snipers cannot target it, warheads and aircraft damage, self-repair, TNT, climbing, one per army, the AI's)
+bool hqCompoundTest(u64 seed);        // tests_hq.cpp: the Command Center compound
+Ref hqShow(const char* mode, const std::function<void()>& step);   // tests_hq.cpp: its ONEHOUR_HQSHOW scenes
 bool callsTest(u64 seed);       // tests_calls.cpp: Bastion Walls no computer army takes, bunker Satellite Scans, Gunship Call, Find and Destroy
 bool updateTest(u64 seed);   // tests12.cpp: islands and launchers, fortresses, bastion walls, infiltrator stealth, vegetation, dozer routes, bombers, the Nuclear Bomber
 bool moveTest(u64 seed);
@@ -3182,6 +3193,7 @@ int main(int argc, char** argv) {
         else if (a == "--firetest") return fireTest(seed) ? 0 : 1;
         else if (a == "--ghosttest") return ghostTest(seed) ? 0 : 1;
         else if (a == "--phantomtest") { g_map.generate(); return phantomTest(seed) ? 0 : 1; }
+        else if (a == "--hqforttest") { g_map.generate(); return hqCompoundTest(seed) ? 0 : 1; }
         else if (a == "--callstest") { g_map.generate(); return callsTest(seed) ? 0 : 1; }
         else if (a == "--civiltest") { g_map.generate(); return civilTest(seed) ? 0 : 1; }
         else if (a == "--oceantest") { g_map.generate(); return oceanTest(seed) ? 0 : 1; }
@@ -4476,6 +4488,13 @@ int main(int argc, char** argv) {
             // select something for the HUD
             if (g_game.selection.empty()) for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isBuilding() && !e.queue.empty()) { g_game.selection.push_back(g_sim.refOf(e)); break; }
             if (g_game.selection.empty()) for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isUnit() && e.ut().role == UR_DOZER) { g_game.selection.push_back(g_sim.refOf(e)); break; }
+        }
+        if (const char* mode = getenv("ONEHOUR_HQSHOW")) {   // ONEHOUR_HQSHOW=open|dome|fight: the camera on the human's Command Center
+            const Ref hq = hqShow(mode, []() { g_sim.step(); g_sim.events.clear(); g_game.spawnFromFx(); g_game.updateParticles(SIM_DT); g_game.frameDt = SIM_DT; g_game.wallTime += SIM_DT; });
+            if (const Entity* e = g_sim.get(hq)) {
+                g_game.selection.assign(1, hq);
+                g_game.cam = Vec2(clampf(e->pos.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(e->pos.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
+            }
         }
         if (getenv("ONEHOUR_BOLT")) { g_game.wallTime += 3.0f; g_game.lightningStrike(); g_game.weather.boltT = g_game.wallTime - (float)atof(getenv("ONEHOUR_BOLT")); g_game.weather.bolt = 0.7f; }   // a lightning strike ONEHOUR_BOLT seconds before the shot
         if (fireTicks >= 0 && !fireShot(fireTicks)) return 1;

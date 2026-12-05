@@ -87,6 +87,15 @@ const Weapon WEAPONS[] = {
     /* 77 */{ "Hell Rocket", 145, 14.0f, 0, 2.00f, PJ_ROCKET, 2.5f, true, true, {0.50f, 1.30f, 1.40f, 0.90f, 2.00f}, 1, 560, SND_ROCKET, rgb(255, 130, 90) },
     // ---- an ordinary wall's built-in sentry laser (see Sim::roofGun): light, short reach; Defense Guns replaces it with the roof gun
     /* 78 */{ "Wall Sentry Laser", 12, 5.0f, 0, 0.80f, PJ_LASER, 0, true, true, {1.0f, 0.60f, 0.40f, 0.0f, 0.70f}, 1, 0, SND_LASER,      rgb(150, 220, 255) },
+    // ---- the Command Center's own emplacements (see Sim::updateHqGuns), four per army from W_HQ_BASE: anti-air, anti-tank, anti-infantry, anti-ship
+    /* 79 */{ "Core Flak",          90, 12.0f, 0, 0.60f, PJ_LASER, 0, false, true, {0.0f, 0.00f, 0.00f, 0.00f, 1.0f}, 1, 0, SND_LASER, rgb(110, 232, 255) },
+    /* 80 */{ "Core Siege Gun",    380, 11.0f, 0, 1.60f, PJ_LASER, 0, true, false, {0.4f, 1.20f, 1.30f, 1.10f, 0.0f}, 1, 0, SND_LASER_HEAVY, rgb(110, 232, 255) },
+    /* 81 */{ "Core Sweeper",       28, 9.0f, 0, 0.12f, PJ_LASER, 0, true, false, {1.6f, 0.35f, 0.15f, 0.10f, 0.0f}, 1, 0, SND_LASER, rgb(110, 232, 255) },
+    /* 82 */{ "Core Ship Killer",  700, 18.0f, 0, 3.00f, PJ_LASER, 0, true, false, {1.0f, 1.00f, 1.00f, 1.00f, 0.0f}, 1, 0, SND_RAIL, rgb(110, 232, 255) },
+    /* 83 */{ "Post Flak",          90, 12.0f, 0, 0.60f, PJ_BULLET, 0, false, true, {0.0f, 0.00f, 0.00f, 0.00f, 1.0f}, 1, 1600, SND_MG, rgb(255, 190, 80) },
+    /* 84 */{ "Post Siege Gun",    380, 11.0f, 0, 1.60f, PJ_SHELL, 0.5f, true, false, {0.4f, 1.20f, 1.30f, 1.10f, 0.0f}, 1, 900, SND_CANNON, rgb(255, 190, 80) },
+    /* 85 */{ "Post Sweeper",       28, 9.0f, 0, 0.12f, PJ_BULLET, 0, true, false, {1.6f, 0.35f, 0.15f, 0.10f, 0.0f}, 1, 1400, SND_MG, rgb(255, 190, 80) },
+    /* 86 */{ "Post Ship Killer",  700, 18.0f, 0, 3.00f, PJ_ROCKET, 0.6f, true, false, {1.0f, 1.00f, 1.00f, 1.00f, 0.0f}, 1, 700, SND_ROCKET, rgb(255, 190, 80) },
 };
 const int WEAPON_COUNT = sizeof(WEAPONS) / sizeof(WEAPONS[0]);
 
@@ -214,7 +223,7 @@ const UnitType UNITS[U_COUNT] = {
 
 const BuildType BUILDS[B_COUNT] = {
     // name, key, faction, role, hp, cost, time, w, h, power, sight, weapon, requires, desc
-    { "Command Core",    "C", F_CYBER, BR_HQ,       18000, 3000, 45, 4, 4, 0,  10, -1, -1,        "Trains Fabricators. The keystone of the army: the toughest structure in the game, heavily armoured against conventional fire, and one warhead takes at most 40% of its health - three direct hits (or a sustained assault) bring it down. A Fabricator can raise another one if this falls (max 3)" },
+    { "Command Core",    "C", F_CYBER, BR_HQ,      120000, 6000, 60, 6, 6, 0,  14, -1, -1,        "The heart of the army and by far the hardest building to break or take. It guards itself with anti-aircraft, anti-tank, anti-infantry and anti-ship guns, snipers in its towers and its own warhead interceptors, and can shut a steel dome over itself. Trains Fabricators, and soldiers and jeeps at a higher price. Fires a Trident and a missile salvo and flies a satellite pass. Up to 5" },
     { "Fusion Reactor",  "P", F_CYBER, BR_POWER,    1200, 800,  12, 3, 2, 10, 7,  -1, -1,        "Provides 10 power" },
     { "Supply Hub",      "S", F_CYBER, BR_SUPPLY,   2400, 1500, 18, 3, 3, -1, 7,  -1, -1,        "Receives supplies, builds E-Haulers" },
     { "Barracks",        "B", F_CYBER, BR_BARRACKS, 2000, 500,  12, 3, 2, -1, 7,  -1, -1,        "Trains infantry" },
@@ -226,7 +235,7 @@ const BuildType BUILDS[B_COUNT] = {
     { "Bitcoin Datacenter","M", F_CYBER, BR_INCOME,  1600, 1600, 22, 3, 2, -5, 7, -1, B_C_POWER, "Mines $450 every 5s (max 4), half rate on low power" },
     { "Nuke Ramp",       "K", F_CYBER, BR_NUKE,     2600, 8000, 60, 3, 3, -6, 8, -1, B_C_TECH,  "A nuke every 10 min per ramp (key K): huge blast, mushroom cloud, fallout" },
 
-    { "Command Post",    "C", F_CLANKER, BR_HQ,       18500, 3000, 45, 4, 4, 0,  10, -1, -1,        "Trains Dozers. The keystone of the army: the toughest structure in the game, heavily armoured against conventional fire, and one warhead takes at most 40% of its health - three direct hits (or a sustained assault) bring it down. A Dozer can raise another one if this falls (max 3)" },
+    { "Command Post",    "C", F_CLANKER, BR_HQ,      125000, 6000, 60, 6, 6, 0,  14, -1, -1,        "The heart of the army and by far the hardest building to break or take. It guards itself with anti-aircraft, anti-tank, anti-infantry and anti-ship guns, snipers in its towers and its own warhead interceptors, and can shut a steel dome over itself. Trains Dozers, and soldiers and jeeps at a higher price. Fires a Trident and a missile salvo and flies a satellite pass. Up to 5" },
     { "Diesel Generator","P", F_CLANKER, BR_POWER,    1300, 800,  12, 3, 2, 10, 7,  -1, -1,        "Provides 10 power" },
     { "Supply Depot",    "S", F_CLANKER, BR_SUPPLY,   2600, 1500, 18, 3, 3, -1, 7,  -1, -1,        "Receives supplies, builds Supply Trucks" },
     { "Barracks",        "B", F_CLANKER, BR_BARRACKS, 2200, 500,  12, 3, 2, -1, 7,  -1, -1,        "Trains infantry" },

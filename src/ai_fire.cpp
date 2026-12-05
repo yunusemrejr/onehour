@@ -161,3 +161,85 @@ void AiPlayer::fireOps(const std::vector<Ref>& army, const std::vector<Entity*>&
     torchX = bx; torchY = by; torchStand = stand; torchUntil = S.time + TORCH_GIVEUP;
     if (aiDebugF()) printf("[ai %d] t=%.0f TORCH OUT to (%d,%d), score %.1f, wind %.2f\n", player, S.time, bx, by, bestScore, S.windSpeed);
 }
+
+bool AiPlayer::layWaymaker(Ref dozer, int tx, int ty, int reserve) {
+    Sim& S = g_sim;
+    const Player& pl = S.players[player];
+    const int cap = pl.difficulty >= 3 ? 8 : pl.difficulty == 2 ? 5 : 2;
+    waymakerTimes.erase(std::remove_if(waymakerTimes.begin(), waymakerTimes.end(), [&](float t) { return S.time - t >= 60; }), waymakerTimes.end());
+    const int type = pl.faction == F_CYBER ? B_C_WAYMAKER : B_K_WAYMAKER;
+    if ((int)waymakerTimes.size() >= cap || S.time < nextWaymaker || pl.money < reserve + BUILDS[type].cost || !S.waymakerFits(player, tx, ty, 3, 3)) return false;
+    if (!S.cmdBuild(dozer, type, tx, ty)) return false;
+    waymakerTimes.push_back(S.time); nextWaymaker = S.time + (pl.difficulty == 1 ? 30 : 6);
+    empireTrace("WAYMAKER", tileCenter(tx + 1, ty + 1), type);
+    return true;
+}
+
+bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing) {
+    Sim& S = g_sim;
+    if (S.time < nextWaymaker) return false;
+    const Entity* d = S.get(dozer);
+    if (!d) return false;
+    const BuildType& b = BUILDS[type];
+    const int bx = tileOf(near.x) - b.w / 2, by = tileOf(near.y) - b.h / 2;
+    int best = 1e9, wx = -1, wy = -1;
+    // Consider a whole footprint plus its production apron before spending on any part of it.
+    for (int dy = -maxRing; dy <= maxRing; dy += 2) for (int dx = -maxRing; dx <= maxRing; dx += 2) {
+        const int x = bx + dx, y = by + dy;
+        if (!inMap(x-1, y-1) || !inMap(x+b.w, y+b.h+1)) continue;
+        const Vec2 c = S.buildingCenter(type, x, y);
+        if (!g_map.sameGround(d->pos, g_map.nearestFree(c, 7))) continue;
+        int timber = 0; bool usable = true;
+        for (int j = y - 1; j <= y + b.h + 1 && usable; ++j) for (int i = x - 1; i <= x + b.w; ++i) {
+            if (g_map.blocked[j * MAP_W + i] & 2) { usable = false; break; }
+            if (g_map.terrainPassable(i, j)) continue;
+            if (!treeAt(i, j) && g_map.tile(i,j) != T_ROCK) { usable = false; break; }
+            ++timber;
+        }
+        const int score = timber * 2 + std::abs(dx) + std::abs(dy);
+        if (!usable || !timber || score >= best) continue;
+        int bestPatch = 0, px = -1, py = -1;
+        for (int j = y - 1; j <= y + b.h; ++j) for (int i = x - 1; i < x + b.w; ++i) {
+            int cut = 0;
+            for (int yy = j; yy < j + 3; ++yy) for (int xx = i; xx < i + 3; ++xx)
+                if (inMap(xx, yy) && (!g_map.terrainPassable(xx, yy)) && xx <= x+b.w && yy <= y+b.h+1) ++cut;
+            if (cut > bestPatch && S.waymakerFits(player, i, j, 3, 3)) { bestPatch = cut; px = i; py = j; }
+        }
+        if (bestPatch) { best = score; wx = px; wy = py; }
+    }
+    return wx >= 0 && layWaymaker(dozer, wx, wy, BUILDS[type].cost + 1500);
+}
+
+void AiPlayer::empireTrim() {
+    Sim& S = g_sim;
+    const Player& pl = S.players[player];
+    if (S.time < 145 || S.time < nextWaymaker || pl.money < (pl.difficulty == 1 ? 5000 : 3200)) return;
+    Entity* d = idleDozer();
+    if (!d) return;
+    std::vector<Vec2> bases = {pl.basePos};
+    for (const auto& e : S.ents) if (e.alive && e.owner == player && Sim::isHq(e) && dist(e.pos, pl.basePos) > 10 * TILE) bases.push_back(e.pos);
+    for (const auto& x : xs) if (x.active) bases.push_back(x.pos);
+    const int offset = empireRng.range(0, (int)bases.size() - 1);
+    const Vec2 base = bases[offset];
+    const Vec2 fwd = offset == 0 ? enemyDir : (base - pl.basePos).norm();
+    const Vec2 side(-fwd.y, fwd.x);
+    int best = 0, bx = -1, by = -1;
+    const float a = empireRng.f(0, 6.2831853f);
+    auto consider = [&](Vec2 p, int lane) {
+        const int x = tileOf(p.x) - 1, y = tileOf(p.y) - 1;
+        if (!inMap(x, y) || !inMap(x+2, y+2)) return;
+        int trees = 0;
+        for (int j = y; j < y+3; ++j) for (int i = x; i < x+3; ++i) trees += treeAt(i,j);
+        if (trees < 2 || trees * 2 + lane <= best || S.inFallout(p) || !S.waymakerFits(player, x, y, 3, 3)) return;
+        if (!g_map.sameGround(g_map.nearestFree(base, 7), g_map.nearestFree(p, 5))) return;
+        best = trees * 2 + lane; bx = x; by = y;
+    };
+    for (int k = 0; k < 16; ++k) {
+        const float z = a + k * 2.3999632f;
+        consider(base + Vec2(std::cos(z), std::sin(z)) * ((7 + k % 7) * TILE), 0);
+    }
+    for (int k = 7; k <= 28; k += 3) for (int j : {-2, 0, 2})
+        consider(base + fwd * ((offset == 0 ? k : -k) * TILE) + side * (j * TILE), 4);
+    if (bx >= 0) layWaymaker(S.refOf(*d), bx, by, pl.difficulty == 1 ? 4500 : 2700);
+    else nextWaymaker = S.time + 8;
+}

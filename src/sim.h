@@ -2,6 +2,7 @@
 #pragma once
 #include "common.h"
 #include "data.h"
+#include "hq.h"
 #include "map.h"
 #include <functional>
 
@@ -182,6 +183,17 @@ struct Entity {
     u8 dozerKind = 0;                 // ... and which kind: 0 a military dozer, 1 a civilian one (they take turns)
     u32 mendTick = 0;                 // the last tick a Healing Antenna mended it (antennas do not stack: one pulse per tick, see updateHealAntenna)
     float heat = 0;                   // indestructible structure (island launcher, Bastion Wall): how hard it is burning (0 cold .. HEAT_MAX ablaze); cosmetic only
+    // ---- Command Center compound (hq.h, sim_hq.cpp)
+    u8 hqEmergency = 0;               // Emergency mode ordered (the dome rises; Standard mode when 0)
+    float hqDome = 0;                 // ... how far it has closed: 0 open .. 1 shut
+    float hqReserve = -1;             // ... hit points it may still mend under the dome (-1: not filled yet)
+    float hqCd[HQS_COUNT] = {}, hqAng[HQS_COUNT] = {};   // its emplacements: cooldown, facing ...
+    Ref hqTgt[HQS_COUNT];             // ... and target
+    float hqSniperCd[HQ_SNIPER_POSTS] = {};
+    float hqScanAt = 0, hqTridentAt = 0, hqMissileAt = 0;   // sim time its satellite pass / Trident / ballistic salvo is next ready
+    float hqHeld = 0;                 // progress of a soldier or jeep set aside under the dome for a dozer
+    float hqPayAt = 0;                // ... and its next stipend
+    float hqAntiAt = 0;               // sim time its warhead interceptors are loaded again
     float bomberTimer = 0;            // tech structure: sim time its next Nuclear Bomber call is ready
     bool bombDropped = false;         // Nuclear Bomber: its bomb has left the bay
     int visKey = -1;                  // the tile and owner its sight was last written from (explored ground is never forgotten: unmoved, it is skipped)
@@ -681,6 +693,22 @@ public:
     Ref readyNostopmeBunker(int player, Ref prefer = NOREF) const;
     void cmdNuclearWarfare(int player, bool on);
     float nostopmeCooldownLeft(const Entity& bunker) const;     // seconds until its nostopme is armed again (0 ready; -1: not a Bunker from Hell)
+    // ---- Command Center compound (sim_hq.cpp). Every command answers for one Command Center only (prefer first, else any ready one).
+    static bool isHq(const Entity& e) { return e.isBuilding() && e.bt().role == BR_HQ; }
+    static bool hqSealed(const Entity& e) { return isHq(e) && (e.hqEmergency || e.hqDome > 0); }   // Emergency mode, or still opening: no silo, satellite, infantry or jeeps
+    bool cmdHqEmergency(Ref hq, bool on);                                   // Emergency / Standard mode
+    bool cmdHqTrident(int player, Vec2 pos, bool force = false, Ref prefer = NOREF);
+    bool cmdHqMissiles(int player, Vec2 pos, Ref prefer = NOREF);
+    bool cmdHqScan(int player, Ref prefer = NOREF);
+    int hqTridentsReady(int player) const;  float hqTridentWait(int player) const;    // (wait: seconds, 0 ready, -1 none)
+    int hqMissilesReady(int player) const;  float hqMissileWait(int player) const;
+    int hqScansReady(int player) const;     float hqScanWait(int player) const;
+    int hqSnipers(const Entity& hq) const;                                  // sniper posts manned: 4 .. 1 as it is battered, never 0
+    bool trainsHere(const Entity& b, int unitType) const;                   // b can produce this unit (a Command Center also barracks infantry and jeeps)
+    int trainCost(const Entity& b, int unitType) const;                     // what b charges (and refunds) for it
+    struct HqMissile { Vec2 from, pos; int owner = -1; float t = 0, dur = 3.5f; };   // t < 0: still waiting in the silo
+    std::vector<HqMissile> hqMissiles;
+    static Vec2 hqMissileAirPos(const HqMissile& m, float t) { float u = clampf(t / m.dur, 0.0f, 1.0f); Vec2 p = m.from + (m.pos - m.from) * u; p.y -= std::sin(u * 3.14159f) * 150.0f; return p; }
     // Per-bunker upgrades (BunkerUpg, sim_bunker.cpp): each bunker is fitted with its own, one at a time, paid when the fitting starts
     static bool bunkerHas(const Entity& b, int u) { return (b.bunkerUpg >> u) & 1; }
     bool bunkerUpgAvailable(const Entity& b, int u) const;   // its owner's finished bunker, without it and with nothing else being fitted
@@ -879,6 +907,18 @@ private:
     void updateHunts();
     void updateNuclearWarfare();
     void updateProtect();
+    void updateHq(Entity& b);                            // guards, emplacements, mode, healing, stipend
+    void updateHqMissiles();
+    void hqArm(Entity& b);                               // a finished or newly taken Command Center starts its clocks
+    void updateHqGuns(Entity& b);
+    void updateHqSnipers(Entity& b);
+    int hqStationRank(const Entity& b, const Entity& t, int station, int wpn) const;
+    bool hqUsable(const Entity& e, int player) const;    // this player's finished, unsealed Command Center
+    Entity* hqReadyFor(int player, Ref prefer, float Entity::*at);
+    int hqReadyCount(int player, float Entity::*at) const;
+    float hqWait(int player, float Entity::*at) const;
+    bool hqHolds(const Entity& b, int unitType) const;   // sealed: this unit's production waits
+    float trainRate(const Entity& b, int unitType) const;   // share of the unit b completes per second
     void updateAntiNuke(Entity& b);                      // a defence watching the sky over its area: engages a warhead closing in on it
     void breakNuke(Nuke& n);                             // a warhead shot down: the airburst, and only its pieces fall on the target now
     void updateInterceptors();

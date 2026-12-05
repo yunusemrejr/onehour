@@ -124,3 +124,101 @@ Entity* AiPlayer::raidTarget(float guardMax) {
     }
     return best;
 }
+
+void AiPlayer::promoteEmpire(int difficulty) {
+    Sim& S = g_sim;
+    promotedAt = S.time;
+    nextThink = std::min(nextThink, S.time);
+    nextExpand = nextEmpireHq = nextHqPower = nextEmpireWall = nextWaymaker = nextIsland = nextEmpireProduction = S.time;
+    nextEmpireRaid = S.time + 2;
+    xLostSites.clear(); rejectedIslands.clear();
+    for (Expansion& x : xs) { x.lostAt = -1000; x.nextStep = S.time; }
+    doctrine = empireRng.f() < (difficulty >= 3 ? 0.7f : 0.5f) ? DOC_RUSH : DOC_AIR;
+    persona = doctrine == DOC_RUSH ? PE_BLITZ : PE_SKYMARSHAL;
+    style.first = doctrine == DOC_RUSH ? 0.72f : 0.88f;
+    style.thr = doctrine == DOC_RUSH ? 0.82f : 0.95f;
+    style.def = 1; style.tech = doctrine == DOC_AIR ? 0.8f : 1;
+    style.air = doctrine == DOC_AIR ? 0.55f : 1; style.airCap = doctrine == DOC_AIR ? 10 : 25;
+    style.army = 1.15f; style.nuke = 1;
+    temper = doctrine == DOC_RUSH ? TM_PRESS : TM_AIR;
+    temperUntil = S.time + 90; opening = empireRng.f(0.85f, 1.02f); nextDoor = S.time;
+}
+
+void AiPlayer::empireRaidOps(const std::vector<Ref>& idleArmy, bool threatened) {
+    Sim& S = g_sim;
+    const Player& pl = S.players[player];
+    if (pl.difficulty < 2) return;
+    if (!empireRaid.empty()) {
+        const Entity* goal = S.get(empireRaidGoal);
+        if (!goal || !S.enemies(player, goal->owner) || S.time >= empireRaidUntil || threatened || recovering) {
+            for (Ref r : empireRaid) if (const Entity* u = S.get(r)) {
+                if (u->owner != player) continue;
+                if (u->isAir() || g_map.sameGround(u->pos, rally)) S.cmdMove({r}, rally, false);
+                else S.cmdStop({r});
+            }
+            empireRaid.clear(); empireRaidGoal = NOREF;
+        } else {
+            empireRaid.erase(std::remove_if(empireRaid.begin(), empireRaid.end(), [&](Ref r) {
+                const Entity* u = S.get(r); return !u || u->owner != player;
+            }), empireRaid.end());
+            if (!empireRaid.empty()) return;
+        }
+    }
+    if (threatened || recovering || S.time < nextEmpireRaid || S.time < 105) return;
+    nextEmpireRaid = S.time + 8;
+    std::vector<Ref> ground, air;
+    auto available = [&](const Entity& u) {
+        const Ref r = S.refOf(u);
+        return u.order == O_IDLE && !u.carrier.valid() && !u.engaged.valid() && !xGuard(u) && !isTorcher(r) && !inWing(r) &&
+               std::find(wave.begin(), wave.end(), r) == wave.end() && std::find(escort.begin(), escort.end(), r) == escort.end();
+    };
+    for (Ref r : idleArmy) if (const Entity* u = S.get(r)) if (available(*u) && !u->isAir() && !u->ut().naval && u->weapon() >= 0) ground.push_back(r);
+    for (const auto& u : S.ents) if (u.alive && u.owner == player && u.isUnit() && u.isAir() && !u.ut().temp && u.ut().role == UR_COMBAT && u.weapon() >= 0 && available(u)) air.push_back(S.refOf(u));
+    if (ground.size() < 6 && air.size() < 3) return;
+    struct Mark { Ref ref; float score; Vec2 approach; bool overWater; };
+    std::vector<Mark> marks;
+    const Vec2 home = g_map.nearestFree(pl.basePos, 8);
+    for (auto& t : S.ents) {
+        if (!t.alive || !S.enemies(player, t.owner) || !known(t, player) || t.carrier.valid()) continue;
+        const Ref r = S.refOf(t);
+        if (r == attackTarget || r == lastEmpireRaidGoal) continue;
+        float worth = 0;
+        if (t.isUnit() && t.ut().role == UR_HARVESTER) worth = 1800;
+        if (t.isBuilding()) {
+            const BuildRole role = t.bt().role;
+            if (role == BR_INCOME || role == BR_SUPPLY) worth = 2100;
+            else if (role == BR_BARRACKS || role == BR_FACTORY || role == BR_AIRFIELD || role == BR_POWER || role == BR_HQ || role == BR_BUNKER) worth = 1300;
+        }
+        if (!worth) continue;
+        const Vec2 approach = g_map.nearestFree(t.pos + (home - t.pos).norm() * (t.radius() + TILE), 6);
+        bool overWater = !g_map.sameGround(home, approach);
+        if (overWater && air.size() < 3) continue;
+        if (!overWater && ground.size() < 6 && air.size() < 3) continue;
+        const float score = worth + (overWater ? 350 : 0) - dist(home, t.pos) / TILE * 8 + empireRng.f(0, 1000) -
+                            (lastEmpireRaidGoal.valid() && dist(lastEmpireRaidAt, t.pos) < 14 * TILE ? 850 : 0);
+        marks.push_back({r, score, approach, overWater});
+    }
+    std::stable_sort(marks.begin(), marks.end(), [](const Mark& a, const Mark& b) { return a.score > b.score; });
+    for (size_t i = 0; i < marks.size() && i < 18; ++i) {
+        const Mark& m = marks[i];
+        const Entity* t = S.get(m.ref);
+        if (!t) continue;
+        const bool useAir = m.overWater || ground.size() < 6 || (air.size() >= 3 && empireRng.f() < 0.32f);
+        std::vector<Ref> pick;
+        for (Ref r : (useAir ? air : ground)) if (const Entity* u = S.get(r))
+            if ((useAir || g_map.sameGround(u->pos, m.approach)) && S.canTarget(*u, *t)) pick.push_back(r);
+        if (pick.size() < 3) continue;
+        std::stable_sort(pick.begin(), pick.end(), [&](Ref a, Ref b) {
+            auto arrival = [&](Ref r) { const Entity& u = *S.get(r); return dist(u.pos, t->pos) / std::max(1.0f, u.ut().speed); };
+            return arrival(a) < arrival(b);
+        });
+        pick.resize(std::min(pick.size(), useAir ? 4uL : (size_t)std::clamp((int)ground.size() / 4, 3, pl.difficulty == 3 ? 8 : 6)));
+        float value = 0; for (Ref r : pick) value += S.get(r)->ut().cost;
+        if (enemyStrengthNear(t->pos, 9) > value * 0.80f) continue;
+        empireRaid = std::move(pick); empireRaidGoal = lastEmpireRaidGoal = m.ref; lastEmpireRaidAt = t->pos;
+        empireRaidUntil = S.time + 36; nextEmpireRaid = S.time + empireRng.f(45, 90);
+        S.cmdAttack(empireRaid, m.ref);
+        empireTrace("RAID", t->pos, (int)empireRaid.size());
+        return;
+    }
+}
