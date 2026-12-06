@@ -20,6 +20,7 @@ void Sim::hqArm(Entity& b) {
     b.hqTridentAt = std::max(b.hqTridentAt, time + HQ_TRIDENT_FIRST);
     b.hqMissileAt = std::max(b.hqMissileAt, time + HQ_MISSILE_FIRST);
     b.hqPayAt = time + HQ_INCOME_INTERVAL;
+    b.hqDefenseAt = std::max(b.hqDefenseAt, time + HQ_DEFENSE_COOLDOWN);
     for (int i = 0; i < HQ_SNIPER_POSTS; i++) b.hqSniperCd[i] = std::max(b.hqSniperCd[i], i * HQ_SNIPER_COOLDOWN / HQ_SNIPER_POSTS);
     for (int i = 0; i < HQS_COUNT; i++) { b.hqCd[i] = std::max(b.hqCd[i], i * 0.07f); b.hqTgt[i] = NOREF; }
 }
@@ -106,6 +107,25 @@ void Sim::updateHqSnipers(Entity& b) {
 }
 
 void Sim::updateHq(Entity& b) {
+    if (b.constructed && tick % 20 == 0) {
+        const bool cyber = b.bt().faction == F_CYBER;
+        Vec2 roof = hqPoint(b, HQ_SILO_X, HQ_SILO_Y, 35);
+        if (cyber) {
+            Vec2 a = hqPoint(b, HQ_SNIPER_X[0], HQ_SNIPER_Y[0], HQ_SNIPER_Z);
+            Vec2 z = hqPoint(b, HQ_SNIPER_X[1], HQ_SNIPER_Y[1], HQ_SNIPER_Z);
+            fx.push_back({FX_BEAM, a, z, 0, 0.4f, rgb(75, 210, 255), 1});
+            fx.push_back({FX_RING, roof, roof, 0, 0.9f, rgb(95, 225, 255), 20});
+            Vec2 sweep = roof + Vec2(std::cos(time), std::sin(time)) * 50;
+            fx.push_back({FX_BEAM, roof, sweep, 0, 0.25f, rgb(90, 210, 255), 1});
+        } else {
+            fx.push_back({FX_FLASH, roof, roof, 0, 0.3f, rgb(255, 160, 45), 3});
+            fx.push_back({FX_SMOKE, roof, roof, 0, 1.5f, rgb(180, 178, 166), 5, Vec2(0, -10)});
+            Vec2 sweep = roof + Vec2(std::cos(time * 0.7f), std::sin(time * 0.7f)) * 28;
+            fx.push_back({FX_BEAM, roof, sweep, 0, 0.3f, rgb(255, 205, 120), 1});
+        }
+    }
+    if (b.hqDome > 0.5f && time - b.lastDamaged >= 0 && time - b.lastDamaged < SIM_DT)
+        fx.push_back({FX_RING, b.pos + Vec2(0, -35), b.pos, 0, 0.5f, rgb(170, 235, 255), 30});
     const float swing = SIM_DT / HQ_DOME_TIME;
     b.hqDome = clampf(b.hqDome + (b.hqEmergency ? swing : -swing), 0.0f, 1.0f);
     const float full = HQ_RESERVE * b.maxHp;
@@ -122,6 +142,51 @@ void Sim::updateHq(Entity& b) {
         const int amt = (int)(HQ_INCOME * pl.econMul());
         pl.money += amt; pl.mined += amt;
         b.hqPayAt = time + HQ_INCOME_INTERVAL;
+    }
+    if (b.constructed && b.disabledUntil <= time && time >= b.hqDefenseAt) {
+        int crowd = 0;
+        forEachNearMask(b.pos, HQ_DEFENSE_TRIGGER * TILE, enemyMask(b.owner), [&](Entity& e) {
+            if (e.alive && enemies(b.owner, e.owner) && (e.isBuilding() || (e.isUnit() && !e.isAir() && !e.ut().naval)) && distToEntity(b.pos, e) <= HQ_DEFENSE_TRIGGER * TILE) ++crowd;
+        });
+        if (crowd < 4) b.hqDefenseAt = time + 0.5f;
+        if (crowd >= 4) {
+            b.hqDefenseAt = time + HQ_DEFENSE_COOLDOWN;
+            if (b.bt().faction == F_CYBER) {
+                fx.push_back({FX_EMP, b.pos, b.pos, 0, 1.0f, rgb(100, 230, 255), HQ_PULSE_RADIUS * TILE});
+                fx.push_back({FX_RING, b.pos, b.pos, 0, 0.8f, rgb(200, 255, 255), HQ_PULSE_RADIUS * TILE});
+                int arcs = 0;
+                forEachNearMask(b.pos, HQ_PULSE_RADIUS * TILE, enemyMask(b.owner), [&](Entity& e) {
+                    if (!e.alive || !enemies(b.owner, e.owner) || distToEntity(b.pos, e) > HQ_PULSE_RADIUS * TILE) return;
+                    if (e.isBuilding() || (e.isUnit() && e.ut().kind == UK_VEH && !e.ut().naval)) e.disabledUntil = std::max(e.disabledUntil, time + 4.0f);
+                    else if (e.isUnit() && e.ut().kind == UK_INF) applyDamage(e, 150, b.owner, refOf(b), nullptr);
+                    else return;
+                    if (arcs++ < 8) fx.push_back({FX_ARC, b.pos, e.pos, 0, 0.35f, rgb(125, 235, 255), 3});
+                });
+                emit(EV_MSG, b.owner, SND_ATTACKED, b.pos, "Overload Pulse");
+            } else {
+                Vec2 targets[3]; int count = 0;
+                for (int slot = 0; slot < 3; ++slot) {
+                    int best = 0; Vec2 target;
+                    forEachNearMask(b.pos, 14 * TILE, enemyMask(b.owner), [&](Entity& e) {
+                        if (!e.alive || !enemies(b.owner, e.owner) || !(e.isBuilding() || (e.isUnit() && !e.isAir() && !e.ut().naval)) || distToEntity(b.pos, e) > 14 * TILE) return;
+                        for (int j = 0; j < count; ++j) if (dist(e.pos, targets[j]) < 4 * TILE) return;
+                        int density = 0;
+                        forEachNearMask(e.pos, 3 * TILE, enemyMask(b.owner), [&](Entity& n) {
+                            if (n.alive && enemies(b.owner, n.owner) && (n.isBuilding() || (n.isUnit() && !n.isAir() && !n.ut().naval)) && distToEntity(e.pos, n) <= 3 * TILE) ++density;
+                        });
+                        if (density > best) { best = density; target = e.pos; }
+                    });
+                    if (!best) break;
+                    targets[count++] = target;
+                }
+                for (int k = 0; k < 6 && count; ++k) {
+                    HqMissile m; m.pos = keepInWorld(targets[k % count] + Vec2((k / count - 0.5f) * TILE, 0));
+                    m.from = m.pos + Vec2(0, -180); m.aim = m.pos; m.owner = b.owner; m.t = -0.12f * k; m.dur = HQ_BARRAGE_FLIGHT; m.radiusScale = HQ_BARRAGE_RADIUS / HQ_MISSILE_RADIUS;
+                    hqMissiles.push_back(m);
+                }
+                emit(EV_MSG, b.owner, SND_ATTACKED, b.pos, "Thunder Barrage");
+            }
+        }
     }
     updateHqGuns(b);
     updateHqSnipers(b);
@@ -182,6 +247,13 @@ bool Sim::cmdHqTrident(int player, Vec2 pos, bool force, Ref prefer) {
         n.force = force && !players[player].isAI;
         nukes.push_back(n);
     }
+    const Color launchColor = b->bt().faction == F_CYBER ? rgb(130, 240, 255) : rgb(255, 170, 65);
+    fx.push_back({FX_FLASH, silo, silo, 0, 0.5f, launchColor, 28});
+    fx.push_back({FX_RING, silo, silo, 0, 0.9f, launchColor, 3 * TILE});
+    for (int j = 0; j < 4; ++j) {
+        Vec2 p = silo + Vec2((j - 1.5f) * 9, -j * 13);
+        fx.push_back({FX_SMOKE, p, p, 0, 2.0f, launchColor, 12.0f + j * 3, Vec2(0, -24)});
+    }
     emit(EV_SOUND, -1, SND_ROCKET, silo);
     for (int p = 0; p < numPlayers; p++) if (enemies(player, p)) {
         emit(EV_MSG, p, SND_ATTACKED, pos, "NUCLEAR LAUNCH DETECTED");
@@ -200,7 +272,7 @@ bool Sim::cmdHqMissiles(int player, Vec2 pos, Ref prefer) {
         const float a = rng.f(0.0f, 6.2831853f), r = std::sqrt(rng.f(0.0f, 1.0f)) * HQ_MISSILE_SPREAD * TILE;
         HqMissile m;
         m.from = silo; m.pos = keepInWorld(pos + Vec2(std::cos(a), std::sin(a)) * r);
-        m.owner = player; m.t = -0.25f * k; m.dur = HQ_MISSILE_FLIGHT;
+        m.aim = m.pos; m.owner = player; m.t = -0.14f * k; m.dur = HQ_MISSILE_FLIGHT;
         hqMissiles.push_back(m);
     }
     return true;
@@ -216,29 +288,71 @@ bool Sim::cmdHqScan(int player, Ref prefer) {
 
 // The salvo's small missiles: no interception, no radiation, and only enemies are hurt.
 void Sim::updateHqMissiles() {
-    const float radius = HQ_MISSILE_RADIUS * TILE;
     for (size_t i = 0; i < hqMissiles.size(); i++) {
         HqMissile& m = hqMissiles[i];
+        const float radius = HQ_MISSILE_RADIUS * m.radiusScale * TILE;
         const bool waiting = m.t <= 0;
         m.t += SIM_DT;
         if (m.t <= 0) continue;
         if (waiting) emit(EV_SOUND, -1, SND_ROCKET, m.from);
+        const bool cyber = players[m.owner].faction == F_CYBER;
         if (m.t < m.dur) {
+            if (cyber && tick % 4 == 0) {
+                Entity* nearest = nullptr; float best = 3 * TILE;
+                forEachNearMask(m.aim, 3 * TILE + HQ_TILES * TILE, enemyMask(m.owner), [&](Entity& e) {
+                    if (!e.alive || !enemies(m.owner, e.owner) || (!e.isUnit() && !e.isBuilding())) return;
+                    float d = distToEntity(m.aim, e);
+                    if (d < best) { best = d; nearest = &e; }
+                });
+                if (nearest) m.pos = m.pos + (nearest->pos - m.pos) * 0.2f;
+            }
             const Vec2 air = hqMissileAirPos(m, m.t);
-            if (tick % 2 == 0) fx.push_back({FX_SMOKE, air, air, 0, 0.8f, rgb(190, 186, 178), 5, Vec2(0, -6)});
+            if (tick % 2 == 0) {
+                if (cyber) {
+                    const Vec2 prev = hqMissileAirPos(m, std::max(0.0f, m.t - SIM_DT * 2));
+                    fx.push_back({FX_BEAM, prev, air, 0, 0.22f, rgb(125, 240, 255), 2});
+                    fx.push_back({FX_FLASH, air, air, 0, 0.18f, rgb(190, 250, 255), 5});
+                } else {
+                    fx.push_back({FX_SMOKE, air, air, 0, 1.4f, rgb(85, 78, 68), 8, Vec2(0, -12)});
+                    fx.push_back({FX_SPARK, air, air, 0, 0.35f, rgb(255, 150, 45), 6});
+                }
+            }
             continue;
         }
         std::vector<Ref> hit;
         forEachNearMask(m.pos, radius + HQ_TILES * TILE, enemyMask(m.owner), [&](Entity& e) {
             if (e.alive && e.kind != EK_RESOURCE && enemies(m.owner, e.owner) && distToEntity(m.pos, e) <= radius) hit.push_back(refOf(e));
         });
+        std::sort(hit.begin(), hit.end(), [&](Ref a, Ref b) {
+            const Entity* ea = get(a); const Entity* eb = get(b);
+            return ea && eb ? dist(m.pos, ea->pos) < dist(m.pos, eb->pos) : ea != nullptr;
+        });
         for (Ref r : hit) if (Entity* e = get(r)) {
             const float falloff = 1.0f - 0.6f * clampf(distToEntity(m.pos, *e) / radius, 0.0f, 1.0f);
+            if (cyber && (e->isBuilding() || (e->isUnit() && e->ut().kind == UK_VEH && !e->isAir())))
+                e->disabledUntil = std::max(e->disabledUntil, time + 2.5f);
             applyDamage(*e, HQ_MISSILE_DAMAGE * falloff, m.owner, NOREF, nullptr);
         }
-        fx.push_back({FX_EXPLODE, m.pos, m.pos, 0, 0.7f, rgb(255, 170, 70), radius * 0.45f});
-        fx.push_back({FX_RING, m.pos, m.pos, 0, 0.4f, rgb(255, 224, 160), radius});
-        fx.push_back({FX_SMOKE, m.pos, m.pos, 0, 2.2f, rgb(60, 56, 50), 14, Vec2(0, -18)});
+        if (cyber) {
+            fx.push_back({FX_EMP, m.pos, m.pos, 0, 0.7f, rgb(100, 230, 255), radius});
+            fx.push_back({FX_RING, m.pos, m.pos, 0, 0.5f, rgb(205, 255, 255), radius});
+            int arcs = 0;
+            for (Ref r : hit) if (Entity* e = get(r)) {
+                if (arcs++ == 3) break;
+                fx.push_back({FX_ARC, m.pos, e->pos, 0, 0.3f, rgb(135, 235, 255), 3});
+            }
+        } else {
+            igniteBlast(m.pos, radius / TILE, HQ_MISSILE_DAMAGE);
+            for (int j = 0; j < 4; ++j) {
+                Vec2 p = m.pos + Vec2((j - 1.5f) * 8, (j % 2) * 7);
+                fx.push_back({FX_EXPLODE, p, p, 0, 3.0f, rgb(255, 125, 25), 8});
+                fx.push_back({FX_SMOKE, p, p, 0, 3.2f, rgb(75, 64, 54), 9, Vec2(0, -8)});
+            }
+            fx.push_back({FX_EXPLODE, m.pos, m.pos, 0, 0.9f, rgb(255, 150, 45), radius * 0.7f});
+            fx.push_back({FX_RING, m.pos, m.pos, 0, 0.4f, rgb(255, 224, 160), radius});
+            fx.push_back({FX_SMOKE, m.pos, m.pos, 0, 2.8f, rgb(60, 56, 50), 20, Vec2(0, -18)});
+            for (int j = 0; j < 5; ++j) fx.push_back({FX_SPARK, m.pos, m.pos, 0, 0.6f, rgb(255, 180, 65), 8});
+        }
         emit(EV_SOUND, -1, SND_EXPLODE_M, m.pos);
     }
     hqMissiles.erase(std::remove_if(hqMissiles.begin(), hqMissiles.end(), [](const HqMissile& m) { return m.t >= m.dur; }), hqMissiles.end());

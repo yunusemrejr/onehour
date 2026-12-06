@@ -192,6 +192,7 @@ struct Entity {
     float hqSniperCd[HQ_SNIPER_POSTS] = {};
     float hqScanAt = 0, hqTridentAt = 0, hqMissileAt = 0;   // sim time its satellite pass / Trident / ballistic salvo is next ready
     float hqHeld = 0;                 // progress of a soldier or jeep set aside under the dome for a dozer
+    float hqDefenseAt = 0;            // next automatic defensive pulse or barrage
     float hqPayAt = 0;                // ... and its next stipend
     float hqAntiAt = 0;               // sim time its warhead interceptors are loaded again
     float bomberTimer = 0;            // tech structure: sim time its next Nuclear Bomber call is ready
@@ -716,7 +717,7 @@ public:
     int hqSnipers(const Entity& hq) const;                                  // sniper posts manned: 4 .. 1 as it is battered, never 0
     bool trainsHere(const Entity& b, int unitType) const;                   // b can produce this unit (a Command Center also barracks infantry and jeeps)
     int trainCost(const Entity& b, int unitType) const;                     // what b charges (and refunds) for it
-    struct HqMissile { Vec2 from, pos; int owner = -1; float t = 0, dur = 3.5f; };   // t < 0: still waiting in the silo
+    struct HqMissile { Vec2 from, pos, aim; int owner = -1; float t = 0, dur = 3.5f, radiusScale = 1.0f; };   // t < 0: still waiting in the silo
     std::vector<HqMissile> hqMissiles;
     static Vec2 hqMissileAirPos(const HqMissile& m, float t) { float u = clampf(t / m.dur, 0.0f, 1.0f); Vec2 p = m.from + (m.pos - m.from) * u; p.y -= std::sin(u * 3.14159f) * 150.0f; return p; }
     // Per-bunker upgrades (BunkerUpg, sim_bunker.cpp): each bunker is fitted with its own, one at a time, paid when the fitting starts

@@ -264,49 +264,52 @@ static void kAirfield(Model& m, int) {
 }
 M3D_BUILD(B_K_AIRFIELD, kAirfield)
 
-// ---------------------------------------------------------------- Clanker Arms Lab, 3 x 3 tiles
-// Old painter: techClanker. A research hall with a lit window row, a radome on a drum, a test barrel poking out east over an
-// ammunition rack, a mast array and a hazard-striped pipe run.
-static void kTech(Model& m, int) {
-    using namespace pal;
-    const float W = 3 * BPX, H = 3 * BPX;
-    m.dirt = 0.4f;
-    footing(m, W * 0.5f, H * 0.5f, W * 0.5f - 1, H * 0.5f - 1, false, 15);
-    // the lab hall (old plan: x 8..58, y 16..74): plate walls with a window row south, a ribbed roof with a louvred vent
-    m.slab(33, 45, 25, 29, 0.9f, 20.0f, kHull2).t(T_WINDOWS, 7.0f, kWin).bev(0.7f);
-    m.slab(33, 45, 25.4f, 29.4f, 20.9f, 0.8f, kRoof).t(T_RIBS, 3.0f).bev(0.4f);
-    m.box(33, 45, 21.9f, 25.2f, 0.8f, 0.35f, kRoofD).t(T_RIBS, 2.2f).bev(0.2f);
-    m.box(26, 26, 22.2f, 11, 6.5f, 0.3f, OWNER).bev(0.15f);                                     // owner's colour on the roof
-    m.box(46, 36, 21.6f, 6, 4.0f, 1.0f, kSteel).t(T_GRILLE, 1.5f).bev(0.3f).rx(-14);             // roof vent
-    m.box(14, 60, 22.0f, 4.6f, 4.6f, 0.5f, kSteel).t(T_GRILLE, 1.4f).bev(0.2f);                 // a louvred hatch
-    // south wall: the door under its hazard bar, a lamp, a hazard stripe at the foot
-    m.box(22, 74.4f, 6.2f, 6.0f, 0.55f, 5.6f, kDark).t(T_PLANKS, 1.8f).bev(0.25f);
-    m.box(22, 74.9f, 12.2f, 7.0f, 0.5f, 0.8f, kHaz).t(T_HAZARD, 2.0f, kDark).bev(0.1f);
-    m.box(22, 74.7f, 9.4f, 4.0f, 0.4f, 2.0f, OWNER).bev(0.1f);
-    m.box(38, 74.7f, 8.2f, 1.7f, 0.4f, 0.7f, kGlow).m(EMIT);
-    m.box(33, 74.6f, 1.6f, 25.0f, 0.35f, 0.7f, kHaz).t(T_HAZARD, 2.2f, kDark).bev(0.1f);
-    // the observatory: a steel drum with a pale radome, standing against the hall's east wall
-    m.cyl('z', 68, 46, 0.9f + 7.2f, 13.0f, 7.2f, kSteel).m(METAL).t(T_PANEL, 9).bev(0.6f);
-    m.cyl('z', 68, 46, 0.9f + 14.6f, 13.4f, 0.5f, kDark).bev(0.2f);
-    m.dome(68, 46, 15.5f, 12.6f, 12.6f, 12.4f, C(0xD6D8D4)).m(PAINT).t(T_PANEL, 6).bev(0.4f);
-    m.box(68, 46, 28.3f, 2.6f, 2.6f, 0.6f, kSteel).m(METAL).bev(0.2f);                          // crown cap
-    m.box(68, 58.2f, 19.0f, 3.0f, 0.4f, 1.6f, kDark).t(T_GRILLE, 1.2f).bev(0.1f);              // the dome's shutter
-    m.box(68, 33.0f, 10.0f, 11.0f, 0.4f, 6.0f, OWNER).bev(0.15f);                                // owner's band on the drum
-    // the ordnance test barrel on its proof mount, poking out east over an ammunition rack
-    m.box(64, 60, 4.6f, 6.0f, 6.0f, 3.7f, kConc).m(MATTE).t(T_PANEL, 4).bev(0.4f);
-    m.box(64, 60, 9.4f, 5.0f, 5.0f, 1.4f, kSteel).m(METAL).t(T_PANEL, 3).bev(0.3f).ry(-8);
-    m.rod({ 64, 61, 11.4f }, { 93, 55, 12.4f }, 2.6f, kSteel).m(METAL).t(T_PANEL, 5).bev(0.4f);
-    m.cyl('x', 84.0f, 56.1f, 12.2f, 3.4f, 1.2f, kSoot).m(METAL).bev(0.3f);                      // the muzzle swell
-    m.cyl('x', 93.6f, 54.9f, 12.4f, 2.2f, 0.6f, kDark).bev(0.2f);
-    for (int i = 0; i < 4; i++) m.cyl('x', 70 + i * 3.2f, 78, 2.4f, 1.3f, 8.0f, i % 2 ? kBrickL : kHaz).bev(0.35f);
-    m.box(78, 78, 1.4f, 12, 3.6f, 0.5f, kPlank).m(MATTE).t(T_PLANKS, 2.0f).bev(0.2f);            // the rack they lie on
-    m.box(56, 66, 1.5f, 4.0f, 7.0f, 0.6f, kHaz).t(T_HAZARD, 2.2f, kDark).bev(0.1f);               // proof-firing hazard stripe
-    // the mast array on the west, and a pipe run along the front
-    for (int i = 0; i < 3; i++) mast(m, 14 + i * 8.0f, 18 + (i & 1) * 5.0f, 0.9f, 32 - i * 8.0f, i == 2 ? kGlow : C(0xFF5A48));
-    m.rod({ 8, 84, 4.6f }, { 40, 84, 4.6f }, 1.3f, kRust).m(METAL).t(T_PANEL, 5);
-    for (int i = 0; i < 3; i++) drum(m, 48 + i * 5.0f, 84, 0.9f, 2.6f, i == 1 ? kRust : kHull2);
-    sandLine(m, 8, 90, 38, 90, 0.9f, 2);
-    m.box(8, 82, 3.4f, 8, 5, 2.4f, kWood).m(MATTE).t(T_PLANKS, 2.0f).bev(0.3f);
+static void kTech(Model &m, int) {
+  using namespace pal;
+  m.dirt = 0.4f;
+  footing(m, 48, 48, 47, 47, false, 15);
+  m.taper(41, 38, 0.9f, 36, 31, 7, 33, 28, kConc).m(MATTE).t(T_PANEL, 7);
+  m.slab(41, 38, 33, 28, 7.9f, 22, kHull2).t(T_PANEL, 8).bev(0.8f);
+  for (int i = 0; i < 5; ++i) {
+    float x = 12.0f + i * 14.5f;
+    m.box(x, 66.5f, 16, 1.8f, 1.2f, 8, kSteel).m(METAL);
+    for (int j = 0; j < 3; ++j)
+      m.ball(x, 67.8f, 10.0f + j * 6.0f, 0.8f, 0.6f, 0.8f, kSteelL).m(METAL);
+  }
+  for (int i = 0; i < 3; ++i) {
+    float x = 8.0f + i * 22.0f;
+    m.profileY({{x, 29.9f}, {x + 22, 29.9f}, {x + 22, 38}, {x, 30.8f}}, 10, 65,
+               i == 1 ? kRoof : kRoofD)
+        .t(T_RIBS, 3);
+    m.box(x + 21.8f, 38, 34, 0.45f, 25, 3.2f, kWin).m(GLASS);
+  }
+  m.box(40, 38, 38.4f, 9, 6, 0.5f, OWNER);
+  m.box(40, 67.4f, 13, 12, 0.8f, 10, kDark).t(T_RIBS, 2.2f);
+  m.box(40, 68.2f, 24, 14, 0.6f, 1.3f, kHaz).t(T_HAZARD, 2.4f, kDark);
+  for (int s = -1; s <= 1; s += 2) {
+    m.box(40 + s * 15, 68, 14, 1.5f, 1, 11, kSteel).m(METAL);
+    m.box(40 + s * 16, 68.5f, 25, 2, 0.5f, 1, kGlow).m(EMIT);
+  }
+  stack(m, 18, 20, 33, 3.8f, 15, kRust);
+  m.cyl('z', 18, 20, 48.6f, 2.5f, 0.4f, kGlow).m(EMIT);
+  stack(m, 30, 20, 33, 3, 11, kBrickL);
+  m.cyl('z', 30, 20, 44.6f, 1.9f, 0.4f, kGlow).m(EMIT);
+  m.cyl('z', 62, 20, 34, 3, 4, kSteel).m(METAL);
+  m.cyl('z', 62, 20, 39, 7, 1.2f, kRoof).m(METAL).rx(52);
+  m.rod({62, 20, 39}, {65, 25, 45}, 0.5f, kSteelL).m(METAL);
+  m.ball(65, 25, 45, 1, 1, 1, kGlow).m(EMIT);
+  m.slab(80, 42, 8, 10, 0.9f, 10, kConc).m(MATTE);
+  m.box(80, 42, 12, 7, 8, 2, kSteel).m(METAL);
+  m.rod({75, 42, 15}, {94, 42, 18}, 2.7f, kSteel).m(METAL);
+  m.cyl('x', 94, 42, 18, 3, 0.8f, kDark).m(METAL);
+  for (int i = 0; i < 3; ++i) {
+    float x = 13.0f + i * 12;
+    m.slab(x, 82, 5, 4, 0.9f, 1.2f, kPlank).m(MATTE).t(T_PLANKS, 2);
+    crate(m, x, 82, 2.1f, 4.5f, 3.5f, 5, kWood);
+    if (i != 1)
+      crate(m, x, 82, 7.1f, 3.7f, 3.0f, 4, kHull2);
+  }
+  m.box(69, 84, 1.5f, 17, 2, 0.35f, kHaz).t(T_HAZARD, 2.4f, kDark);
 }
 M3D_BUILD(B_K_TECH, kTech)
 

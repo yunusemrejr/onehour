@@ -97,6 +97,7 @@ bool hqCompoundTest(u64 seed) {
     const Vec2 far = c + Vec2(0, 24 * TILE);
     CHECKQ(g_sim.cmdHqTrident(0, far) && (int)g_sim.nukes.size() == HQ_TRIDENT_WARHEADS, "no Trident");
     CHECKQ(!g_sim.cmdHqTrident(0, far) && g_sim.hqTridentWait(0) > HQ_TRIDENT_COOLDOWN - 1, "Trident has no cooldown");
+    CHECKQ(HQ_MISSILES == 8, "the salvo must contain eight missiles");
     CHECKQ(g_sim.cmdHqMissiles(0, far) && (int)g_sim.hqMissiles.size() == HQ_MISSILES, "no salvo");
     CHECKQ(!g_sim.cmdHqMissiles(0, far) && g_sim.hqMissileWait(0) > HQ_MISSILE_COOLDOWN - 1, "the salvo has no cooldown");
     runQ(40);

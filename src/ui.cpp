@@ -1756,9 +1756,6 @@ void Game::drawBuildingAnim(const Entity& e, Vec2 p, bool disabled) {
         if (cy) { g.glowAdd(p.x - 22, p.y + 7, 20, Color{110, 232, 255, (u8)(60 + 100 * pulse)}); g.glowAdd(p.x + 22, p.y + 7, 20, Color{110, 232, 255, (u8)(60 + 100 * (1 - pulse))}); }
         else { g.glowAdd(p.x + 28, p.y + 2, 9, Color{255, 120, 40, (u8)(40 + 50 * pulse)}); g.glowAdd(p.x + 39, p.y + 2, 9, Color{255, 120, 40, (u8)(40 + 50 * (1 - pulse))}); }
         break;
-    case BR_TECH:
-        if (cy) g.draw(g.prop[0], p.x + 22, p.y - 36, disabled ? 0.6f : t * 1.1f, 0.78f);
-        break;
     case BR_SUPPLY:
         if (cy) g.glowAdd(p.x - 24, p.y + 36, 14, Color{110, 232, 255, (u8)(40 + 90 * pulse)});
         break;

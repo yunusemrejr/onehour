@@ -32,8 +32,10 @@ static const float HQ_TRIDENT_FIRST = 150.0f, HQ_TRIDENT_COOLDOWN = 300.0f;    /
 static const int   HQ_TRIDENT_WARHEADS = 3;
 static const float HQ_TRIDENT_SCALE = 0.3f, HQ_TRIDENT_SPREAD = 4.0f;          // ... each this share of a full warhead's blast area, in a triangle (tiles)
 static const float HQ_MISSILE_FIRST = 60.0f, HQ_MISSILE_COOLDOWN = 75.0f;      // ballistic salvo: small conventional missiles, no radiation
-static const int   HQ_MISSILES = 5;
+static const int   HQ_MISSILES = 8;
 static const float HQ_MISSILE_FLIGHT = 3.5f, HQ_MISSILE_SPREAD = 3.0f, HQ_MISSILE_RADIUS = 2.0f, HQ_MISSILE_DAMAGE = 420.0f;
+static const float HQ_DEFENSE_COOLDOWN = 45.0f, HQ_DEFENSE_TRIGGER = 10.0f, HQ_PULSE_RADIUS = 9.0f;
+static const float HQ_BARRAGE_FLIGHT = 1.2f, HQ_BARRAGE_RADIUS = 1.2f;
 
 // ---------------------------------------------------------------- production (barracks infantry and jeeps beside its own dozers)
 static const float HQ_PRICE_MUL = 1.3f;              // infantry and jeeps cost this much more here ...

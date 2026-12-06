@@ -277,51 +277,37 @@ static void cAirfield(Model& m, int) {
 }
 M3D_BUILD(B_C_AIRFIELD, cAirfield)
 
-// ---------------------------------------------------------------- Data Center, 3 x 3 tiles
-// A secure research block with a glazed south band, a roof crowded with plant, an antenna farm, two dishes,
-// a turning-dish mount on the roof and a fenced backup yard with generators.
-static void cTech(Model& m, int) {
-    using namespace pal;
-    const float W = 3 * BPX, H = 3 * BPX, zH = 0.9f + 14 * HT;
-    m.dirt = 0.10f;
-    footing(m, W / 2, H / 2, W / 2 - 1, H / 2 - 1, true, 6);
-    // the block, x 8..88 and y 14..62, its south face at y = 62
-    m.slab(48, 38, 40, 24, 0.9f, zH - 0.9f, cWall).m(PAINT).t(T_PANEL, 11).bev(0.8f);
-    m.box(48, 62.3f, 0.9f + 2.8f, 40, 0.35f, 2.8f, cWall2).m(MATTE).t(T_PANEL, 8).bev(0.2f);   // plinth
-    winBand(m, 23, 62.3f, 0.9f + 7 * HT, 24, 5.4f, 6);
-    winBand(m, 66, 62.3f, 0.9f + 7 * HT, 34, 5.4f, 6);
-    rollDoor(m, 40, 62, 0.9f, 12, 11 * HT, cSteel);
-    m.box(30, 62.4f, 0.9f + 7.8f, 1.2f, 0.5f, 2.0f, cDark).m(MATTE).bev(0.15f);                  // card reader
-    m.ball(30.6f, 62.7f, 0.9f + 9.0f, 0.45f, 0.45f, 0.7f, cGlow).m(EMIT);
-    m.slab(62, 62.3f, 11, 1.4f, 0.9f + 8.6f, 0.5f, OWNER).bev(0.12f);                             // owner's band over the door line
-    m.slab(48, 38, 40.6f, 24.6f, zH, 0.55f, cRoof).m(PAINT).t(T_PANEL, 9).bev(0.25f);
-    // roof plant in two rows
-    for (int i = 0; i < 3; i++) plant(m, 17 + i * 12, 28, 10, 7, zH + 0.55f, 3.4f, i == 1, 2.6f);
-    for (int i = 0; i < 6; i++) plant(m, 17 + i * 12, 38.5f, 10, 7, zH + 0.55f, 3.4f, (i == 1 || i == 4), 2.6f);
-    // antenna farm and dishes on the north-west roof, and the mount for the live turning dish
-    dish(m, 22, 9, zH + 0.55f, 5.0f, cHull);
-    dish(m, 34, 14, zH + 0.55f, 3.8f, cHull);
-    mast(m, 12, 10, zH + 0.55f, 22 * HT, cAvRed);
-    m.box(44, 8, zH + 0.55f + 11.4f, 0.4f, 0.4f, 16 * HT * 0.5f, cSteel).m(METAL).bev(0.1f);
-    m.ball(44, 8, zH + 0.55f + 22 * HT + 0.6f, 0.7f, 0.7f, 0.7f, cGlow).m(EMIT);
-    m.cyl('z', 70, 12, zH + 0.9f, 9.2f, 0.5f, cSteel).m(METAL).t(T_PANEL, 6).bev(0.2f);
-    m.cyl('z', 70, 12, zH + 1.6f, 6.0f, 0.5f, cRoof).bev(0.2f);
-    m.slab(78, 22, 5, 1.5f, zH + 0.55f, 0.6f, OWNER).bev(0.12f);
-    // the fenced backup yard: three generator canopies with stacks and a day tank
-    for (int i = 0; i < 3; i++) {
-        const float x = 19 + i * 26, y = 74;
-        m.slab(x, y, 9, 6, 0.9f, 6.0f, cHull2).m(PAINT).t(T_PANEL, 6).bev(0.5f);
-        m.box(x, y + 6.1f, 3.6f, 7, 0.35f, 2.4f, cDark).t(T_GRILLE, 1.8f).bev(0.1f);
-        m.cyl('z', x + 4, y - 0.5f, 6.5f, 1.0f, 5, cSteel).m(METAL).bev(0.2f);
-        m.box(x, y, 12.6f, 8.6f, 5.6f, 0.5f, cRoof).t(T_RIBS, 2.4f).bev(0.15f);
-    }
-    m.cyl('z', 84, 84, 0.9f + 5, 4, 5, cHull).m(METAL).t(T_BAND, 1.2f, cDark).bev(0.4f);
-    m.cyl('z', 84, 84, 0.9f + 10.3f, 3.2f, 0.3f, cDark).bev(0.15f);
-    for (int i = 0; i <= 5; i++) { const float x = 4 + i * 17.6f; m.box(x, 66.6f, 3.2f, 0.35f, 0.35f, 3.2f, cSteel).m(METAL).bev(0.1f); m.box(x, 93.4f, 3.2f, 0.35f, 0.35f, 3.2f, cSteel).m(METAL).bev(0.1f); }
-    m.box(48, 66.3f, 5.4f, 44, 0.25f, 0.25f, cSteel).m(METAL).f(F_NOSHADOW);
-    m.box(48, 93.7f, 5.4f, 44, 0.25f, 0.25f, cSteel).m(METAL).f(F_NOSHADOW);
-    for (int s = -1; s <= 1; s += 2) { m.box(4.3f, 80, 5.4f, 0.25f, 14, 0.25f, cSteel).m(METAL).f(F_NOSHADOW); m.box(91.7f, 80, 5.4f, 0.25f, 14, 0.25f, cSteel).m(METAL).f(F_NOSHADOW); }
-    m.ball(10, 90, 1.6f, 0.7f, 0.7f, 0.7f, cGlow).m(EMIT);
+static void cTech(Model &m, int) {
+  using namespace pal;
+  m.dirt = 0.10f;
+  footing(m, 48, 48, 47, 47, true, 6);
+  m.taper(48, 44, 0.9f, 43, 37, 13, 37, 31, cWall2).t(T_PANEL, 9).bev(1.0f);
+  m.taper(48, 43, 13.9f, 37, 31, 7, 32, 26, cHull).t(T_PANEL, 8).bev(0.7f);
+  m.slab(48, 43, 31, 25, 20.9f, 1.4f, cSteel).m(METAL).t(T_PANEL, 8);
+  m.taper(48, 38, 22.3f, 19, 16, 18, 16, 13, cWall).t(T_PANEL, 7).bev(0.8f);
+  m.slab(48, 38, 17, 14, 40.3f, 2, cRoof).t(T_PANEL, 6);
+  m.box(48, 52, 31, 13.5f, 0.8f, 7.2f, cGlass).m(GLASS);
+  m.box(48, 52.9f, 31, 10.5f, 0.5f, 5.8f, cGlow).m(EMIT);
+  for (int i = 0; i < 5; ++i)
+    m.box(48, 53.6f, 26.2f + i * 2.4f, 13, 0.6f, 0.65f, cSteel).m(METAL);
+  for (int i = 0; i < 5; ++i) {
+    float x = 17.0f + i * 15.5f;
+    m.box(x, 78, 11.5f, 6, 0.7f, 6, cDark).t(T_GRILLE, 1.8f);
+    m.box(x, 78.8f, 15.5f, 4.8f, 0.3f, 0.6f, cGlow).m(EMIT);
+  }
+  for (int i = 0; i < 4; ++i)
+    m.box(48, 79.5f, 5.0f + i * 3.2f, 37, 0.55f, 0.45f, cSteel).m(METAL);
+  m.box(48, 45, 42.5f, 12, 4, 0.4f, OWNER);
+  m.slab(84, 38, 7, 24, 1, 12, cMid).t(T_PANEL, 6);
+  for (int i = 0; i < 7; ++i)
+    m.box(84, 19 + i * 6.2f, 13.3f, 6.5f, 0.8f, 2.5f, cSteel).m(METAL);
+  m.rod({79, 64, 4}, {79, 84, 4}, 1.3f, cSteel).m(METAL);
+  m.rod({79, 84, 4}, {25, 84, 4}, 1.3f, cSteel).m(METAL);
+  m.box(48, 89, 1.4f, 33, 1.1f, 0.35f, cGlow).m(EMIT);
+  m.box(7, 45, 1.4f, 0.6f, 24, 0.35f, cGlow).m(EMIT);
+  dish(m, 21, 24, 21, 5, cHull);
+  dish(m, 75, 23, 21, 4.4f, cHull);
+  mast(m, 48, 34, 42.3f, 16, cAvRed);
 }
 M3D_BUILD(B_C_TECH, cTech)
 
