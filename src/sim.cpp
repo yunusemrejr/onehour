@@ -68,11 +68,12 @@ Ref Sim::spawnUnit(int type, int owner, Vec2 pos) {
     e = Entity();
     e.gen = gen; e.alive = true; e.kind = EK_UNIT; e.type = type; e.owner = owner;
     const UnitType& t = UNITS[type];
-    e.pos = t.kind == UK_AIR ? pos : (t.naval ? g_map.nearestWater(pos, 60, true) : g_map.nearestFree(pos, 6, phantomType(type) ? PM_CLIMB : PM_WALK));   // (a ship is always put on the lake or the ocean, however far it is from where it was asked for)
+    e.pos = t.kind == UK_AIR ? pos : (t.naval ? g_map.nearestWater(pos, 60, true) : g_map.nearestFree(pos, 6, phantomType(type) || agentType(type) ? PM_CLIMB : PM_WALK));   // (a ship is always put on the lake or the ocean, however far it is from where it was asked for)
     e.lastPos = e.pos; e.prevPos = e.pos;
     e.hp = e.maxHp = t.hp;
     e.ammo = t.ammo;
     if (phantomType(type)) e.tntLeft = PHANTOM_TNT_MAX;
+    if (agentType(type)) e.tntLeft = AGENT_TNT_MAX;
     if (ghostSubType(type)) e.subState = 2;
     e.guardPos = e.pos;
     if (t.role == UR_SCOUT) e.autoHoldUntil = time + 18.0f;   // wait briefly at spawn for player orders before autonomous swarm search (spawnFromQueue sets 2.5s)
@@ -136,7 +137,7 @@ Ref Sim::placeBuilding(int type, int owner, int tx, int ty, bool instant) {
         return n;
     };
     forEachNear(e.pos, (std::max(b.w, b.h) * 0.5f + 3.0f) * TILE, [&](Entity& u) {
-        if (!u.isUnit() || u.isAir() || u.carrier.valid() || u.ut().naval || climber(u)) return;   // (a Phantom is never walled in: it drives over walls)
+        if (!u.isUnit() || u.isAir() || u.carrier.valid() || u.ut().naval || climber(u) || agentUnit(u)) return;   // (a Phantom or an agent is never walled in: it goes over walls)
         int ux = tileOf(u.pos.x), uy = tileOf(u.pos.y);
         if (pocket(ux, uy, 8) >= 8) return;   // (only a tiny pocket: a compound a player walls in on purpose is left alone)
         for (int r = 1; r <= 6; r++) {   // the nearest free tile with room round it
@@ -551,7 +552,7 @@ void Sim::cmdMove(const std::vector<Ref>& sel, Vec2 dest, bool attackMove) {
         bool reused = false;
         const bool naval = e.ut().naval;
         const int comp = naval ? g_map.compAt(e.pos) : 0;
-        const bool ownRoute = swimmer(e) || climber(e);   // (an infiltrator's route may cross water, a Phantom's crosses nearly everything: neither joins nor shares a column's route)
+        const bool ownRoute = swimmer(e) || climber(e) || agentUnit(e);   // (an infiltrator's route may cross water, a Phantom's crosses nearly everything: neither joins nor shares a column's route)
         auto clear = [&](Vec2 a, Vec2 b) { return naval ? g_map.navLineClear(a, b) : g_map.lineClear(a, b, pathModeOf(e)); };
         // a ship of a fleet joins a route another ship has planned: at the nearest point of the route (within 30 tiles) it can sail straight to, which is
         // a waypoint or a point on one of its legs. The fleet sails one route between them instead of a search for each ship (that was most of a late-game
@@ -640,6 +641,11 @@ void Sim::cmdAttack(const std::vector<Ref>& sel, Ref target, bool force) {
             if ((t->constructed || t->district >= 0) && spyMayTake(e->owner, *t)) cmdCapture({r}, target); else cmdMove({r}, t->pos, false);
             continue;
         }
+        if (agentUnit(*e) && !force) {   // Agent Q: a right-click takes what it may take (a structure, a ship), blows up what it may not, and shoots the rest
+            if (t->isBuilding() && (t->constructed || t->district >= 0) && agentMayTake(e->owner, *t) && visibleTo(*t, e->owner)) { cmdCapture({r}, target); continue; }
+            if (agentMayBoard(*e, *t)) { cmdCapture({r}, target); continue; }
+            if (t->isBuilding() && e->tntLeft > 0 && plantable(e->owner, *t)) { cmdPlant({r}, target); continue; }
+        }
         if (e->isUnit() && climber(*e) && t->isBuilding() && e->tntLeft > 0 && plantable(e->owner, *t)) { cmdPlant({r}, target); continue; }   // a Phantom sent at an enemy structure plants TNT (out of charges, the guns do it)
         bool ff = force && !players[e->owner].isAI && t->owner >= 0 && t->kind != EK_RESOURCE && !enemies(e->owner, t->owner);
         // a player may pour fire on an indestructible structure (an enemy Bastion Wall, an island launcher): it only burns, it never breaks. Nothing
@@ -679,7 +685,7 @@ bool Sim::cmdPlant(const std::vector<Ref>& units, Ref site) {
     bool any = false;
     for (Ref r : units) {
         Entity* e = get(r);
-        if (!e || !e->isUnit() || !climber(*e) || e->tntLeft == 0 || e->carrier.valid() || !b || !plantable(e->owner, *b)) continue;
+        if (!e || !e->isUnit() || !(climber(*e) || agentUnit(*e)) || e->tntLeft == 0 || e->carrier.valid() || !b || !plantable(e->owner, *b)) continue;
         e->zoneR = 0; e->leashed = false; takeOrder(*e); e->forceTarget = NOREF;
         e->order = O_PLANT; e->postOrder = O_IDLE; e->targetEnt = site; e->engaged = NOREF; e->path.clear(); e->pathIdx = 0; e->repathTimer = 0; e->actionTimer = 0;
         any = true;
@@ -1980,6 +1986,9 @@ void Sim::moveAlong(Entity& e, float speed) {
     else if (climber(e)) {   // a Phantom keeps most of its speed on water and over rock and trees
         const u8 t = g_map.tile(tileOf(e.pos.x), tileOf(e.pos.y));
         if (t == T_WATER) v *= PHANTOM_SPEED_WATER; else if (t == T_ROCK || t == T_TREE) v *= PHANTOM_SPEED_ROUGH;
+    } else if (agentUnit(e)) {   // Agent Q swims and leaps over rock and trees almost as fast as it runs
+        const u8 t = g_map.tile(tileOf(e.pos.x), tileOf(e.pos.y));
+        if (t == T_WATER) v *= AGENT_SWIM_SPEED; else if (t == T_ROCK || t == T_TREE) v *= AGENT_JUMP_SPEED;
     }
     float step = v * SIM_DT;
     if (len <= stepMax + 0.5f) {
@@ -2139,6 +2148,8 @@ Entity* Sim::acquireTarget(Entity& e, float rangeTiles, int wpn, float* scoreOut
         if (groundOnly && t.isAir()) return;
         float d = distToEntity(e.pos, t) / TILE;
         if (w == W_SHADOW && t.isAir() && d > WEAPONS[W_SHADOW_AA].range + 0.3f) return;   // (the Shadow Guard let an aircraft out of stinger reach be: chasing it only gives them away)
+        if (w == W_AGENT && !t.isAir() && (t.isBuilding() || t.armor() != AR_INF) && d > WEAPONS[W_AGENT_HMG].range + 0.3f) return;   // (an agent picks off soldiers from afar, but never walks up to a tank or a building on its own: it would be seen)
+        if (w == W_AGENT && t.isAir() && d > WEAPONS[W_AGENT_HMG].range + 0.3f) return;
         if (d < wp.minRange) return;
         float score = w == W_CONVERT ? chosenScore(t, d) : targetScore(e, t, wp, wpn, d);
         if (score < bs) { bs = score; best = &t; }
@@ -2205,6 +2216,18 @@ bool Sim::tryFire(Entity& e, Entity& tgt) {
     if (e.isUnit() && subType(e.type) && e.subState != 0) return false;   // (a submarine on its way up, or still under, holds fire: it closes in)
     if (w == W_CONVERT) return chosenAct(e, tgt);   // The Chosen: takes or turns, never shoots
     if (w == W_PHANTOM_GUN) return phantomVolley(e, tgt);   // the Phantom's rotary gun: one volley over up to three soldiers
+    if (w == W_AGENT) {   // Agent Q: the silenced rifle or the heavy machine gun, whichever the target needs
+        float d0 = distToEntity(e.pos, tgt) / TILE;
+        w = agentWeapon(e, tgt, d0);
+        if (d0 > WEAPONS[w].range + 0.15f) return false;
+        Vec2 dir = tgt.pos - e.pos;
+        e.turret = e.angle = std::atan2(dir.y, dir.x);
+        if (e.cooldown > 0) return true;
+        fireWeapon(e, tgt, WEAPONS[w]);
+        e.cooldown = WEAPONS[w].cooldown;
+        e.agentShotAt = time;
+        return true;
+    }
     if (w == W_SHADOW) {   // the Shadow Guard: the weapon the target calls for
         float d0 = distToEntity(e.pos, tgt) / TILE;
         w = shadowWeapon(e, tgt, d0);
@@ -3222,6 +3245,7 @@ void Sim::updateUnit(Entity& e) {
     if (ut.temp && e.lifeUntil >= 0 && time >= e.lifeUntil) { destroy(e, false); return; }   // a loan whose time is up is withdrawn wherever it is
     if (subType(e.type)) updateSub(e);   // (dives and surfacings go on even while the pulse of a nuke has it stunned)
     if (climber(e)) updatePhantom(e);   // (it mends and recharges even stunned)
+    else if (agentUnit(e)) updateAgent(e);
     if (e.disabledUntil > time) return;
     if (ghost2Type(e.type) && e.order == O_IDLE && time >= e.autoHoldUntil) huntGhost2(e);   // (a player's order wins; it hunts again once idle)
     if (ut.naval && !subType(e.type) && !ghostSubType(e.type)) updateWarship(e);
@@ -3607,7 +3631,7 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
             break;
         }
         float d = distToEntity(e.pos, *t) / TILE;
-        const Weapon& w = WEAPONS[ut.weapon == W_SHADOW ? shadowWeapon(e, *t, d) : ut.weapon];   // (the Shadow Guard: the reach of the weapon this target calls for)
+        const Weapon& w = WEAPONS[ut.weapon == W_SHADOW ? shadowWeapon(e, *t, d) : (ut.weapon == W_AGENT ? agentWeapon(e, *t, d) : ut.weapon)];   // (the Shadow Guard: the reach of the weapon this target calls for)
         // a zone guard does not chase targets out of its zone (it may still shoot what is already in range)
         if (e.leashed && e.zoneR > 0 && d > w.range + 0.15f && distToEntity(e.zone, *t) > e.zoneR + TILE * 1.5f) {
             e.order = O_GUARDAREA; e.targetEnt = NOREF; e.path.clear(); e.postOrder = O_IDLE; e.leashed = false; break;
@@ -3863,8 +3887,9 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
     }
     case O_CAPTURE: {   // spy: walk up to an enemy structure and take it
         Entity* b = get(e.targetEnt);
-        if (!b || !b->isBuilding() || (!b->constructed && b->district < 0) || !spyMayTake(e.owner, *b) || !visibleTo(*b, e.owner)
-            || (ut.role != UR_SPY && !chosenType(e.type) && !relicClaimable(e, *b))) {   // (a soldier claims only a relic structure nobody holds)
+        if (b && b->isUnit()) { boardRun(e); break; }   // (Agent Q taking a ship)
+        if (!b || !b->isBuilding() || (!b->constructed && b->district < 0) || !(agentUnit(e) ? agentMayTake(e.owner, *b) : spyMayTake(e.owner, *b)) || !visibleTo(*b, e.owner)
+            || (ut.role != UR_SPY && !chosenType(e.type) && !agentUnit(e) && !relicClaimable(e, *b))) {   // (a soldier claims only a relic structure nobody holds)
             e.order = O_IDLE; e.targetEnt = NOREF; e.guardPos = e.pos; e.path.clear(); e.actionTimer = 0; break;
         }
         float d = distToEntity(e.pos, *b);
@@ -4113,9 +4138,33 @@ static const float TURRET_INFIL_DETECT = 7.0f;
 
 void Sim::updateDetection() {
     detectGhosts();
+    agentSatellite();
+    // how good this kind of detector is at finding a Special Agent Q (1 = a sniper's scope): a Command Center's towers and a spy drone are nearly as sharp,
+    // a helicopter less, an ordinary soldier, jeep or plane little, a turret or a wall hardly (walls sweep every third pass: their share is tripled)
+    auto agentKind = [](const Entity& d, bool sensor) -> float {
+        if (d.isBuilding()) {
+            switch (d.bt().role) {
+                case BR_HQ: return 1.0f;
+                case BR_BUNKER: return sensor ? 0.5f : 0.9f;
+                case BR_TURRET: return 0.35f;
+                case BR_WALL: return 1.2f;
+                case BR_FWALL: return 1.8f;
+                default: return 0.7f;
+            }
+        }
+        const UnitType& u = d.ut();
+        if (u.sniper) return 1.0f;
+        if (u.role == UR_SCOUT) return 0.9f;
+        if (helicopterType(u)) return 0.7f;
+        return agentType(d.type) ? 0.5f : 0.4f;
+    };
     auto sweep = [&](const Entity& d, Vec2 at, float range, int mask, bool sensor) {
         forEachNearMask(at, range * TILE, enemyMask(d.owner), [&](Entity& t) {
             int cls = stealthOf(t);
+            if (cls == ST_AGENT) {   // luck decides: a roll per pass for each detector close enough (see agentNotice)
+                if ((mask & (DET_SPOTTER | DET_DRONE | DET_INFIL | DET_CHOSEN | DET_AGENT)) && !t.carrier.valid() && enemies(d.owner, t.owner)) agentNotice(d, t, range, agentKind(d, sensor));
+                return;
+            }
             if (!cls || cls == ST_GHOST || !(mask & (1 << (cls - 1))) || !enemies(d.owner, t.owner) || (sensor && (!t.isUnit() || dist(t.pos, at) > range * TILE))) return;   // (a sensor finds soldiers, not another bunker)
             float linger = cls == ST_DRONE ? 1.5f : (cls == ST_INFIL ? 2.0f : (cls == ST_CHOSEN ? CHOSEN_LINGER : (cls == ST_PHANTOM ? PHANTOM_LINGER : 3.0f)));   // a sniper, drone, infiltrator or Chosen is lost again once no detector is close
             for (int q = 0; q < numPlayers; q++)
@@ -4819,11 +4868,20 @@ float Sim::captureTime(const Entity& b) const {
 
 void Sim::cmdCapture(const std::vector<Ref>& sel, Ref building) {
     Entity* b = get(building);
+    if (b && b->isUnit()) {   // Agent Q takes a ship
+        for (auto r : sel) {
+            Entity* e = get(r);
+            if (!e || !e->isUnit() || e->carrier.valid() || !agentMayBoard(*e, *b)) continue;
+            e->zoneR = 0; e->leashed = false; takeOrder(*e); e->forceTarget = NOREF;
+            e->order = O_CAPTURE; e->postOrder = O_IDLE; e->targetEnt = building; e->engaged = NOREF; e->path.clear(); e->pathIdx = 0; e->repathTimer = 0; e->actionTimer = 0; e->stuckTimer = 0;
+        }
+        return;
+    }
     if (!b || !b->isBuilding() || (!b->constructed && b->district < 0)) return;   // (a town is taken through any block, a ruin too)
     for (auto r : sel) {
         Entity* e = get(r);
         bool claim = e && relicClaimable(*e, *b);   // (plain infantry walk into a relic structure nobody holds)
-        if (!e || !e->isUnit() || (e->ut().role != UR_SPY && !chosenType(e->type) && !claim) || e->carrier.valid() || !spyMayTake(e->owner, *b) || !visibleTo(*b, e->owner)) continue;
+        if (!e || !e->isUnit() || (e->ut().role != UR_SPY && !chosenType(e->type) && !agentUnit(*e) && !claim) || e->carrier.valid() || !(agentUnit(*e) ? agentMayTake(e->owner, *b) : spyMayTake(e->owner, *b)) || !visibleTo(*b, e->owner)) continue;
         e->zoneR = 0; e->leashed = false; takeOrder(*e); e->forceTarget = NOREF;
         e->order = O_CAPTURE; e->postOrder = O_IDLE; e->targetEnt = building; e->engaged = NOREF; e->path.clear(); e->pathIdx = 0; e->repathTimer = 0; e->actionTimer = 0; e->stuckTimer = 0;
     }

@@ -141,10 +141,12 @@ void Sim::plantRun(Entity& e) {
         e.path.clear(); e.pathIdx = 0; e.airspeed = 0;
         e.turret = std::atan2(b->pos.y - e.pos.y, b->pos.x - e.pos.x);
         e.actionTimer += SIM_DT;
-        if (e.actionTimer < PHANTOM_TNT_PLANT) return;
-        tnts.push_back({ refOf(*b), refOf(e), e.owner, time + PHANTOM_TNT_FUSE });
-        e.tntLeft--; if (e.tntNext <= 0) e.tntNext = time + PHANTOM_TNT_RECHARGE;
-        for (int q = 0; q < numPlayers; q++) if (players[q].team == players[b->owner].team) e.detUntil[q] = std::max(e.detUntil[q], time + PHANTOM_TNT_REVEAL);   // the planting shows it to the structure's army
+        const bool agent = agentUnit(e);
+        if (e.actionTimer < (agent ? AGENT_TNT_PLANT : PHANTOM_TNT_PLANT)) return;
+        tnts.push_back({ refOf(*b), refOf(e), e.owner, time + (agent ? AGENT_TNT_FUSE : PHANTOM_TNT_FUSE), agent ? AGENT_TNT_DAMAGE : PHANTOM_TNT_DAMAGE, agent ? AGENT_TNT_SHARE : PHANTOM_TNT_SHARE });
+        e.tntLeft--; if (e.tntNext <= 0) e.tntNext = time + (agent ? AGENT_TNT_RECHARGE : PHANTOM_TNT_RECHARGE);
+        if (!agent || rng.f(0.0f, 1.0f) < 0.35f)   // the planting shows it to the structure's army (an agent is only caught at it now and then)
+            for (int q = 0; q < numPlayers; q++) if (players[q].team == players[b->owner].team) e.detUntil[q] = std::max(e.detUntil[q], time + (agent ? AGENT_TNT_REVEAL : PHANTOM_TNT_REVEAL));
         emit(EV_UNDER_ATTACK, b->owner, SND_ATTACKED, b->pos, "Explosives planted on our structure");
         e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos;
         return;
@@ -161,7 +163,7 @@ void Sim::updateTnt() {
         if (!b) { tnts.erase(tnts.begin() + i); continue; }   // the structure fell first: the charge goes with it
         if (time < c.blowAt) { i++; continue; }
         tnts.erase(tnts.begin() + i);
-        const float dmg = PHANTOM_TNT_DAMAGE + PHANTOM_TNT_SHARE * b->maxHp;
+        const float dmg = c.flat + c.share * b->maxHp;
         const float r = std::max(b->bt().w, b->bt().h) * TILE * 0.5f;
         fx.push_back({FX_EXPLODE, b->pos, b->pos, 0, 1.0f, rgb(255, 196, 96), r * 1.6f});
         fx.push_back({FX_EXPLODE, b->pos + Vec2(r * 0.4f, -r * 0.2f), b->pos, -0.15f, 0.8f, rgb(255, 150, 60), r});

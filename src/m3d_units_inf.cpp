@@ -350,6 +350,35 @@ static void kShadow(Model& b, Model&, int f) {
 }
 M3D_UNIT(U_K_SHADOW, kShadow)
 
+// ---------------------------------------------------------------- Special Agent Q (a slim dark figure: it is meant to be missed)
+static void cAgent(Model& b, Model&, int f) {   // Cyber Agent Q: a tailored black suit, a cyan visor bar, an earpiece, a suppressed rifle and a heavy-MG drum
+    Trooper p; p.suit = C(0x14171E); p.armour = C(0x202632); p.helmet = C(0x0E1014); p.pack = C(0x181C24); p.bulk = 0.82f;
+    p.head = 1; p.light = pal::cGlow; p.gun = C(0x20252E); p.weapon = 0; p.boot = C(0x0C0D10);
+    b.box(1.85f, 0, 13.7f, 0.4f, 1.55f, 0.42f, pal::cGlow).m(EMIT).f(F_NOSHADOW);          // the visor bar
+    b.box(-1.0f, 0, 11.5f, 0.35f, 2.2f, 0.28f, C(0xE6ECF2)).m(PAINT).bev(0.1f);           // a white collar line
+    b.rod({ 0.2f, -2.0f, 13.6f }, { 0.4f, -2.3f, 12.2f }, 0.16f, pal::cGlow).m(EMIT).f(F_NOSHADOW);   // the earpiece wire
+    b.cyl('x', 8.7f, 1.6f, 10.6f, 0.55f, 3.2f, C(0x101318)).m(METAL).bev(0.15f);           // the suppressor
+    scope(b, 5.0f, 1.6f, 10.7f, 0.9f, C(0x1A1E26), pal::cGlow);
+    b.box(0.9f, -3.3f, 8.9f, 1.3f, 1.0f, 1.3f, C(0x232831)).m(METAL).bev(0.25f);          // the machine gun's belt drum on the flank
+    b.box(2.3f, -3.3f, 8.9f, 1.2f, 0.4f, 0.4f, C(0x3A4250)).m(METAL).bev(0);              // its feed
+    trooper(b, p, f);
+}
+M3D_UNIT(U_C_AGENT, cAgent)
+
+static void kAgent(Model& b, Model&, int f) {   // Clanker Agent Q: a charcoal suit with an olive collar, an amber visor, the same rifle and drum
+    Trooper p; p.suit = C(0x24241E); p.armour = C(0x34332A); p.helmet = C(0x15150F); p.pack = C(0x22211B); p.bulk = 0.82f;
+    p.head = 1; p.light = pal::kGlow; p.gun = C(0x282820); p.weapon = 0; p.boot = C(0x11110C);
+    b.box(1.85f, 0, 13.7f, 0.4f, 1.55f, 0.42f, pal::kGlow).m(EMIT).f(F_NOSHADOW);
+    b.box(-1.0f, 0, 11.5f, 0.35f, 2.2f, 0.28f, C(0x8A7A56)).m(PAINT).bev(0.1f);
+    b.rod({ 0.2f, -2.0f, 13.6f }, { 0.4f, -2.3f, 12.2f }, 0.16f, pal::kGlow).m(EMIT).f(F_NOSHADOW);
+    b.cyl('x', 8.7f, 1.6f, 10.6f, 0.55f, 3.2f, C(0x15150F)).m(METAL).bev(0.15f);
+    scope(b, 5.0f, 1.6f, 10.7f, 0.9f, C(0x26261E), pal::kGlow);
+    b.box(0.9f, -3.3f, 8.9f, 1.3f, 1.0f, 1.3f, C(0x2E2D24)).m(METAL).bev(0.25f);
+    b.box(2.3f, -3.3f, 8.9f, 1.2f, 0.4f, 0.4f, C(0x4A4838)).m(METAL).bev(0);
+    trooper(b, p, f);
+}
+M3D_UNIT(U_K_AGENT, kAgent)
+
 }  // namespace
 
 // ---------------------------------------------------------------- civilian rioters (no armour, no helmet, the army's colour on an armband)

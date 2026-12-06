@@ -219,7 +219,8 @@ struct Entity {
     Ref airHit[PHANTOM_AIR_SLOTS];    // the aircraft that hit it lately (damage grows with how many are on it at once) ...
     float airHitAt[PHANTOM_AIR_SLOTS] = {};   // ... and when each one last did
     u8 tntLeft = 0;                   // TNT charges it carries
-    float tntNext = 0;                // sim time the next charge is ready (while it carries fewer than PHANTOM_TNT_MAX)
+    float tntNext = 0;                // sim time the next charge is ready (while it carries fewer than PHANTOM_TNT_MAX / AGENT_TNT_MAX)
+    float agentShotAt = -100;         // Special Agent Q: sim time it last fired (a shot makes it easier to notice, see Sim::agentNotice)
 
     bool isUnit() const { return kind == EK_UNIT; }
     bool isBuilding() const { return kind == EK_BUILDING; }
@@ -638,7 +639,8 @@ public:
     static bool invulnerable(const Entity& b) { return b.isBuilding() && invulnerableRole(b.bt().role); }   // island launchers and Bastion Walls: never damaged, they only burn
     static bool swimmer(const Entity& e) { return e.isUnit() && !e.isAir() && e.ut().role == UR_SPY; }   // infiltrators paddle across water they cannot walk round (see SWIM_COST)
     static bool climber(const Entity& e) { return e.isUnit() && phantomType(e.type); }   // the Phantom Jeep drives over everything but Bastion Walls and non-wall structures (Map::climbPassable)
-    static PathMode pathModeOf(const Entity& e) { return climber(e) ? PM_CLIMB : (swimmer(e) ? PM_SWIM : PM_WALK); }
+    static bool agentUnit(const Entity& e) { return e.isUnit() && agentType(e.type); }   // Special Agent Q leaps walls, rock and trees like a Phantom and swims (see sim_agent.cpp)
+    static PathMode pathModeOf(const Entity& e) { return climber(e) || agentUnit(e) ? PM_CLIMB : (swimmer(e) ? PM_SWIM : PM_WALK); }
     static bool walkable(const Entity& e, int tx, int ty) { return g_map.passableFor(pathModeOf(e), tx, ty); }
     // the nearest tile this unit may stand on (a Phantom's own ground rule for it)
     static Vec2 freeSpot(const Entity& e, Vec2 p, int maxR = 6) { return g_map.nearestFree(p, maxR, pathModeOf(e)); }
@@ -650,8 +652,16 @@ public:
         if (b.isBuilding() && (b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return false;
         return enemies(player, b.owner) || neutralTakeable(b) || allyTakeable(player, b);
     }
+    // ---- Special Agent Q (sim_agent.cpp)
+    bool agentMayTake(int player, const Entity& b) const;            // spyMayTake minus what an agent can never capture: Command Centers, tech structures, walls, Bunkers from Hell
+    bool agentMayBoard(const Entity& e, const Entity& ship) const;   // an enemy ship (not dived, not carried) that an agent may capture
+    int agentWeapon(const Entity& e, const Entity& t, float dTiles) const;   // its silenced rifle for soldiers far off, its heavy machine gun for the rest
+    void updateAgent(Entity& e);                           // TNT recharge, every tick
+    void boardRun(Entity& e);                              // O_CAPTURE aimed at a ship: swim to it, work, and the ship changes sides
+    bool agentNotice(const Entity& detector, Entity& agent, float range, float kind);   // one detector's roll against one agent; true when it finds it (updateDetection)
+    void agentSatellite();                                 // a satellite pass: every agent of an enemy has a small chance to be found
     // ---- The Phantom Jeep (sim_phantom.cpp)
-    struct TntCharge { Ref site, by; int owner; float blowAt; };
+    struct TntCharge { Ref site, by; int owner; float blowAt; float flat = PHANTOM_TNT_DAMAGE, share = PHANTOM_TNT_SHARE; };   // (what it does is fixed when it is planted: the planter may be dead by then)
     std::vector<TntCharge> tnts;                           // charges sitting on structures, counting down
     Ref phantomOf(int player) const;                       // the army's Phantom Jeep, if it has one in the field
     bool phantomInProduction(int player) const;            // one in the field, queued, or on its way down from a transport: no second one

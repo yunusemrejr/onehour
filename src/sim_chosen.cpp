@@ -45,17 +45,18 @@ void Sim::convertUnit(Entity& u, int to, const Entity* by) {
     for (Ref r : u.passengers) if (Entity* p = get(r)) if (p->owner == from) { p->owner = to; p->riot = -1; for (int q = 0; q < MAX_PLAYERS; q++) p->detUntil[q] = 0; }
     const Ref me = refOf(u);
     for (auto& j : ents) if (j.alive && j.isUnit() && j.home == me && j.owner == from && j.isAir()) j.home = NOREF;
-    if (from >= 0 && from < MAX_PLAYERS) { players[from].unitsLost++; players[from].convertedLost++; if (from < numPlayers) players[from].noteChosen(u.pos, time); }
+    const bool agent = by && agentType(by->type);   // (an agent's catch is nobody's Chosen: the loser learns nothing of where it came from)
+    if (from >= 0 && from < MAX_PLAYERS) { players[from].unitsLost++; players[from].convertedLost++; if (from < numPlayers && !agent) players[from].noteChosen(u.pos, time); }
     players[to].converted++;
     const Color c = players[to].faction == F_CYBER ? rgb(190, 236, 255) : rgb(255, 214, 150);
     fx.push_back({FX_RING, u.pos, u.pos, 0, 0.7f, c, u.radius() * 2.6f + 10});
     for (int k = 0; k < 5; k++) fx.push_back({FX_SPARK, u.pos + Vec2(rng.f(-u.radius(), u.radius()), rng.f(-u.radius(), u.radius())), Vec2(), 0, rng.f(0.25f, 0.45f), c, 4});
-    if (by) fx.push_back({FX_BEAM, by->pos, u.pos, 0, 0.18f, rgb(236, 210, 255), 1.4f});
+    if (by && !agent) fx.push_back({FX_BEAM, by->pos, u.pos, 0, 0.18f, rgb(236, 210, 255), 1.4f});
     char msg[96];
-    snprintf(msg, sizeof msg, "The Chosen turned an enemy %s to our side", u.ut().name);
+    snprintf(msg, sizeof msg, agent ? "Agent Q took over an enemy %s" : "The Chosen turned an enemy %s to our side", u.ut().name);
     emit(EV_MSG, to, SND_NONE, u.pos, msg);
     if (from >= 0 && from < numPlayers) {
-        snprintf(msg, sizeof msg, "Our %s went over to the enemy: something unseen is among us", u.ut().name);
+        snprintf(msg, sizeof msg, agent ? "Our %s was taken from us: someone unseen is among us" : "Our %s went over to the enemy: something unseen is among us", u.ut().name);
         emit(EV_UNDER_ATTACK, from, SND_ATTACKED, u.pos, msg);
     }
 }

@@ -49,8 +49,9 @@ enum StealthClass { ST_NONE = 0, ST_SPOTTER = 1,    // snipers: only a spy drone
                                                      // CHOSEN_DETECT) and snipers (their scope, DET_CHOSEN in detectMask) find them - not drones, planes,
                                                      // turrets, bunkers or scans - firing or not
                     ST_PHANTOM = 5,                 // The Phantom Jeep: aircraft and snipers find it
-                    ST_GHOST = 6 };                  // The Ghosts: Ghost2 sightings only
-static const int DET_SPOTTER = 1, DET_DRONE = 2, DET_INFIL = 4, DET_CHOSEN = 8, DET_PHANTOM = 16, DET_GHOST = 32;
+                    ST_GHOST = 6,                    // The Ghosts: Ghost2 sightings only
+                    ST_AGENT = 7 };                  // Special Agent Q: found by luck only (see Sim::agentNotice): every kind of detector has a small chance each second it is close
+static const int DET_SPOTTER = 1, DET_DRONE = 2, DET_INFIL = 4, DET_CHOSEN = 8, DET_PHANTOM = 16, DET_GHOST = 32, DET_AGENT = 64;
 static const float INFIL_DETECT = 5.0f;   // tiles: how close an ordinary infiltrator-spotter (infantry, jeep, aircraft) has to be to find one
 // Infiltrators swim: one sent somewhere it cannot walk to (an island launcher out in the lake, the far bank of a river with no crossing near)
 // paddles across on a small inflatable raft. Land is preferred: a water tile costs SWIM_COST in the route search, and the raft is slow.
@@ -90,6 +91,7 @@ enum UnitTypeId {
     U_R_JUGGERNAUT, U_R_STRIDER, U_R_THUNDERHAWK,   // the relic army's war machines: built only at relic factories an army captured or raised (UnitType.relic)
     U_C_PHANTOM, U_K_PHANTOM,       // the Phantom Jeep: one per army at a time (factory + tech structure), hand-driven, seen only by aircraft and snipers (see PHANTOM_*)
     U_C_GHOSTSUB, U_K_GHOSTSUB, U_C_GHOSTJET, U_K_GHOSTJET, U_C_GHOST2, U_K_GHOST2,
+    U_C_AGENT, U_K_AGENT,           // Special Agent Q: trained by a Command Center, no limit, nearly impossible to notice (see AGENT_* and Sim::agentNotice)
     U_COUNT
 };
 
@@ -607,7 +609,7 @@ static const float BUNKER_LASER_CIWS_CHANCE = 0.70f;
 static const float BUNKER_LASER_CIWS_GAP = 0.12f;
 // Bunker from Hell (hellBunker): its free garrison, its warhead hardening, its own mending and its heavy anti-nuke battery.
 static const int   HELL_GARRISON_INF = 24, HELL_GARRISON_SNIPERS = 6, HELL_GARRISON_COMMANDOS = 3, HELL_GARRISON_DOZERS = 2, HELL_GARRISON_TANKS = 6;
-static const int   HELL_MAX = 10;                 // per army, construction sites included (see Sim::atBuildLimit)
+static const int   HELL_MAX = 50;                 // per army, construction sites included (see Sim::atBuildLimit)
 static const float HELL_NUKE_DAMAGE = 0.045f;      // share of the damage every warhead kind does to it
 static const float HELL_REGEN = 0.015f;           // fraction of max health it mends per second ...
 static const float HELL_REGEN_DELAY = 3.0f;       // ... once left alone this long (and not at all before)
@@ -891,3 +893,34 @@ static const float PHANTOM_TNT_DAMAGE = 3500.0f;  // flat damage of a charge, pl
 static const float PHANTOM_TNT_SHARE = 0.30f;     // ... this share of the structure's maximum health
 static const float PHANTOM_TNT_REVEAL = 2.0f;     // s the planting shows it to the structure's army
 inline bool phantomType(int t) { return t == U_C_PHANTOM || t == U_K_PHANTOM; }
+
+// ---------------------------------------------------------------- Special Agent Q
+// A Command Center trains them (no limit on how many, cheap, quick). An agent is a ghost: every detector (a sniper's scope, a helicopter, a spy
+// drone, a Command Center's towers, a satellite pass) has only a small CHANCE each second to notice one, so a lone agent usually walks, swims and
+// shoots through an army unseen, and a crowd of them is a tide nobody can count. Once noticed it is visible for AGENT_LINGER s and a soldier like
+// any other (AGENT_HP, evade). It leaps walls, swims, captures structures (never a Command Center, a tech structure, a wall or a Bunker from Hell:
+// those it can only shoot and blow up), captures ships, plants explosives, and carries a silenced rifle and a heavy machine gun in one.
+inline bool agentType(int t) { return t == U_C_AGENT || t == U_K_AGENT; }
+static const int   W_AGENT = 87, W_AGENT_RIFLE = 88, W_AGENT_HMG = 89;   // W_AGENT is what it looks for targets with; Sim::agentWeapon picks the shot the target needs
+static const float AGENT_NOTICE_RATE = 0.075f;    // chance per second that the sharpest detector (a sniper's scope) finds an agent standing right beside it ...
+static const float AGENT_RANGE_SHARE = 0.60f;     // ... a detector's reach against an agent is this share of its usual one ...
+static const float AGENT_EDGE_CHANCE = 0.25f;     // ... and at the very edge of that reach the chance is this share of the point-blank one
+static const float AGENT_SHOT_MUL = 3.0f;         // an agent that fired within the last AGENT_SHOT_WINDOW s is this much easier to notice
+static const float AGENT_SHOT_WINDOW = 1.5f;
+static const float AGENT_STILL_MUL = 0.5f;        // one that stands still (no order to move) is this much harder
+static const float AGENT_SAT_RATE = 0.010f;       // a satellite pass: chance per second, per agent, anywhere on the map
+static const float AGENT_LINGER = 1.4f;           // s a find lasts: after that it is lost again
+static const float AGENT_SIGHT_RANGE = 5.0f;      // tiles: the agent's own eye for infiltrators and other agents
+static const float AGENT_RIFLE_FROM = 7.0f;       // tiles: soldiers further off than this are shot with the rifle, nearer ones (or tough ones) with the machine gun
+static const float AGENT_CAPTURE_SHARE = 0.55f;   // share of a spy's capture time it needs
+static const float AGENT_SWIM_SPEED = 0.8f;       // share of its speed it keeps in the water (an infiltrator's raft: 0.6)
+static const float AGENT_JUMP_SPEED = 0.9f;       // ... and over walls, rock and trees
+static const float AGENT_BOARD_TIME = 5.0f;       // s to take a ship, plus AGENT_BOARD_PER_K s per 1000 credits of the ship
+static const float AGENT_BOARD_PER_K = 1.5f;
+static const int   AGENT_TNT_MAX = 2;             // charges it carries ...
+static const float AGENT_TNT_RECHARGE = 45.0f;    // ... one more every so many seconds
+static const float AGENT_TNT_PLANT = 1.2f;        // s to plant one
+static const float AGENT_TNT_FUSE = 5.0f;         // s from planting to the blast
+static const float AGENT_TNT_DAMAGE = 1800.0f;    // flat damage of a charge, plus ...
+static const float AGENT_TNT_SHARE = 0.04f;       // ... this share of the structure's maximum health
+static const float AGENT_TNT_REVEAL = 1.0f;       // s the planting shows it to the structure's army

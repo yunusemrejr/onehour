@@ -472,7 +472,7 @@ void Game::issueRightClick(Vec2 w) {
     }
     if (t && Sim::relicEnt(*t) && t->owner < 0 && t->constructed && t->bt().role != BR_STRONGHOLD) {   // a relic structure nobody holds: the soldiers walk in and claim it
         std::vector<Ref> claim, rest; Ref tr = g_sim.refOf(*t);
-        for (auto r : selection) { Entity* o = g_sim.get(r); if (!o) continue; (g_sim.relicClaimable(*o, *t) || (o->isUnit() && (o->ut().role == UR_SPY || chosenType(o->type))) ? claim : rest).push_back(r); }
+        for (auto r : selection) { Entity* o = g_sim.get(r); if (!o) continue; (g_sim.relicClaimable(*o, *t) || (o->isUnit() && (o->ut().role == UR_SPY || chosenType(o->type) || agentType(o->type))) ? claim : rest).push_back(r); }
         if (!claim.empty()) {
             g_sim.cmdCapture(claim, tr);
             if (!rest.empty()) g_sim.cmdMove(rest, t->pos, false);
@@ -492,11 +492,11 @@ void Game::issueRightClick(Vec2 w) {
         g_audio.play(SND_ORDER, Vec2(), true, 0.6f);
         return;
     }
-    bool chosenSel = false; for (auto r : selection) { Entity* o = g_sim.get(r); if (o && o->isUnit() && chosenType(o->type)) chosenSel = true; }
+    bool chosenSel = false; for (auto r : selection) { Entity* o = g_sim.get(r); if (o && o->isUnit() && (chosenType(o->type) || agentType(o->type))) chosenSel = true; }
     if (t && t->isBuilding() && (t->constructed || t->district >= 0) && ((Sim::neutralTakeable(*t) && t->bt().role != BR_STRONGHOLD) || g_sim.allyTakeable(g_sim.humanPlayer, *t)) && (selectionHasRole(UR_SPY) || chosenSel)) {
         // nobody's island launcher or Bastion Wall, or an ally's structure: the infiltrators (and The Chosen) go and take it (swimming out to an island), everybody else goes along
         std::vector<Ref> spies, rest;
-        for (auto r : selection) { Entity* o = g_sim.get(r); if (o) (o->isUnit() && (o->ut().role == UR_SPY || chosenType(o->type)) ? spies : rest).push_back(r); }
+        for (auto r : selection) { Entity* o = g_sim.get(r); if (o) (o->isUnit() && (o->ut().role == UR_SPY || chosenType(o->type) || agentType(o->type)) ? spies : rest).push_back(r); }
         g_sim.cmdCapture(spies, g_sim.refOf(*t));
         if (!rest.empty()) g_sim.cmdMove(rest, t->pos, false);
         g_audio.play(SND_ORDER, Vec2(), true, 0.6f);
@@ -921,10 +921,12 @@ void Game::buildButtonsRaw() {
     }
     for (auto r : selection) {   // the Phantom Jeep: Plant TNT (greyed while it carries no charge; it says when the next one is ready)
         Entity* e = g_sim.get(r);
-        if (!e || !e->isUnit() || !phantomType(e->type)) continue;
-        if (e->tntLeft > 0) snprintf(tip, sizeof tip, "Plant TNT  [T]  Pick an enemy structure: the Phantom Jeep drives up, plants a charge and slips away; it blows %d s later for %d damage plus %d%% of the structure's health. TNT %d of %d, another every %d s. Right-clicking an enemy structure does the same",
-                                     (int)PHANTOM_TNT_FUSE, (int)PHANTOM_TNT_DAMAGE, (int)(PHANTOM_TNT_SHARE * 100), (int)e->tntLeft, PHANTOM_TNT_MAX, (int)PHANTOM_TNT_RECHARGE);
-        else snprintf(tip, sizeof tip, "Plant TNT  [T]  Out of charges: the next one is ready in %d s (another every %d s)", (int)std::ceil(std::max(0.0f, e->tntNext - g_sim.time)), (int)PHANTOM_TNT_RECHARGE);
+        if (!e || !e->isUnit() || !(phantomType(e->type) || agentType(e->type))) continue;
+        const bool ag = agentType(e->type);
+        const int tntFuse = (int)(ag ? AGENT_TNT_FUSE : PHANTOM_TNT_FUSE), tntDmg = (int)(ag ? AGENT_TNT_DAMAGE : PHANTOM_TNT_DAMAGE), tntShare = (int)((ag ? AGENT_TNT_SHARE : PHANTOM_TNT_SHARE) * 100), tntMax = ag ? AGENT_TNT_MAX : PHANTOM_TNT_MAX, tntRecharge = (int)(ag ? AGENT_TNT_RECHARGE : PHANTOM_TNT_RECHARGE);
+        if (e->tntLeft > 0) snprintf(tip, sizeof tip, "Plant TNT  [T]  Pick an enemy structure: the %s goes up, plants a charge and slips away; it blows %d s later for %d damage plus %d%% of the structure's health. TNT %d of %d, another every %d s.%s",
+                                     ag ? "Special Agent Q" : "Phantom Jeep", tntFuse, tntDmg, tntShare, (int)e->tntLeft, tntMax, tntRecharge, ag ? " A right-click captures what it may take and plants on the rest" : " Right-clicking an enemy structure does the same");
+        else snprintf(tip, sizeof tip, "Plant TNT  [T]  Out of charges: the next one is ready in %d s (another every %d s)", (int)std::ceil(std::max(0.0f, e->tntNext - g_sim.time)), tntRecharge);
         add(BK_PLANT, 0, e->tntLeft > 0, "Plant TNT", tip);
         break;
     }
@@ -2408,9 +2410,10 @@ void Game::drawEntity(Entity& e) {
         Color cc = e.rank == 2 ? rgb(255, 224, 110) : rgb(200, 236, 255);
         for (int k = 0; k < e.rank; k++) { float cx = p.x + 12 + k * 4, cy = p.y - e.radius() - 5; g.line(cx - 2, cy - 1, cx, cy + 1, cc); g.line(cx, cy + 1, cx + 2, cy - 1, cc); }
     }
-    if (ut.role == UR_SPY && e.order == O_CAPTURE && e.actionTimer > 0) {   // capture progress
+    if ((ut.role == UR_SPY || agentType(e.type)) && e.order == O_CAPTURE && e.actionTimer > 0) {   // capture progress
         const Entity* tb = g_sim.get(e.targetEnt);
-        if (tb) hpBar(g, p.x - 14, p.y - e.radius() - 12, 28, e.actionTimer / g_sim.captureTime(*tb));
+        if (tb && tb->isBuilding()) hpBar(g, p.x - 14, p.y - e.radius() - 12, 28, e.actionTimer / (agentType(e.type) ? g_sim.captureTime(*tb, e) : g_sim.captureTime(*tb)));
+        else if (tb) hpBar(g, p.x - 14, p.y - e.radius() - 12, 28, e.actionTimer / (AGENT_BOARD_TIME + AGENT_BOARD_PER_K * (float)tb->ut().cost / 1000.0f));   // (a ship it is taking)
     }
     if (ut.cargoCap > 0 && ut.naval && (selected || !e.passengers.empty())) {   // how full a cargo ship is: a bar of its places
         float k = g_sim.cargoUsed(e) / (float)ut.cargoCap;
@@ -3190,6 +3193,12 @@ void Game::renderHud() {
                     if (wait > 0) snprintf(buf, sizeof buf, "Takes structures at once, turns units in %.1f tiles   Shadow Guard in %d s", WEAPONS[W_CONVERT].range, (int)std::ceil(wait));
                     else snprintf(buf, sizeof buf, "Takes structures at once, turns units in %.1f tiles   Shadow Guard READY [C]", WEAPONS[W_CONVERT].range);
                     g.text(INFO_X + 86, hy + 70, buf, rgb(226, 206, 255));
+                }
+                if (agentType(e->type) && e->owner == g_sim.humanPlayer) {   // its charges and the next one's wait
+                    const int wait = (int)std::ceil(std::max(0.0f, e->tntNext - g_sim.time));
+                    if (e->tntLeft >= AGENT_TNT_MAX) snprintf(buf, sizeof buf, "TNT %d / %d [T]   Right-click: capture, board, plant or shoot", (int)e->tntLeft, AGENT_TNT_MAX);
+                    else snprintf(buf, sizeof buf, "TNT %d / %d, next in %d:%02d%s   Right-click: capture, board, plant or shoot", (int)e->tntLeft, AGENT_TNT_MAX, wait / 60, wait % 60, e->tntLeft > 0 ? " [T]" : "");
+                    g.text(INFO_X + 86, hy + 70, buf, rgb(200, 214, 230));
                 }
                 if (phantomType(e->type) && e->owner == g_sim.humanPlayer) {   // its charges and the next one's wait; it heals itself all the time
                     const int wait = (int)std::ceil(std::max(0.0f, e->tntNext - g_sim.time));

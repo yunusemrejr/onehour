@@ -762,6 +762,7 @@ bool ghostTest(u64 seed);        // tests29.cpp: the Ghosts submarine and jet pa
 bool trapTest(u64 seed);         // tests27.cpp: the kill zones (lanes, guns and walls at the gate, no sealed route), the ambush wings, the spring, the lure, and the feature off
 bool phantomTest(u64 seed);      // tests26.cpp: the Phantom Jeep (stealth, snipers cannot target it, warheads and aircraft damage, self-repair, TNT, climbing, one per army, the AI's)
 bool hqCompoundTest(u64 seed);        // tests_hq.cpp: the Command Center compound
+bool agentTest(u64 seed);             // tests_agent.cpp: Special Agent Q
 Ref hqShow(const char* mode, const std::function<void()>& step);   // tests_hq.cpp: its ONEHOUR_HQSHOW scenes
 bool callsTest(u64 seed);       // tests_calls.cpp: Bastion Walls no computer army takes, bunker Satellite Scans, Gunship Call, Find and Destroy
 bool updateTest(u64 seed);   // tests12.cpp: islands and launchers, fortresses, bastion walls, infiltrator stealth, vegetation, dozer routes, bombers, the Nuclear Bomber
@@ -3194,6 +3195,7 @@ int main(int argc, char** argv) {
         else if (a == "--ghosttest") return ghostTest(seed) ? 0 : 1;
         else if (a == "--phantomtest") { g_map.generate(); return phantomTest(seed) ? 0 : 1; }
         else if (a == "--hqforttest") { g_map.generate(); return hqCompoundTest(seed) ? 0 : 1; }
+        else if (a == "--agenttest") { g_map.generate(); return agentTest(seed) ? 0 : 1; }
         else if (a == "--callstest") { g_map.generate(); return callsTest(seed) ? 0 : 1; }
         else if (a == "--civiltest") { g_map.generate(); return civilTest(seed) ? 0 : 1; }
         else if (a == "--oceantest") { g_map.generate(); return oceanTest(seed) ? 0 : 1; }

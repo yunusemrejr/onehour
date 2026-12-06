@@ -72,7 +72,8 @@ bool Sim::relicBuildable(int player) const {
 
 float Sim::captureTime(const Entity& b, const Entity& by) const {
     float t = captureTime(b);
-    if (by.isUnit() && by.ut().role != UR_SPY && !chosenType(by.type)) t *= RELIC_CLAIM;   // (plain infantry claiming a relic structure nobody holds)
+    if (by.isUnit() && agentType(by.type)) t *= AGENT_CAPTURE_SHARE;   // (an agent works quicker than a spy at anything it may take)
+    else if (by.isUnit() && by.ut().role != UR_SPY && !chosenType(by.type)) t *= RELIC_CLAIM;   // (plain infantry claiming a relic structure nobody holds)
     t *= 1.0f + BUNKER_SNIPER_CAPTURE * (float)bunkerSnipers(b);   // a bunker's snipers hold the shaft against an intruder (each one adds)
     return t;
 }
