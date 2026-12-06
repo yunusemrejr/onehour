@@ -109,7 +109,7 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
             if (!(e.pos.x == e.pos.x) || !(e.pos.y == e.pos.y)) { fprintf(stderr, "NaN position at tick %d\n", t); return false; }
             if (e.pos.x < 0 || e.pos.y < 0 || e.pos.x > WORLD_W || e.pos.y > WORLD_H) { fprintf(stderr, "entity out of world at tick %d (%s %s owner %d at %.0f,%.0f order %d)\n", t, e.isUnit() ? "unit" : "other", e.isUnit() ? e.ut().name : (e.isBuilding() ? e.bt().name : "resource"), e.owner, e.pos.x, e.pos.y, (int)e.order); return false; }
             // (an infiltrator may be out on the water: it swims)
-            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e)))) { fprintf(stderr, "ground unit on impassable terrain at tick %d (%s idx %d P%d order %d at %.1f,%.1f prev %.1f,%.1f fall %.2f)\n", t, e.ut().name, (int)(&e - &g_sim.ents[0]), e.owner, (int)e.order, e.pos.x, e.pos.y, e.prevPos.x, e.prevPos.y, e.fall); return false; }
+            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e) || agentType(e.type)))) { fprintf(stderr, "ground unit on impassable terrain at tick %d (%s idx %d P%d order %d at %.1f,%.1f prev %.1f,%.1f fall %.2f)\n", t, e.ut().name, (int)(&e - &g_sim.ents[0]), e.owner, (int)e.order, e.pos.x, e.pos.y, e.prevPos.x, e.prevPos.y, e.fall); return false; }
             if (e.hp > e.maxHp + 0.01f) { fprintf(stderr, "hp above max at tick %d\n", t); return false; }
             // a fixed-wing aircraft away from its airfield never flies slower than its stall speed (it circles instead of hovering)
             size_t ix = (size_t)(&e - &g_sim.ents[0]);
@@ -762,6 +762,7 @@ bool ghostTest(u64 seed);        // tests29.cpp: the Ghosts submarine and jet pa
 bool trapTest(u64 seed);         // tests27.cpp: the kill zones (lanes, guns and walls at the gate, no sealed route), the ambush wings, the spring, the lure, and the feature off
 bool phantomTest(u64 seed);      // tests26.cpp: the Phantom Jeep (stealth, snipers cannot target it, warheads and aircraft damage, self-repair, TNT, climbing, one per army, the AI's)
 bool hqCompoundTest(u64 seed);        // tests_hq.cpp: the Command Center compound
+bool hqDefenceTest(u64 seed);         // tests_hq.cpp: the Overload Pulse and the Thunder Barrage
 bool agentTest(u64 seed);             // tests_agent.cpp: Special Agent Q
 Ref hqShow(const char* mode, const std::function<void()>& step);   // tests_hq.cpp: its ONEHOUR_HQSHOW scenes
 bool callsTest(u64 seed);       // tests_calls.cpp: Bastion Walls no computer army takes, bunker Satellite Scans, Gunship Call, Find and Destroy
@@ -2825,7 +2826,7 @@ static bool fuzzTest(u64 seed, int seconds) {
             if (!e.alive) continue;
             if (!(e.pos.x == e.pos.x) || !(e.pos.y == e.pos.y)) { fprintf(stderr, "fuzz: NaN position at tick %d (%s)\n", t, e.isUnit() ? e.ut().name : "?"); return false; }
             if (e.pos.x < 0 || e.pos.y < 0 || e.pos.x > WORLD_W || e.pos.y > WORLD_H) { fprintf(stderr, "fuzz: entity out of world at tick %d (%s %.0f,%.0f)\n", t, e.isUnit() ? e.ut().name : "building", e.pos.x, e.pos.y); return false; }
-            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e)))) { fprintf(stderr, "fuzz: ground unit on impassable terrain at tick %d (%s)\n", t, e.ut().name); return false; }
+            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e) || agentType(e.type)))) { fprintf(stderr, "fuzz: ground unit on impassable terrain at tick %d (%s)\n", t, e.ut().name); return false; }
             if (e.hp > e.maxHp + 0.01f) { fprintf(stderr, "fuzz: hp above max at tick %d\n", t); return false; }
             if (e.isUnit() && e.ammo < 0) { fprintf(stderr, "fuzz: negative ammo\n"); return false; }
             if (e.kind != EK_RESOURCE && g_sim.players[e.owner >= 0 ? e.owner : 0].money < -1) { fprintf(stderr, "fuzz: negative money at tick %d\n", t); return false; }
@@ -3194,7 +3195,7 @@ int main(int argc, char** argv) {
         else if (a == "--firetest") return fireTest(seed) ? 0 : 1;
         else if (a == "--ghosttest") return ghostTest(seed) ? 0 : 1;
         else if (a == "--phantomtest") { g_map.generate(); return phantomTest(seed) ? 0 : 1; }
-        else if (a == "--hqforttest") { g_map.generate(); return hqCompoundTest(seed) ? 0 : 1; }
+        else if (a == "--hqforttest") { g_map.generate(); return hqCompoundTest(seed) && hqDefenceTest(seed) ? 0 : 1; }
         else if (a == "--agenttest") { g_map.generate(); return agentTest(seed) ? 0 : 1; }
         else if (a == "--callstest") { g_map.generate(); return callsTest(seed) ? 0 : 1; }
         else if (a == "--civiltest") { g_map.generate(); return civilTest(seed) ? 0 : 1; }

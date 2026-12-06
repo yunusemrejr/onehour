@@ -171,3 +171,59 @@ Ref hqShow(const char* mode, const std::function<void()>& step) {
     }
     return r;
 }
+
+// A crowd of four enemies within ten tiles sets off the compound's own defence: the Cyber Overload Pulse stuns what is near and burns soldiers,
+// the Clanker Thunder Barrage lands shells on the densest cluster; either then waits out its cooldown.
+bool hqDefenceTest(u64 seed) {
+    for (int side = 0; side < 2; side++) {
+        const Faction mine = side == 0 ? F_CYBER : F_CLANKER, theirs = side == 0 ? F_CLANKER : F_CYBER;
+        Faction fac[2] = { mine, theirs };
+        bool ai[2] = { false, false };
+        int diff[2] = { 1, 1 }, team[2] = { 0, 1 };
+        g_sim.init(2, fac, ai, diff, team, seed + side);
+        for (auto& p : g_sim.players) std::fill(p.explored.begin(), p.explored.end(), 1);
+        std::vector<Ref> units;
+        for (auto& e : g_sim.ents) if (e.alive && e.isUnit()) units.push_back(g_sim.refOf(e));
+        for (Ref r : units) if (Entity* e = g_sim.get(r)) g_sim.destroy(*e, false);
+        const Vec2 mid = openGroundNear(Vec2(WORLD_W * 0.5f, WORLD_H * 0.5f));
+        flattenArena(mid, 30, 30);
+        const Ref hq = placeQ(0, firstBuildOf(mine) + BR_HQ, mid);
+        CHECKQ(g_sim.get(hq), "no room for a Command Center (defence test)");
+        for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && Sim::isHq(e) && !(g_sim.refOf(e) == hq)) g_sim.destroy(e, false);
+        const Vec2 c = g_sim.get(hq)->pos;
+        const int tank = side == 0 ? U_K_TANK : U_C_TANK;
+        Ref foes[5];
+        for (int i = 0; i < 5; i++) {
+            foes[i] = g_sim.spawnUnit(tank, 1, c + Vec2(8.0f * TILE + (i % 2) * TILE, (i - 2) * 0.8f * TILE));
+            CHECKQ(g_sim.get(foes[i]), "a defence-test tank did not spawn");
+            g_sim.get(foes[i])->hp = g_sim.get(foes[i])->maxHp = 20000;   // (the compound's own guns must not clear the field first)
+        }
+        g_sim.get(hq)->hqDefenseAt = 0;
+        const float t0 = g_sim.time;
+        bool fired = false;
+        for (int t = 0; t < 4 * (int)SIM_HZ && !fired; t++) {
+            g_sim.step(); g_sim.events.clear();
+            fired = g_sim.get(hq)->hqDefenseAt > t0 + HQ_DEFENSE_COOLDOWN - 1.0f;
+        }
+        CHECKQ(fired, "four enemies at the gate did not set off the compound's defence");
+        if (side == 0) {
+            int stunned = 0;
+            for (Ref r : foes) if (Entity* e = g_sim.get(r)) stunned += e->disabledUntil > g_sim.time;
+            CHECKQ(stunned >= 4, "the Overload Pulse did not stun the tanks near the Command Core");
+        } else {
+            runQ(0.3f);
+            CHECKQ(!g_sim.hqMissiles.empty(), "the Thunder Barrage launched no shells");
+            float worst = 1e9f;
+            for (Ref r : foes) if (Entity* e = g_sim.get(r)) worst = std::min(worst, e->hp);
+            runQ(2.5f);
+            float after = 1e9f;
+            for (Ref r : foes) if (Entity* e = g_sim.get(r)) after = std::min(after, e->hp);
+            CHECKQ(after < worst - 200.0f, "the Thunder Barrage shells hurt nothing");
+        }
+        const float armed = g_sim.get(hq)->hqDefenseAt;
+        runQ(5);
+        CHECKQ(g_sim.get(hq)->hqDefenseAt == armed, "the defence fired again inside its cooldown");
+        printf("hqdefencetest %s: ok\n", side == 0 ? "Cyber Overload Pulse" : "Clanker Thunder Barrage");
+    }
+    return true;
+}

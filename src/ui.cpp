@@ -660,7 +660,7 @@ void Game::buildButtonsRaw() {
                 add(kind, 0, !reason, label, tip);
             };
             ability(BK_HQTRIDENT, "Trident", "Launch three warheads at the marked area.");
-            ability(BK_HQSALVO, "Ballistic Salvo", "Fire five conventional missiles into the marked area.");
+            ability(BK_HQSALVO, "Ballistic Salvo", "Fire eight conventional missiles into the marked area.");
             ability(BK_HQSCAN, "Satellite", "Reveal the map briefly.");
             add(BK_HQPAGE, 1, true, "Recruit", "Recruit [R]  Open infantry and jeep production.");
         }
