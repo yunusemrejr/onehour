@@ -480,7 +480,7 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
     // built on one - a wall or a factory in that gap sealed a War Factory's output in for the rest of a match
     struct Apron { int x0, y0, x1, y1; };
     std::vector<Apron> aprons;
-    auto producer = [](BuildRole r) { return r == BR_HQ || r == BR_BARRACKS || r == BR_FACTORY || r == BR_SUPPLY || r == BR_RELICFOUNDRY; };
+    auto producer = [](BuildRole r) { return r == BR_HQ || r == BR_BARRACKS || r == BR_FACTORY || r == BR_SUPPLY || r == BR_SPIRE || r == BR_RELICFOUNDRY; };
     for (auto& o : g_sim.ents) {
         if (!o.alive || !o.isBuilding()) continue;
         if (o.bt().role == BR_BUNKER) bunkersAt.push_back({o.pos, o.owner == player});
@@ -869,7 +869,7 @@ Entity* AiPlayer::pickAttackTarget(const Vec2* from) {
                 const bool keen = g_sim.players[player].difficulty >= 2;
                 for (int k = 0; k < (keen ? 2 : 1); k++) if (g_sim.time - brokeT[k] < (keen ? 360.0f : 240.0f) && dist(e.pos, brokeAt[k]) < 13 * TILE) s += 10;
             }
-            if (smart) for (auto& f : g_sim.fallouts) if (f.t < f.life - 15.0f && dist(e.pos, f.pos) < f.r) s += 30;   // radiation: come back when it has faded
+            if (smart) for (auto& f : g_sim.fallouts) if ((!f.permanent || f.power > 0.3f) && f.t < f.life - 15.0f && dist(e.pos, f.pos) < f.r) s += 30;   // radiation: come back when it has faded
             if (cunning() && temper == TM_RAID && (r == BR_INCOME || r == BR_SUPPLY || r == BR_POWER)) s -= 6;   // F2_CUNNING: a raider's eye for the economy
             if (on(FEAT_TEAM) && e.owner == focus) s -= 8;   // the enemy the whole team is after
             if (on(FEAT_PERSONA) && e.owner >= 0 && e.owner < MAX_PLAYERS) s -= 6.0f * pers().finisher * (1.0f - g_sim.control[e.owner]);   // an army fighting its own people is a softer target than it looks
@@ -939,6 +939,11 @@ float AiPlayer::assaultRatio(const std::vector<Ref>& attackers, Vec2 at, float r
 void AiPlayer::learnOutcomes() {
     auto& outcomes = g_sim.players[player].unitOutcomes;
     if (useBrain && !g_sim.signal.enabled) for (const auto& o : outcomes) if (o.type >= 0 && o.type < U_COUNT && UNITS[o.type].cost > 0) {
+        // A unit fighting only structures has no observed enemy army mix. Its
+        // building damage cannot teach which units counter infantry, vehicles,
+        // or aircraft. Feeding an all-zero mix into the shared intercept made
+        // such raids shift every counter prediction and its confidence.
+        if (!(o.mix[0] + o.mix[1] + o.mix[2] > 0)) continue;
         float x[UNIT_F]; Brain::unitFeatures(o.mix[0], o.mix[1], o.mix[2], x);
         brain->learnUnit(o.type, x, o.value / UNITS[o.type].cost);
     }
@@ -1379,6 +1384,7 @@ void AiPlayer::think() {
             case BR_WAYMAKER: break;   // (gone again in a few seconds)
             case BR_HEALANT: masts++; break;
             case BR_RELICCOMMAND: case BR_RELICFOUNDRY: case BR_RELICPAD: case BR_RELICSILO: break;   // (the relic structures it holds: relicOps)
+            case BR_SPIRE: case BR_STORM_CORE: break;  // Special outposts are handled by empire/frontier.
             case BR_BRIDGE: break;
             case BR_NONE: break;
             }
@@ -1405,7 +1411,8 @@ void AiPlayer::think() {
         if (!e.alive || e.kind == EK_RESOURCE || !S.enemies(player, e.owner)) continue;
         int tx = clampi(tileOf(e.pos.x), 0, MAP_W - 1), ty = clampi(tileOf(e.pos.y), 0, MAP_H - 1);
         if (!S.explored(player, tx, ty) || !S.visibleTo(e, player)) continue;   // (stealthy enemies stay unknown until a spy drone finds them)
-        if (e.owner == RIOT_PLAYER && on(FEAT_RIOT)) {   // rioters: a threat to put down at home, never the army the production answers
+        const bool islandGuard = e.owner == RIOT_PLAYER && std::any_of(std::begin(S.stormGuards), std::end(S.stormGuards), [&](Ref r) { return r == S.refOf(e); });
+        if (e.owner == RIOT_PLAYER && (on(FEAT_RIOT) || islandGuard)) {   // local hazards are threats, not the opponent army the profile learns
             if (!e.isUnit()) continue;
             if (nearOwn(e.pos)) { threatCount++; float db = dist(e.pos, pl.basePos); if (db < threatDist) { threatDist = db; threat = &e; } }
             enemyUnits.push_back(&e);
@@ -1535,7 +1542,7 @@ void AiPlayer::think() {
             if (!t || t->order != O_IDLE || t->carrier.valid()) continue;
             const Sim::Fallout* best = nullptr; float bd = 1e18f; Vec2 goal;
             for (auto& f : S.fallouts) {
-                if (f.power <= 0.03f) continue;
+                if (f.permanent || f.power <= 0.03f) continue;
                 if (dist(t->pos, f.pos) <= f.r + RADTRUCK_RADIUS * TILE) { best = nullptr; bd = -1.0f; break; }   // already scrubbing this one
                 float d = dist(t->pos, f.pos);
                 if (d >= 70.0f * TILE || d >= bd) continue;
@@ -1658,10 +1665,24 @@ void AiPlayer::think() {
         }
         if (!built && powerPlants == 0) built = tryBuild(base + BR_POWER, pl.basePos);
         if (!built && barracks.empty()) built = tryBuild(base + BR_BARRACKS, pl.basePos + enemyDir * 100);
+        const bool impendingAir = opp && opp->airPeak > 0.2f && S.time > opp->airAt - 90.0f;
+        // Earlier policy took max(baseline, prediction). A prediction close to
+        // the ordinary build plan then made no difference. Budget extra sites
+        // proportional to the predicted share, discounted for short histories.
+        const int baselineAA = pl.difficulty >= 3 ? 6 : (pl.difficulty == 2 ? 4 : 2);
+        const float history = opp ? opp->n / (opp->n + 1.0f) : 0;
+        const int learnedAA = impendingAir ? baselineAA + int(std::round(baselineAA * history * opp->airPeak)) : 0;
+        // An imminent learned air threat gets a battery while the factory is
+        // still being built. Existing core power, supply and barracks keep
+        // priority, so an alarm cannot prevent a broken economy recovering.
+        if (!built && smart && impendingAir && minutes > 3.0f && pl.difficulty >= 1 && !pl.lowPower() && aaTurrets < learnedAA)
+            built = tryBuild(base + BR_AATURRET, pl.basePos, 14);
         if (!built && factories.empty()) built = tryBuild(base + BR_FACTORY, pl.basePos);
         if (!built) { int before = S.countRole(player, BR_POWER, false); managePower(); built = S.countRole(player, BR_POWER, false) != before; }
         // income structures pay for themselves in well under a minute: a smart commander raises them as soon as it has power and a first army
-        if (!built && smart && incomes < style.incomes && tm > style.incomeFrom && powerPlants > 0 && !barracks.empty() && !factories.empty()) built = tryBuild(base + BR_INCOME, pl.basePos - enemyDir * 80);
+        // When previous matches predict an imminent air attack, finish the
+        // planned air defenses before placing another income structure.
+        if (!built && smart && !(impendingAir && aaTurrets < learnedAA) && incomes < style.incomes && tm > style.incomeFrom && powerPlants > 0 && !barracks.empty() && !factories.empty()) built = tryBuild(base + BR_INCOME, pl.basePos - enemyDir * 80);
         // defenses scale with time and difficulty
         int wantTurrets = std::min(pl.difficulty >= 3 ? 16 : (pl.difficulty == 2 ? 10 : (pl.difficulty == 1 ? 5 : 3)), (int)(minutes / (pl.difficulty >= 3 ? 0.8f : (pl.difficulty == 2 ? 1.0f : 1.5f))));
         if (smart) wantTurrets = (int)(wantTurrets * style.def * tu[TU_DEF] + 0.5f);
@@ -1670,8 +1691,8 @@ void AiPlayer::think() {
         // anti-air follows the enemy's air power (bombers are no joke): batteries go beside the structures most worth protecting
         if (!built && smart && minutes > 3.0f && pl.difficulty >= 1) {
             int airThreat = enemyAir + 2 * enemyAirfields;
-            int wantAA = std::min(12, std::max(pl.difficulty >= 3 ? 6 : (pl.difficulty == 2 ? 4 : 2), (airThreat + 1) / 2 + (doctrine == DOC_AIR ? 1 : 0)));
-            if (opp && opp->airPeak > 0.2f && S.time > opp->airAt - 90.0f) wantAA = std::max(wantAA, std::min(6, (int)(opp->airPeak * 9.0f + 0.5f)));   // an air force is coming (as it always does)
+            int wantAA = std::min(12, std::max(baselineAA, (airThreat + 1) / 2 + (doctrine == DOC_AIR ? 1 : 0)));
+            if (impendingAir) wantAA = std::max(wantAA, learnedAA);   // an air force is coming (as it always does)
             if (aaTurrets < wantAA) {
                 Entity* key = nullptr; int bestCover = 1 << 30;
                 for (auto* b : ownBuildings) {
@@ -2046,7 +2067,7 @@ void AiPlayer::think() {
     auto nukeSpot = [&](float R, float& bestScore, float* rawOut = nullptr, bool deep = false) {
         std::vector<Entity*> cand;
         for (auto& e : S.ents) {
-            if (!e.alive || e.kind == EK_RESOURCE || !S.enemies(player, e.owner) || e.isAir()) continue;
+            if (!e.alive || Sim::invulnerable(e) || e.kind == EK_RESOURCE || !S.enemies(player, e.owner) || e.isAir()) continue;
             if (Sim::districtRuin(e) || e.owner == RIOT_PLAYER) continue;   // (rubble of a town and a street crowd are not worth a warhead)
             if (!(S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) continue;
             cand.push_back(&e);
@@ -2102,9 +2123,9 @@ void AiPlayer::think() {
         // legacy: fire at the densest cluster of enemy structures we know about
         Vec2 bestPos; float bestScore = 0;
         for (auto& e : S.ents) {
-            if (!e.alive || !e.isBuilding() || !S.enemies(player, e.owner) || !(S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) continue;
+            if (!e.alive || Sim::invulnerable(e) || !e.isBuilding() || !S.enemies(player, e.owner) || !(S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) continue;
             float score = 0;
-            for (auto& o : S.ents) if (o.alive && S.enemies(player, o.owner) && o.kind != EK_RESOURCE && dist(e.pos, o.pos) < NUKE_RADIUS * TILE * 0.8f && S.visibleTo(o, player)) score += o.isUnit() ? UNITS[o.type].cost : BUILDS[o.type].cost * 0.6f;
+            for (auto& o : S.ents) if (o.alive && !Sim::invulnerable(o) && S.enemies(player, o.owner) && o.kind != EK_RESOURCE && dist(e.pos, o.pos) < NUKE_RADIUS * TILE * 0.8f && S.visibleTo(o, player)) score += o.isUnit() ? UNITS[o.type].cost : BUILDS[o.type].cost * 0.6f;
             for (auto& o : S.ents) if (o.alive && o.owner == player && o.kind != EK_RESOURCE && dist(e.pos, o.pos) < NUKE_RADIUS * TILE * 1.1f) score -= 4000;   // never nuke our own people
             if (score > bestScore) { bestScore = score; bestPos = e.pos; }
         }
@@ -2213,7 +2234,7 @@ void AiPlayer::think() {
             if (!S.visibleTo(*e, player)) continue;
             float score = 0;
             forNear(e->pos, R, [&](Entity& o) {   // (the grid round the spot, not the whole map for every enemy unit)
-                if (!S.visibleTo(o, player)) return;
+                if (Sim::invulnerable(o) || !S.visibleTo(o, player)) return;
                 if (o.kind == EK_RESOURCE || !S.enemies(player, o.owner) || o.isAir()) return;
                 if (o.isBuilding() && (BUILDS[o.type].role == BR_BUNKER || BUILDS[o.type].role == BR_UNUKE)) return;   // aircraft can never take a bunker (or a silo) below its floor: not a strike target
                 if (dist2(e->pos, o.pos) > R * R) return;
@@ -2387,7 +2408,7 @@ void AiPlayer::think() {
             }
         }
         // a target that radiation has made deadly is not worth marching into
-        if (smart && tgt) for (auto& f : S.fallouts) if (f.t < f.life - 15.0f && dist(tgt->pos, f.pos) < f.r) { droppedTarget = attackTarget; attackTarget = NOREF; break; }
+        if (smart && tgt) for (auto& f : S.fallouts) if ((!f.permanent || f.power > 0.3f) && f.t < f.life - 15.0f && dist(tgt->pos, f.pos) < f.r) { droppedTarget = attackTarget; attackTarget = NOREF; break; }
         prof.mark("wave_votes"); if (exhausted || stale || !tgt) {
             if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] %s value=%.0f/%.0f units=%d\n", player, S.time, exhausted ? "RETREAT" : "REGROUP", waveNow, waveValue, (int)wave.size());
             endWave(waveNow);
@@ -2619,7 +2640,7 @@ void AiPlayer::think() {
         lastSpyOrder = S.time;
         Entity* best = nullptr; float bs = -1e18f;
         for (auto& e : S.ents) {
-            if (!e.alive || !e.isBuilding() || !e.constructed || !S.enemies(player, e.owner) || !(S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) continue;
+            if (!e.alive || !e.isBuilding() || !e.constructed || !S.spyMayTake(player, e) || !S.enemies(player, e.owner) || !(S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) continue;
             float w = 1.0f;
             switch (e.bt().role) { case BR_NUKE: case BR_UNUKE: w = 2.2f; break; case BR_INCOME: w = 1.7f; break; case BR_CIVIC: w = 0.6f; break; case BR_TECH: w = 1.4f; break; case BR_FACTORY: case BR_AIRFIELD: w = 1.3f; break; case BR_SUPPLY: w = 1.2f; break; case BR_POWER: w = 1.1f; break; case BR_HQ: w = 0.8f; break; default: break; }
             float armed = 0;
@@ -2748,7 +2769,7 @@ void AiPlayer::think() {
             Entity* lead = S.get(ready[0]);
             Entity* best = nullptr; float bestScore = 300.0f;
             for (auto& e : S.ents) {
-                if (!e.alive || e.kind == EK_RESOURCE || e.isAir() || !S.enemies(player, e.owner)) continue;
+                if (!e.alive || Sim::invulnerable(e) || e.kind == EK_RESOURCE || e.isAir() || !S.enemies(player, e.owner)) continue;
                 if (!(S.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && S.visibleTo(e, player))) continue;
                 float v = 0;
                 if (e.isBuilding()) {

@@ -502,6 +502,13 @@ void Game::initWeather() {
 
 bool Game::seaFree(Vec2 p, int bi) const { return bi >= 0 && bi < (int)seaBodies.size() && openAt(p, seaBodies[bi].id); }
 
+// The island has its own persistent squall even while the rest of the map is dry.
+static float stormIslandWeather(Vec2 camera) {
+    Vec2 midpoint(camera.x + SCREEN_W * 0.5f, camera.y + VIEW_H * 0.5f);
+    const Vec2 island(STORM_ISLE_X * TILE, STORM_ISLE_Y * TILE);
+    return clampf((38.0f * TILE - dist(midpoint, island)) / (12.0f * TILE), 0.0f, 1.0f);
+}
+
 void Game::updateWeather() {
     float now = g_sim.time, dt = weather.lastT < 0 ? 0.0f : clampf(now - weather.lastT, 0.0f, 0.5f);
     weather.lastT = now;
@@ -511,7 +518,8 @@ void Game::updateWeather() {
     float step = dt / 18.0f;   // the sky turns over about 18 s
     weather.rain += clampf(weather.rainTo - weather.rain, -step, step);
     weather.bolt *= std::exp(-dt * 7.0f);
-    if (weather.rain > 0.72f && now >= weather.nextBolt) {   // a storm: forked lightning, the sky flashes, the thunder follows (later the further off)
+    const float localRain = std::max(weather.rain, stormIslandWeather(cam) * 0.95f);
+    if (localRain > 0.72f && now >= weather.nextBolt) {   // a storm: forked lightning, the sky flashes, the thunder follows (later the further off)
         float st = stormLevel();
         weather.bolt = 0.6f + 0.4f * st; weather.nextBolt = now + r.f(5, 14) + (1.0f - st) * r.f(6, 18);
         lightningStrike();
@@ -537,7 +545,7 @@ Color Game::ambientTint() const {
         cr = a.r + (b.r - a.r) * t; cg = a.g + (b.g - a.g) * t; cb = a.b + (b.b - a.b) * t;
         break;
     }
-    float w = weather.rain;   // clouds and rain: greyer and dimmer
+    float w = std::max(weather.rain, stormIslandWeather(cam) * 0.7f);   // the island squall is local to the view
     cr *= 1 - 0.20f * w; cg *= 1 - 0.16f * w; cb *= 1 - 0.08f * w;
     if (g_sim.numPlayers > 0 && g_sim.revealed(g_sim.humanPlayer)) {   // a scan is running: the satellite / spotter picture is light-amplified, near daylight at any hour
         const Player& hp = g_sim.players[g_sim.humanPlayer];
@@ -669,7 +677,18 @@ void Game::drawWeatherTint() {
 
 void Game::drawRain() {
     Gfx& g = g_gfx;
-    const float w = weather.rain;
+    const float islandStorm = stormIslandWeather(cam);
+    const float w = std::max(weather.rain, islandStorm * 0.9f);
+    if (islandStorm > 0.01f) {
+        // Low, layered cloud crossing the island, broken enough to leave units readable.
+        for (int layer = 0; layer < 2; ++layer) for (int k = 0; k < 11; ++k) {
+            float x = std::fmod(k * 163.0f + wallTime * (3.0f + layer * 2) + layer * 71 + 2500.0f, SCREEN_W + 360.0f) - 180.0f;
+            float y = 38.0f + (k * 47 % 105) + layer * 35;
+            Color cloud = layer ? rgb(185, 192, 201) : rgb(116, 125, 138);
+            g.drawSized(g.fxs.smoke[k % 4], x, y, layer ? 310.0f : 370.0f,
+                        layer ? 105.0f : 135.0f, 0, cloud, (u8)((layer ? 85 : 108) * islandStorm));
+        }
+    }
     if (w > 0.02f) {
         const float st = stormLevel();
         const int n = static_cast<int>((210 + 270 * st) * w * (detail >= 2 ? 1.0f : 0.55f));
@@ -723,7 +742,7 @@ void Game::drawRain() {
     drawLightning();
     if (weather.bolt > 0.02f) {   // lightning: the whole field flashes white for an instant
         SDL_SetRenderDrawBlendMode(g.ren, SDL_BLENDMODE_ADD);
-        SDL_SetRenderDrawColor(g.ren, 200, 210, 255, (u8)(150 * weather.bolt));
+        SDL_SetRenderDrawColor(g.ren, 200, 210, 255, (u8)((150 - 82 * islandStorm) * weather.bolt));
         SDL_Rect r = { 0, 0, SCREEN_W, VIEW_H };
         SDL_RenderFillRect(g.ren, &r);
         SDL_SetRenderDrawBlendMode(g.ren, SDL_BLENDMODE_BLEND);

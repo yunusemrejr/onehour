@@ -251,7 +251,9 @@ bool Brain::load(const char* path) {
         55, 57, 63, 65, 69, 76, 78, 84, 86
     };
     static_assert(sizeof legacyRows / sizeof *legacyRows == 25 && U_COUNT >= 86);
-    int rows = ok ? (ver == 18 ? rows18 : (ver < 25 ? legacyRows[ver] : (int)U_COUNT)) : 0;
+    // v25 predates Haimasu. Its evidence section has the same old row count
+    // as its weight table, and the appended types start from the prior.
+    int rows = ok ? (ver == 18 ? rows18 : (ver < 25 ? legacyRows[ver] : ver == 25 ? (int)U_C_HAIMASU : (int)U_COUNT)) : 0;
     for (int row = 0; ok && row < rows; row++) {
         int t = row;
         if (ver == 2 && row >= 11) t = row + 1;            // the Clanker block moved up by one to make room for the Cyber jet
@@ -261,8 +263,9 @@ bool Brain::load(const char* path) {
     if (ok && ver >= 25) {
         char tag[16];
         ok = fscanf(f, "%15s", tag) == 1 && std::strcmp(tag, "unit-evidence") == 0;
-        for (UnitEvidence& evidence : b.unitEvidence) {
+        for (int row = 0; row < rows; ++row) {
             if (!ok) break;
+            UnitEvidence& evidence = b.unitEvidence[row];
             ok = fscanf(f, "%d", &evidence.legacySamples) == 1;
             for (int i = 0; ok && i < UNIT_F; i++) {
                 ok = fscanf(f, "%f", &evidence.target[i]) == 1;

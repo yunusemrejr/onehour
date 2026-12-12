@@ -100,7 +100,11 @@ void Game::waterFieldUpdate() {
     }
 }
 
-float Game::stormLevel() const { return clampf((weather.rain - 0.55f) / 0.4f, 0.0f, 1.0f); }
+float Game::stormLevel() const {
+    Vec2 midpoint(cam.x + SCREEN_W * 0.5f, cam.y + VIEW_H * 0.5f);
+    float island = clampf((38.0f * TILE - dist(midpoint, Vec2(STORM_ISLE_X * TILE, STORM_ISLE_Y * TILE))) / (12.0f * TILE), 0.0f, 1.0f);
+    return clampf((std::max(weather.rain, island * 0.95f) - 0.55f) / 0.4f, 0.0f, 1.0f);
+}
 
 // The surf, the wash at the waterline and the storm sea, as one quarter-resolution overlay over the view
 void Game::drawWaterOverlay() {
@@ -298,6 +302,12 @@ void Game::drawWhitecaps() {
 void Game::lightningStrike() {
     Rng& r = weather.rng;
     Vec2 at(cam.x + r.f(-0.2f, 1.2f) * SCREEN_W, cam.y + r.f(-0.1f, 1.1f) * VIEW_H);
+    Vec2 midpoint(cam.x + SCREEN_W * 0.5f, cam.y + VIEW_H * 0.5f);
+    Vec2 island(STORM_ISLE_X * TILE, STORM_ISLE_Y * TILE);
+    if (weather.rain < 0.72f && dist(midpoint, island) < 38.0f * TILE) {
+        at = midpoint + Vec2(r.f(-0.32f, 0.32f) * SCREEN_W, r.f(-0.32f, 0.32f) * VIEW_H);
+        if (stormIslandInland(tileOf(at.x), tileOf(at.y)) < 0) at = island;
+    }
     auto& B = weather.boltPath; B.clear();
     Vec2 p(at.x + r.f(-260, 260), at.y - VIEW_H * 1.1f);
     const int steps = 16;

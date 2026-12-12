@@ -1258,7 +1258,7 @@ void Gfx::buildUnits() {
                 if (subType(t)) { Canvas c(ART_BIG, ART_BIG); artSubBody(c, team, u.faction == F_CYBER, 1); subArt[u.faction == F_CYBER ? 0 : 1][p][0] = cropToSprite(*this, c, ART_BIG / 2, ART_BIG / 2, UNIT_SCALE * artScale(t) * ART_SIZE / (float)ART_BIG); }
                 continue;
             }
-            if ((p == RIOT_PLAYER) != (t == U_RIOTER || t == U_FIREBOMBER) && p == RIOT_PLAYER) continue;   // (the riot crowd's colour only ever paints rioters: a fifth less art to bake and keep)
+            if (p == RIOT_PLAYER && t != U_RIOTER && t != U_FIREBOMBER && t != U_K_SNIPER && t != U_K_AIR && t != U_K_PATROL && t != U_K_AGENT && t != U_K_DIVER) continue;   // neutral riot and storm-island defenders
             for (int f = 0; f < 3; f++) {
                 if (f > 0 && u.kind == UK_AIR) break;   // aircraft have a single frame
                 const int cs = artCanvas(t);   // (the big ships are painted at twice the detail on a bigger canvas)

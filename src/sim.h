@@ -271,6 +271,10 @@ enum MicroBit {
 };
 
 struct Player {
+    bool crownBuilt = false;
+    int friendlyStrikes = 0;
+    float lastFriendlyStrike = -100;
+
     bool active = false;
     bool alive = true;
     bool isAI = false;
@@ -430,7 +434,7 @@ public:
     // power: what is left of the warhead's effect (1 = whole; a warhead an anti-nuke defence shot down comes down in pieces with ANTINUKE_FALLOFF);
     // killT: flight time at which a defence's shot gets it (-1 = none), after which only its pieces fall on 'pos'; id ties the defences' shots to it
     struct Nuke { Vec2 from, pos; int owner; float t; bool force = false; float scale = 1.0f; float power = 1.0f; float killT = -1; bool broken = false; int id = 0; std::vector<int> engagedBy;
-                  bool deep = false; bool sub = false; Ref source; bool super = false; bool swift = false; bool rain = false; bool hydra = false; float dmgMul = 1.0f; bool uninterceptable = false; float flight = 0; bool nostopme = false; bool hellLaunch = false; };   // uninterceptable: nothing can shoot it down (nostopme)   // hydra: one of a Hydra Silo's warheads (RELIC_SILO_*)   // swift: a bunker missile with BU_SWIFT (BUNKER_SWIFT_*: faster, harder to shoot down)   // force: the human chose to hit friendly ground too; scale: share of a full warhead's blast area (a bunker's missile is MINI_NUKE_SCALE);
+                  bool deep = false; bool sub = false; Ref source; bool super = false; bool swift = false; bool rain = false; bool hydra = false; float dmgMul = 1.0f; bool uninterceptable = false; float flight = 0; bool nostopme = false; bool hellLaunch = false; bool crown = false; };   // uninterceptable: nothing can shoot it down (nostopme)   // hydra: one of a Hydra Silo's warheads (RELIC_SILO_*)   // swift: a bunker missile with BU_SWIFT (BUNKER_SWIFT_*: faster, harder to shoot down)   // force: the human chose to hit friendly ground too; scale: share of a full warhead's blast area (a bunker's missile is MINI_NUKE_SCALE);
                                           // deep: the silver warhead of an Underground Nuke (UNUKE_SCALE, UNUKE_DAMAGE, UNUKE_FALLOUT; only an Anti-Nuke Laser can stop it)
                                           // source: the Supersonic Bomber that dropped it; the one aircraft its own compact bomb does not bring down (see nukeBlast)
                                           // super: an island launcher's Super Nuke (ISLAND_NUKE_*: twice an Underground Nuke's radius, ISLAND_NUKE_FLIGHT, only lasers and barely)
@@ -553,7 +557,20 @@ public:
     bool riotSpawnSpot(int victim, Vec2& out);
     Entity* riotPickTarget(Riot& r, Vec2 from);
     int riotersAlive() const;
-    struct Fallout { Vec2 pos; float r; float t; float tick; float power = 1.0f; int owner = -1; bool enemyOnly = false; float life = FALLOUT_LIFE; int visTag = 0; bool toxic = false; };   // toxic: a laser commando's cloud (Sim::toxicCloud)   // life: seconds it lasts (an Underground Nuke's three times as long); visTag: the FX_FALLOUT haze it is drawn as
+    // Storm island: one indestructible capture point and a replenishing garrison.
+    Ref stormCore = NOREF;
+    Ref stormGuards[12] = {};
+    float stormReplacementAt[12] = {};
+    int stormGuardOwner = -1;
+    bool stormCaptured = false;
+    float stormPatrolAt = 0;
+    void initStormIsland();
+    void updateStormIsland();
+    static bool isStormCore(const Entity& b) {
+        return b.isBuilding() && b.type == B_STORM_CORE;
+    }
+
+    struct Fallout { Vec2 pos; float r; float t; float tick; float power = 1.0f; int owner = -1; bool enemyOnly = false; float life = FALLOUT_LIFE; int visTag = 0; bool toxic = false; bool permanent = false; };   // toxic: a laser commando's cloud (Sim::toxicCloud)   // life: seconds it lasts (an Underground Nuke's three times as long); visTag: the FX_FALLOUT haze it is drawn as
     std::vector<Fallout> fallouts;   // radiation zones left by detonations
 
     // spatial grid
@@ -662,7 +679,7 @@ public:
     float deepNukeWait(int player) const;     // seconds until the soonest silo is ready (0 = ready, -1 = no silo)
     static bool hardened(const Entity& b);    // a finished bunker or Underground Nuke silo: doors/hatch first, plating, and only troops can finish it with conventional fire - warheads ignore the floor and can destroy it
     static bool wall(const Entity& b) { return b.isBuilding() && b.bt().role == BR_WALL; }
-    static bool invulnerable(const Entity& b) { return b.isBuilding() && invulnerableRole(b.bt().role); }   // island launchers and Bastion Walls: never damaged, they only burn
+    static bool invulnerable(const Entity& b) { return b.isBuilding() && (invulnerableRole(b.bt().role) || isStormCore(b) || (b.constructed && b.bt().role == BR_SPIRE)); }   // island launchers and Bastion Walls: never damaged, they only burn
     static bool swimmer(const Entity& e) { return e.isUnit() && !e.isAir() && e.ut().role == UR_SPY; }   // infiltrators paddle across water they cannot walk round (see SWIM_COST)
     static bool climber(const Entity& e) { return e.isUnit() && phantomType(e.type); }   // the Phantom Jeep drives over everything but Bastion Walls and non-wall structures (Map::climbPassable)
     static bool agentUnit(const Entity& e) { return e.isUnit() && agentType(e.type); }   // Special Agent Q leaps walls, rock and trees like a Phantom and swims (see sim_agent.cpp)
@@ -670,12 +687,12 @@ public:
     static bool walkable(const Entity& e, int tx, int ty) { return g_map.passableFor(pathModeOf(e), tx, ty); }
     // the nearest tile this unit may stand on (a Phantom's own ground rule for it)
     static Vec2 freeSpot(const Entity& e, Vec2 p, int maxR = 6) { return g_map.nearestFree(p, maxR, pathModeOf(e)); }
-    static bool neutralTakeable(const Entity& b) { return b.isBuilding() && b.owner < 0 && (invulnerableRole(b.bt().role) || b.bt().role == BR_STRONGHOLD || b.bt().role == BR_ISLANDNUKE || b.bt().relic || b.district >= 0); }   // nobody's: any army's spy may take it (a town: the whole of it; a relic structure: plain infantry too)
+    static bool neutralTakeable(const Entity& b) { return b.isBuilding() && b.owner < 0 && (b.bt().role == BR_STORM_CORE || invulnerableRole(b.bt().role) || b.bt().role == BR_STRONGHOLD || b.bt().role == BR_ISLANDNUKE || b.bt().relic || b.district >= 0); }   // nobody's: any army's spy may take it (a town: the whole of it; a relic structure: plain infantry too)
     // what an infiltrator of 'player' may capture: an enemy structure, a neutral one (see neutralTakeable), and - for a human player only, never a
     // computer army - an ally's structure (the human takes it over; the ally is not asked)
     bool allyTakeable(int player, const Entity& b) const { return b.isBuilding() && player >= 0 && b.owner >= 0 && b.owner != player && !players[player].isAI && !enemies(player, b.owner); }
     bool spyMayTake(int player, const Entity& b) const {
-        if (b.isBuilding() && (b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return false;
+        if (b.isBuilding() && (b.bt().role == BR_SPIRE || b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return false;
         return enemies(player, b.owner) || neutralTakeable(b) || allyTakeable(player, b);
     }
     // ---- Special Agent Q (sim_agent.cpp)
@@ -724,6 +741,15 @@ public:
     static bool canMend(const Entity& dozer, int buildType);    // civilian dozers mend only the town; the others mend anything
     int civicPeople(const Entity& b) const;   // townsfolk walking about a civilian structure (decoration; 0 for anything else)
     bool cmdMiniNuke(int player, Vec2 pos, bool force = false, Ref from = NOREF);   // fires one ready bunker's small missile at pos (from that bunker if it is ready)
+    bool crownSpent = false;   // first launch claims the only strike across all armies
+    bool cmdCrown(int player, Ref spire, Vec2 at);
+    float crownWait(const Entity& b) const;
+    void crownHit(Entity& e, int owner);
+    void commissionSpire(Entity& b);
+    void updateSpire(Entity& b);
+    void noteFriendlyStrike(int owner, int victim, Vec2 at);
+    void updateQuakes();
+    struct Quake { Vec2 center; float next = 0, radius = 0; int phase = 0; } quake;
     bool cmdNostopme(int player, Ref bunker, Vec2 at);          // Bunker from Hell: its one, uninterceptable warhead (sim_hell.cpp)
     int nostopmeReadyCount(int player, int* totalOut = nullptr) const;
     Ref readyNostopmeBunker(int player, Ref prefer = NOREF) const;

@@ -35,6 +35,11 @@ static const float SEA_ISLE_XW = MAP_W - SEA_ISLE_X;   // the west island's cent
 // The two secret islands (seaIslands[2] north, [3] south): small jungle islands on the main island's north-south axis, each hiding a Sentinel Bunker and a
 // Hydra Silo under the canopy (secret: nobody sees them until a unit of theirs has come close, see Entity.secret)
 static const float SECRET_ISLE_Y = (ISLE_X0 - 4) * 0.5f + 1.0f, SECRET_ISLE_RX = 9.5f, SECRET_ISLE_RY = 7.5f;
+// A basalt island beyond the north-west shipping lanes.  It is kept apart from
+// the four historic islands and has room for a full forward base.
+static constexpr float STORM_ISLE_X = 33.0f, STORM_ISLE_Y = 33.0f;
+static constexpr float STORM_ISLE_RX = 23.0f, STORM_ISLE_RY = 22.0f;
+float stormIslandInland(int x, int y);
 // The canal: ten tiles of water (rows CANAL_Y0..CANAL_Y1) from each coast to the lake; at each mouth it splits round a delta island
 static const int CANAL_Y0 = MAP_H / 2 - 5, CANAL_Y1 = MAP_H / 2 + 4;
 float mainIslandInland(int x, int y);   // tiles inland from the main island's coast (<= 0: the sea)

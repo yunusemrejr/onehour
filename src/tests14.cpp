@@ -129,13 +129,30 @@ static bool interceptTest() {
     Ref laser = placeNear14(0, B_C_ANTINUKE, spot + Vec2(4 * TILE, 0));
     CHECK14(laser.valid(), "could not place an Anti-Nuke Laser");
     run14(12.0f);   // (finished and charged)
+    // The HQ has its own independent interceptor.  Check the aggregate
+    // probability first, then isolate the laser for the per-defense ratio.
+    Entity* headquarters = nullptr;
+    for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && Sim::isHq(e)) { headquarters = &e; break; }
+    Entity* turret = g_sim.get(laser);
+    CHECK14(headquarters && turret, "the HQ or laser is missing");
+    float hqChance = g_sim.antiNukeWarheadShot(*headquarters), laserChance = g_sim.antiNukeWarheadShot(*turret);
+    float combinedDeep = g_sim.antiNukeChance(spot, 1, false, UNUKE_SCALE, true);
+    float combinedSuper = g_sim.antiNukeChance(spot, 1, false, ISLAND_NUKE_SCALE, true, true);
+    float expectedDeep = 1 - (1 - hqChance * UNUKE_INTERCEPT_RESIST) * (1 - laserChance * UNUKE_INTERCEPT_RESIST);
+    float expectedSuper = 1 - (1 - hqChance * ISLAND_NUKE_INTERCEPT_RESIST) * (1 - laserChance * ISLAND_NUKE_INTERCEPT_RESIST);
+    CHECK14(std::abs(combinedDeep - expectedDeep) < 0.001f && std::abs(combinedSuper - expectedSuper) < 0.001f, "HQ and laser interception probabilities do not combine independently");
+    headquarters->constructed = false;
     float deep = g_sim.antiNukeChance(spot, 1, false, UNUKE_SCALE, true);
     float sup = g_sim.antiNukeChance(spot, 1, false, ISLAND_NUKE_SCALE, true, true);
+    headquarters->constructed = true;
     if (getenv("ONEHOUR_DEBUG")) fprintf(stderr, "laser chance: underground %.3f super %.3f\n", deep, sup);
     CHECK14(deep > 0.05f && sup > 0.0f, "the laser does not cover its own base");
-    CHECK14(std::abs(sup * 5.0f - deep) < 0.01f, "a laser's chance against a Super Nuke is not a fifth of its chance against an Underground Nuke");
+    CHECK14(std::abs(sup * 5.0f - deep) < 0.001f, "a laser's chance against a Super Nuke is not a fifth of its chance against an Underground Nuke");
     // a Clanker army's missiles and bunker never engage it
     init14(1);
+    // The Command Center has its own interceptor regardless of faction.
+    // Isolate the missile silo and bunker for this part of the test.
+    for (auto& e : g_sim.ents) if (e.alive && e.owner == 1 && Sim::isHq(e)) e.constructed = false;
     Vec2 k = g_sim.players[1].basePos;
     for (int q = 0; q < 2; q++) placeNear14(1, B_K_POWER, k + Vec2(-6 * TILE, 4 * TILE));
     Ref miss = placeNear14(1, B_K_ANTINUKE, k + Vec2(4 * TILE, 0));
@@ -200,7 +217,10 @@ static bool antennaTest(u64 seed) {
         CHECK14(bt.hp <= 1000, "the Healing Antenna is not fragile");
     }
     CHECK14(g_sim.buildAvailable(0, B_C_HEALANT) && g_sim.buildAvailable(1, B_K_HEALANT), "the Healing Antenna is not in both armies' build menus");
-    Vec2 c = g_sim.players[0].basePos + Vec2(0, 8 * TILE);
+    // Keep the test target away from the Command Center's autonomous guns.
+    Vec2 home = g_sim.players[0].basePos;
+    Vec2 towardCenter = (Vec2(WORLD_W * 0.5f, WORLD_H * 0.5f) - home).norm();
+    Vec2 c = home + towardCenter * (30 * TILE);
     Ref mast = placeNear14(0, B_C_HEALANT, c);
     CHECK14(mast.valid(), "could not place a Healing Antenna");
     // no limit: many more of them still leave it available

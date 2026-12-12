@@ -149,6 +149,7 @@ void Sim::dropEscort(int player, Vec2 from, Vec2 dir, Vec2 pos) {
 void Sim::cmdFindDestroy(int player, bool on) {
     if (player < 0 || player >= numPlayers || players[player].isAI || !players[player].alive) return;
     Player& pl = players[player];
+    pl.nuclearWar = false;
     pl.hunting = on; pl.huntFresh = on;
     if (on) pl.protecting = false;
     for (auto& e : ents) if (e.alive && e.owner == player && e.isUnit()) { e.huntRef = NOREF; e.huntSkip = NOREF; }
@@ -166,7 +167,7 @@ void Sim::updateHunts() {
         std::vector<Prey> prey;
         for (int i = 0; i < (int)ents.size(); i++) {
             const Entity& t = ents[i];
-            if (!t.alive || t.kind == EK_RESOURCE || t.owner < 0 || !enemies(p, t.owner) || t.carrier.valid()) continue;
+            if (!t.alive || t.kind == EK_RESOURCE || t.owner < 0 || t.owner >= numPlayers || !enemies(p, t.owner) || t.carrier.valid()) continue;
             if (invulnerable(t) || t.district >= 0 || (t.isBuilding() && prizeType(t.type))) continue;   // (what the defeat rule does not count as an army either)
             if ((phantomType(t.type) || ghostType(t.type)) && !visibleTo(t, p)) continue;   // (a Phantom Jeep is found only by aircraft and snipers, a Ghost only by a Ghost2 sighting: never by a hunt's sight)
             Prey q; q.idx = i; q.air = t.isAir(); q.naval = t.isUnit() && t.ut().naval;
@@ -198,12 +199,19 @@ void Sim::updateHunts() {
                 if (t.secret) t.discovered |= (u8)(1 << p);
             }
         }
+        // Count existing assignments, then distribute new hunters before issuing
+        // group orders. One isolated scout should not divert an entire force.
+        std::vector<int> assigned(ents.size(), 0);
+        for (int hi : hunters) {
+            const Ref r = ents[hi].huntRef;
+            if (get(r)) ++assigned[r.idx];
+        }
         std::map<int, std::vector<Ref>> moves, attacks;   // (by prey: one order per group, so a crowd shares its path)
         for (int hi : hunters) {
             Entity& h = ents[hi];
             const Ref hr = refOf(h);
             Entity* cur = get(h.huntRef);
-            if (cur && (!enemies(p, cur->owner) || cur->carrier.valid())) cur = nullptr;
+            if (cur && (!enemies(p, cur->owner) || cur->carrier.valid() || invulnerable(*cur))) cur = nullptr;
             if (cur && time - h.huntSince > HUNT_GIVEUP) { h.huntSkip = h.huntRef; cur = nullptr; }
             const bool ours = h.order == O_ATTACK || h.order == O_ATTACKMOVE;
             const bool idle = h.order == O_IDLE || h.order == O_GUARDPOS || h.order == O_GUARDAREA;
@@ -222,20 +230,30 @@ void Sim::updateHunts() {
             int best = -1; float bestD = 1e30f;
             for (const Prey& q : prey) {
                 const Entity& t = ents[q.idx];
-                if (h.huntSkip.valid() && h.huntSkip.idx == q.idx && h.huntSkip.gen == t.gen) continue;
+                // Avoid a failed route once. Never blacklist the final objective forever.
+                if (h.huntSkip.valid() && h.huntSkip.idx == q.idx && h.huntSkip.gen == t.gen) {
+                    h.huntSkip = NOREF;
+                    if (prey.size() > 1) continue;
+                }
                 if (q.air ? (!wp.air || torpedo) : torpedo ? !q.naval : (!wp.ground && w != W_CONVERT)) continue;   // what its gun can hit
                 if (!air && (naval ? (q.sea == 0 || q.sea != hs) : (hl == 0 || q.land != hl))) continue;               // where it can go
-                float d = distSq(h.pos, t.pos);
+                if (h.ut().sniper && (!t.isUnit() || t.ut().kind != UK_INF || t.ut().sniper)) continue;
+                const float capacity = clampf(t.hp / 600.0f, 1.0f, 12.0f);
+                const float load = assigned[q.idx] / capacity;
+                float d = (distSq(h.pos, t.pos) + TILE * TILE) * (1.0f + load * load);
+                if (t.isUnit() && t.weapon() >= 0 && t.engaged.valid()) d *= 0.65f;
                 if (d < bestD) { bestD = d; best = q.idx; }
             }
             if (best < 0) continue;   // nothing left that this one can reach
             Entity& t = ents[best];
+            ++assigned[best];
             h.huntRef = refOf(t); h.huntSince = time;
             if (visibleTo(t, p) && canTarget(h, t, -1)) attacks[best].push_back(hr);
             else moves[best].push_back(hr);
         }
         for (auto& kv : attacks) cmdAttack(kv.second, refOf(ents[kv.first]));
         for (auto& kv : moves) cmdMove(kv.second, ents[kv.first].pos, true);
+        if (pl.nuclearWar) continue;   // one coordinated pass handles all launches below in updateNuclearWarfare
         // the submarines join with their missiles: each one whose missile is ready launches it at the best enemy spot that spares the army
         for (auto& e : ents) {
             if (!e.alive || e.owner != p || !e.isUnit() || !subType(e.type) || time < e.siloTimer || e.nukeSalvo != 0 || e.disabledUntil > time) continue;
@@ -253,7 +271,7 @@ bool Sim::huntNukeSpot(int p, float R, Vec2& out) const {
     std::vector<Vec2> cand;
     int u = 0;
     for (auto& t : ents) {
-        if (!t.alive || t.kind == EK_RESOURCE || t.owner < 0 || !enemies(p, t.owner) || t.carrier.valid() || invulnerable(t) || t.district >= 0) continue;
+        if (!t.alive || t.kind == EK_RESOURCE || t.owner < 0 || t.owner >= numPlayers || !enemies(p, t.owner) || t.carrier.valid() || invulnerable(t) || t.district >= 0) continue;
         if (t.isBuilding() ? !prizeType(t.type) : (visibleTo(t, p) && (u++ % 4) == 0)) cand.push_back(t.pos);
         if (cand.size() >= 240) break;
     }
@@ -263,7 +281,7 @@ bool Sim::huntNukeSpot(int p, float R, Vec2& out) const {
         for (auto& t : ents) {
             if (!t.alive || t.kind == EK_RESOURCE || t.owner < 0 || t.carrier.valid() || distSq(t.pos, c) > R2) continue;
             if (!enemies(p, t.owner)) {   // its own or an ally's
-                if (t.isBuilding() || ++own > HUNT_NUKE_OWN) { spare = false; break; }
+                if (t.owner != p || t.isBuilding() || ++own > HUNT_NUKE_OWN) { spare = false; break; }
                 continue;
             }
             if (t.isUnit() && !visibleTo(t, p)) continue;
@@ -283,7 +301,7 @@ void Sim::cmdProtect(int player, bool on) {
     if (player < 0 || player >= numPlayers || players[player].isAI || !players[player].alive) return;
     Player& pl = players[player];
     pl.protecting = on;
-    if (on) pl.hunting = false;
+    if (on) pl.hunting = pl.nuclearWar = false;
     for (auto& e : ents) if (e.alive && e.owner == player && e.isUnit()) { e.protectJob = 0; if (on) e.huntRef = NOREF; }
     emit(EV_MSG, player, SND_NONE, pl.basePos, on ? "Protect Us: your units guard your bases, workers and structures and scout the approaches" : "Protect Us called off");
 }
@@ -348,7 +366,12 @@ void Sim::updateProtect() {
                 const bool tAir = t.isAir(), tNaval = t.isUnit() && t.ut().naval;
                 if (tAir ? (!wp.air || torpedo) : torpedo ? !tNaval : !wp.ground) continue;
                 if (!air && (naval ? g_map.compAt(tNaval ? t.pos : g_map.nearestWater(t.pos, 6)) != hs : (hl == 0 || g_map.landNear(t.pos, 2) != hl))) continue;
-                float d = distSq(h.pos, t.pos);
+                if (h.ut().sniper && (!t.isUnit() || t.ut().kind != UK_INF || t.ut().sniper)) continue;
+                const float capacity = clampf(t.hp / 600.0f, 1.0f, 12.0f);
+                const auto group = attacks.find(ii);
+                const float load = group == attacks.end() ? 0.0f : float(group->second.size()) / capacity;
+                float d = (distSq(h.pos, t.pos) + TILE * TILE) * (1.0f + load * load);
+                if (t.isUnit() && t.weapon() >= 0 && t.engaged.valid()) d *= 0.65f;
                 if (d < bestD) { bestD = d; best = ii; }
             }
             if (best >= 0) { attacks[best].push_back(hr); h.protectJob = 3; continue; }

@@ -5,7 +5,7 @@ void Sim::cmdNuclearWarfare(int player, bool on) {
     if (player < 0 || player >= numPlayers || !players[player].alive || players[player].isAI) return;
     Player& pl = players[player];
     pl.nuclearWar = on;
-    if (!on) { emit(EV_MSG, player, SND_NONE, pl.basePos, "Nuclear Warfare stood down"); return; }
+    if (!on) { cmdFindDestroy(player, false); emit(EV_MSG, player, SND_NONE, pl.basePos, "Nuclear Warfare stood down"); return; }
     pl.protecting = false; pl.hunting = true; pl.huntFresh = true;
     Vec2 at = pl.basePos;
     for (auto& e : ents) {
@@ -29,41 +29,50 @@ void Sim::updateNuclearWarfare() {
         for (auto& e : ents) {
             if (!e.alive) continue;
             if (e.owner == p) owned.push_back(refOf(e));
-            if (e.owner >= 0 && enemies(p, e.owner) && e.kind != EK_RESOURCE && !invulnerable(e) && e.district < 0 && !(e.isBuilding() && prizeType(e.type))) enemy = true;
+            if (e.owner >= 0 && e.owner < numPlayers && enemies(p, e.owner) && e.kind != EK_RESOURCE && !invulnerable(e) && e.district < 0 && !(e.isBuilding() && prizeType(e.type))) enemy = true;
         }
         if (!enemy) { pl.nuclearWar = false; emit(EV_MSG, p, SND_UNIT_READY, pl.basePos, "Nuclear Warfare: all clear, enemies defeated"); continue; }
         pl.hunting = true; pl.protecting = false;
         if (pl.revealUntil < time + 5.0f && !cmdBunkerScan(p) && !cmdHqScan(p)) cmdScan(p);
         if (pl.money > 12000 && !pl.advTech && !pl.researching) cmdResearch(p);
 
-        // Reuse the hunt's preferred target, then score alternatives with the same
-        // friendly-fire guard. Successful launches reserve their cluster this pass.
-        std::vector<Vec2> used;
-        for (const auto& n : nukes) if (n.owner == p && !n.broken && n.killT < 0) used.push_back(n.pos);
+        // A smaller follow-up must also respect the larger first strike's radius.
+        struct Area { Vec2 pos; float radius; };
+        std::vector<Area> used;
+        for (const auto& n : nukes) if (n.owner == p && !n.broken && n.killT < 0) used.push_back({n.pos, nukeRadius(n)});
+        std::vector<Vec2> candidates;
+        float selectedRadius = 0;
         auto spot = [&](float radius, Vec2& out) {
-            Vec2 bestHunt; bool hasHunt = huntNukeSpot(p, radius, bestHunt);
-            std::vector<Vec2> candidates;
-            if (hasHunt) candidates.push_back(bestHunt);
-            for (const auto& e : ents) if (e.alive && e.owner >= 0 && enemies(p, e.owner) && e.kind != EK_RESOURCE && !e.carrier.valid() && !invulnerable(e) && e.district < 0 && (e.isBuilding() ? !prizeType(e.type) : visibleTo(e, p))) {
+            selectedRadius = radius;
+            if (candidates.empty()) for (const auto& e : ents) if (e.alive && e.owner >= 0 && e.owner < numPlayers && enemies(p, e.owner) && e.kind != EK_RESOURCE && !e.carrier.valid() && !invulnerable(e) && e.district < 0 && (e.isBuilding() ? !prizeType(e.type) : visibleTo(e, p))) {
                 candidates.push_back(e.pos); if (candidates.size() >= 240) break;
             }
             float best = 0;
             for (Vec2 c : candidates) {
                 bool duplicate = false;
-                for (Vec2 old : used) if (dist(c, old) < radius) { duplicate = true; break; }
+                for (const Area& old : used) if (dist(c, old.pos) < std::max(radius, old.radius)) { duplicate = true; break; }
                 if (duplicate) continue;
                 float score = 0; int own = 0; bool safe = true;
-                forEachNear(c, radius, [&](const Entity& e) {
-                    if (!safe || !e.alive || e.owner < 0 || e.kind == EK_RESOURCE || e.carrier.valid() || dist(c, e.pos) > radius) return;
-                    if (!enemies(p, e.owner)) { if (e.isBuilding() || ++own > HUNT_NUKE_OWN) { safe = false; return; } }
+                forEachNear(c, radius + 8 * TILE, [&](const Entity& e) {
+                    if (!safe || !e.alive || e.owner < 0 || e.kind == EK_RESOURCE || e.carrier.valid() || distToEntity(c, e) > radius) return;
+                    if (!enemies(p, e.owner)) { if (e.owner != p || e.isBuilding() || ++own > HUNT_NUKE_OWN) { safe = false; return; } }
                     else if (!invulnerable(e) && e.district < 0 && (!e.isUnit() || visibleTo(e, p))) score += e.isBuilding() ? (e.bt().role == BR_HQ ? 12.0f : 3.0f) : 1.0f;
                 });
                 if (safe && score >= HUNT_NUKE_MIN && score > best) { best = score; out = c; }
             }
             return best > 0;
         };
-        auto reserve = [&](Vec2 at) { used.push_back(at); };
+        auto reserve = [&](Vec2 at) { used.push_back({at, selectedRadius}); };
         Vec2 at;
+        const float crownRadius = NUKE_RADIUS * TILE * std::sqrt(crownScale());
+        // Reserve this area first, even if older buildings precede the Spire.
+        if (pl.crownBuilt && !crownSpent) for (Ref r : owned) {
+            const Entity* e = get(r);
+            if (e && crownWait(*e) == 0 && spot(crownRadius, at) && cmdCrown(p, r, at)) {
+                reserve(at);
+                break;
+            }
+        }
         for (Ref r : owned) {
             Entity* e = get(r); if (!e || !e->alive || e->owner != p) continue;
             if (e->isUnit() && phantomType(e->type) && e->order == O_IDLE && !e->carrier.valid()) {
@@ -80,7 +89,7 @@ void Sim::updateNuclearWarfare() {
             }
             e = get(r); if (!e) continue;
             if (role == BR_BUNKER) {
-                const float hellR = NUKE_RADIUS * TILE * std::sqrt(std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f);
+                const float hellR = crownRadius;
                 if (nostopmeCooldownLeft(*e) == 0 && spot(hellR, at) && cmdNostopme(p, r, at)) reserve(at);
                 if (bunkerRainWait(*e) == 0 && spot((RAIN_NUKE_AREA + NUKE_RADIUS * std::sqrt(RAIN_NUKE_SCALE)) * TILE, at) && cmdBunkerRain(r, at)) reserve(at);
                 if (time >= e->siloTimer && spot(NUKE_RADIUS * TILE * std::sqrt(MINI_NUKE_SCALE), at) && cmdMiniNuke(p, at, false, r)) reserve(at);

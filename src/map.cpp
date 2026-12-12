@@ -105,6 +105,15 @@ static float secretIslandInland(int x, int y) {
     return (1.0f + wob - e) * SECRET_ISLE_RY;
 }
 
+float stormIslandInland(int x, int y) {
+    const float dx = (x + 0.5f - STORM_ISLE_X) / STORM_ISLE_RX;
+    const float dy = (y + 0.5f - STORM_ISLE_Y) / STORM_ISLE_RY;
+    const float distance = std::sqrt(dx * dx + dy * dy);
+    if (distance > 1.35f) return (1.0f - distance) * STORM_ISLE_RX;
+    const float coast = 1.0f + 0.06f * (fbm(x * 0.13f, y * 0.13f, 8301) - 0.5f);
+    return (coast - distance) * STORM_ISLE_RX;
+}
+
 void Map::generate(MapLayout requested) {
     layout = requested >= MAP_LAKESIDE && requested < MAP_LAYOUT_COUNT ? requested : MAP_LAKESIDE;
     const u32 SEED = 1979;
@@ -369,7 +378,7 @@ void Map::generate(MapLayout requested) {
         std::vector<Island> got;
         for (int attempt = 0; attempt < 4000 && got.size() < 12; attempt++) {
             float x = ir.f(14.0f, MAP_W - 14.0f), y = ir.f(14.0f, MAP_H - 14.0f), r = ir.f(1.6f, 3.8f);
-            if (mainIslandInland((int)x, (int)y) > -12.0f || seaIslandInland((int)x, (int)y) > -12.0f || secretIslandInland((int)x, (int)y) > -12.0f) continue;
+            if (mainIslandInland((int)x, (int)y) > -12.0f || seaIslandInland((int)x, (int)y) > -12.0f || secretIslandInland((int)x, (int)y) > -12.0f || stormIslandInland((int)x, (int)y) > -12.0f) continue;
             bool near = false;
             for (auto& o2 : got) if (std::hypot(o2.cx - x, o2.cy - y) < 40.0f) near = true;
             if (near) continue;
@@ -387,7 +396,7 @@ void Map::generate(MapLayout requested) {
         Rng jr(SEED + 4477);
         isletPrizes.clear();
         auto farEnough = [&](float x, float y, float coast, float gap) {
-            if (mainIslandInland((int)x, (int)y) > -coast || seaIslandInland((int)x, (int)y) > -coast || secretIslandInland((int)x, (int)y) > -coast) return false;
+            if (mainIslandInland((int)x, (int)y) > -coast || seaIslandInland((int)x, (int)y) > -coast || secretIslandInland((int)x, (int)y) > -coast || stormIslandInland((int)x, (int)y) > -coast) return false;
             for (auto& o2 : got) if (std::hypot(o2.cx - x, o2.cy - y) < gap + o2.r) return false;
             return true;
         };
@@ -428,6 +437,37 @@ void Map::generate(MapLayout requested) {
         }
         for (auto& g2 : got) seaIslands.push_back({ g2.cx, g2.cy, g2.r, g2.r });
     }
+    // Volcanic island. Keep the interior open for building and break its shore
+    // with basalt ridges; T_DIRT is passable and rendered as dark stone here.
+    // This is painted after the random islets so no accidental palms remain.
+    seaIslands.push_back({STORM_ISLE_X, STORM_ISLE_Y, STORM_ISLE_RX, STORM_ISLE_RY});
+    for (int y = 3; y < 64; ++y) for (int x = 3; x < 65; ++x) {
+        float inland = stormIslandInland(x, y);
+        if (inland < -4.0f) continue;
+        u8& tile = tiles[y * MAP_W + x];
+        if (inland <= 0) tile = T_WATER;
+        else if (inland < 1.5f) tile = T_SAND;
+        else if (inland < 4.3f && fbm(x * 0.21f, y * 0.21f, SEED + 8302) > 0.55f) tile = T_ROCK;
+        else tile = T_DIRT;
+    }
+    // Scattered basalt outcrops are small, independently clearable deposits.
+    // The center and broad corridors remain open for a real forward base.
+    static const int rocks[][2] = {
+        {-14,-8}, {-8,-11}, {-2,-14}, {6,-12}, {13,-8},
+        {-14,-2}, {-10,5}, {-5,9}, {3,11}, {10,7},
+        {15,2}, {-17,4}, {14,11}, {-7,-4}, {8,-4}, {-1,7}
+    };
+    for (const auto& rock : rocks) {
+        float x = STORM_ISLE_X + rock[0], y = STORM_ISLE_Y + rock[1];
+        if (stormIslandInland((int)x, (int)y) > 3.0f)
+            paintDisc(*this, x, y, 1.3f, T_ROCK, [](u8 t) { return t == T_DIRT; });
+    }
+    // Remove small-islet records covered by the storm island; keep the first
+    // four stable because discovery refers to those fixed indices.
+    seaIslands.erase(std::remove_if(seaIslands.begin() + 4, seaIslands.end() - 1,
+        [](const SeaIsland& i) { return stormIslandInland((int)i.cx, (int)i.cy) > -5.0f; }), seaIslands.end() - 1);
+    isletPrizes.erase(std::remove_if(isletPrizes.begin(), isletPrizes.end(),
+        [](const LandmarkSpot& p) { return stormIslandInland(p.tx + 1, p.ty + 1) > -5.0f; }), isletPrizes.end());
     // ground the jungle has taken back: the jungle islands and the secret islands all over, the relic outposts on the main island (filled in below)
     overgrown.assign((size_t)MAP_W * MAP_H, 0);
     for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) if (tiles[y * MAP_W + x] != T_WATER && (seaIslandInland(x, y) > 0 || secretIslandInland(x, y) > 0)) overgrown[(size_t)y * MAP_W + x] = 1;

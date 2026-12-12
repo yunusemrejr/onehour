@@ -128,7 +128,7 @@ void Sim::updateDistricts() {
 // ------------------------------------------------------------ riots
 int Sim::riotersAlive() const {
     int n = 0;
-    for (auto& e : ents) if (e.alive && e.owner == RIOT_PLAYER && e.isUnit()) n++;
+    for (auto& e : ents) if (e.alive && e.owner == RIOT_PLAYER && e.isUnit() && (e.type == U_RIOTER || e.type == U_FIREBOMBER)) n++;
     return n;
 }
 

@@ -877,6 +877,10 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
     const int CW = MAP_W * 4, CH = MAP_H * 4, CELL = TILE / 4;   // coverage cells of 8 px
     const int HW = W / 2, HH = H / 2;                             // height field at half resolution
 
+    // Evaluate the island outline once per tile, not once per terrain pixel.
+    std::vector<u8> stormTile((size_t)MAP_W * MAP_H, 0);
+    for (int ty = 0; ty < 65; ++ty) for (int tx = 0; tx < 65; ++tx)
+        stormTile[(size_t)ty * MAP_W + tx] = stormIslandInland(tx, ty) > 0;
     // ---- class coverage fields
     std::vector<float> mask[K_N];
     for (auto& m : mask) m.assign((size_t)CW * CH, 0.0f);
@@ -976,6 +980,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
         // bushes on open ground
         for (int ty = 2; ty < MAP_H - 2; ty++) for (int tx = 2; tx < MAP_W - 2; tx++) {
             int tl = g_map.tile(tx, ty);
+            if (stormIslandInland(tx, ty) > -1.0f) continue;
             if (tl != T_GRASS && tl != T_GRASS2 && tl != T_DIRT) continue;
             const bool og = g_map.overgrownAt(tx, ty);   // (the jungle's undergrowth is thick)
             if (nz.fbm(tx * 0.21f + 70, ty * 0.21f + 20) < (og ? 0.40f : 0.62f) || r.f() > (og ? 0.75f : 0.42f)) continue;
@@ -1009,7 +1014,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
     phase(0);   // coverage fields, warp, trees, sea distance
     // ================= the plan: every random pass is run once over the whole world, in the order it is painted, without painting
     auto tileAt = [&](float x, float y) { return g_map.tile(clampi(tileOf(x), 0, MAP_W - 1), clampi(tileOf(y), 0, MAP_H - 1)); };
-    auto openGround = [&](float x, float y) { int t = tileAt(x, y); return t == T_GRASS || t == T_GRASS2 || t == T_DIRT || t == T_SAND; };
+    auto openGround = [&](float x, float y) { int t = tileAt(x, y); return stormIslandInland(tileOf(x), tileOf(y)) <= -1.0f && (t == T_GRASS || t == T_GRASS2 || t == T_DIRT || t == T_SAND); };
     struct Lane { Vec2 from, to, ahead; float length, halfWidth; };
     std::vector<Lane> lanes;
     for (const auto& rs : g_map.roads) {
@@ -1073,6 +1078,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
         float x = r.f(4, W - 4.0f), y = r.f(4, H - 4.0f);
         int t = tileAt(x, y);
         if (t != T_DIRT && t != T_SAND) continue;
+        if (stormIslandInland(tileOf(x), tileOf(y)) > -1.0f) continue;
         item(D_PEBBLE, t == T_SAND, x, y, 0, r, (int)y - 6, (int)y + 6);
         drawPebble(nb, r, x, y, t == T_SAND);
     }
@@ -1115,7 +1121,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
     // ---- props (their sprites live until the bake is done: the plan points at them)
     std::vector<Canvas> logs, walls, stones, hulks, pads, pillars, stumps;
     std::vector<Canvas> hay, fence, wildflowers, mossy, camp, crates, driftwood, boats, signs, cattails, rings, bones, wheat;
-    std::vector<Canvas> boulder;
+    std::vector<Canvas> boulder, basalt;
     {
         for (int i = 0; i < 5; i++) logs.push_back(makeProp(0, 16.0f + i * 2, 7100u + i));
         for (int i = 0; i < 5; i++) walls.push_back(makeProp(1, 24.0f + i * 2, 7200u + i));
@@ -1156,7 +1162,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
         int placed = 0;
         for (int i = 0; i < decorCount(13000) && placed < decorCount(280); i++) {
             float x = pr.f(40, W - 40.0f), y = pr.f(40, H - 40.0f);
-            if (!flat(x, y) || !clearOf(x, y, 9, 90)) continue;
+            if (!flat(x, y) || !clearOf(x, y, 9, 90) || stormIslandInland(tileOf(x), tileOf(y)) > -1.0f) continue;
             bool nearTree = false;
             for (int j = -2; j <= 2 && !nearTree; j++) for (int k = -2; k <= 2; k++) if (tileAt(x + k * TILE, y + j * TILE) == T_TREE) { nearTree = true; break; }
             bool nearWater = false;
@@ -1222,7 +1228,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
             return false;
         };
         auto grassAt = [&](float x, float y) { int t = tileAt(x, y); return t == T_GRASS || t == T_GRASS2; };
-        auto apart = [&](float x, float y) { return clearOf(x, y, 7, 70) && !g_map.overgrownAt(tileOf(x), tileOf(y)); };   // clear of the bases and supply piles (and of the jungle: no hay or fences in it)
+        auto apart = [&](float x, float y) { return stormIslandInland(tileOf(x), tileOf(y)) <= -1.0f && clearOf(x, y, 7, 70) && !g_map.overgrownAt(tileOf(x), tileOf(y)); };   // clear of the bases and supply piles (and of the jungle: no hay or fences in it)
         // hay and wheat lie in meadow drifts, flowers in their own drifts, the rest by what they stand on
         scatter(decorCount(9000), decorCount(90), 44, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apart(x, y) && nz.v(x * 0.008f + 61, y * 0.008f + 44) > 0.5f; },
                 [&](float x, float y) { put(hay[mr.range(0, 3)], x, y); });
@@ -1251,6 +1257,29 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
         scatter(decorCount(16000), decorCount(30), 110, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apart(x, y) && nz.v(x * 0.006f + 12, y * 0.006f + 71) > 0.55f; },
                 [&](float x, float y) { put(wheat[mr.range(0, 2)], x, y); });
 
+        // Clustered, fractured basalt columns. Keep the yard and approaches
+        // clear, and anchor the tallest silhouettes on actual impassable rock.
+        Rng igneous(8191);
+        for (int variant = 0; variant < 6; ++variant) {
+            m3d::Model m;
+            const float tilt = igneous.f(-22, 22), spin = igneous.f(0, 6.28f);
+            const float relief = .55f + .13f * variant;
+            for (int i = 0; i < 7 + variant; ++i) {
+                float a = spin + 2.4f*i, r = std::sqrt(float(i))*4.3f;
+                float height = relief * (igneous.f(15, 27) - .8f*r);
+                float width = igneous.f(3.7f, 5.4f);
+                Color stone = shade(rgb(105, 113, 126), igneous.f(.68f, 1.24f));
+                m.taper(r*std::cos(a), r*std::sin(a), 0, width, width, height,
+                        width*.75f, width*.83f, stone).m(m3d::MATTE).t(m3d::T_NOISE, 3, rgb(55, 62, 74))
+                        .bev(1.3f).rz(igneous.f(0, 90)).ry(tilt + igneous.f(-10, 10));
+            }
+            basalt.push_back(modelSprite(m, 21 + variant * 3));
+        }
+        for (int y = 5; y < 62; ++y) for (int x = 5; x < 62; ++x) {
+            if (g_map.tile(x,y) != T_ROCK || stormIslandInland(x,y) <= 0) continue;
+            if (g_map.tile(x-1,y) == T_ROCK && g_map.tile(x,y-1) == T_ROCK) continue;
+            put(basalt[igneous.range(0,5)], (x+.5f)*TILE, (y+.5f)*TILE);
+        }
         // ---- boulders: scattered where open ground meets rock, plus a few strays
         for (int i = 0; i < 6; i++) boulder.push_back(makeBoulder(5.0f + i * 1.6f, 900u + i));
         for (int i = 0; i < decorCount(2300); i++) {
@@ -1468,6 +1497,20 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
                         float vr = col.r / 255.0f, vg = col.g / 255.0f, vb = col.b / 255.0f;
                         gradeRGB(vr, vg, vb);
                         col = f3((int)clampf(vr * 255.0f, 0, 255), (int)clampf(vg * 255.0f, 0, 255), (int)clampf(vb * 255.0f, 0, 255));
+                    }
+                    // Basalt, ash and wet slate across the storm island.  Keep
+                    // the water's colour so the shoreline remains legible.
+                    if (stormTile[(size_t)ty * MAP_W + tx] && wWater < 0.5f) {
+                        float gray = (col.r * 0.30f + col.g * 0.45f + col.b * 0.25f) * 0.72f;
+                        // Broken basalt slabs. The seams follow warped cell
+                        // boundaries rather than a visible square tile grid.
+                        const float grain = nz.v(x * .067f, y * .067f);
+                        const float wx = x + 22 * nz.v(x * .019f, y * .019f) + grain * 4;
+                        const float wy = y + 27 * nz.v(x * .017f + 31, y * .017f + 17);
+                        const float fault = nz.v(wx * .017f, wy * .012f);
+                        const float seam = clampf(1 - std::fabs(fault - .48f) * 26, 0, 1);
+                        gray *= .83f + .34f * fault - .29f * seam + .12f * grain;
+                        col = f3(gray * 0.95f, gray * 0.99f, gray * 1.06f);
                     }
                     Color o{ (u8)clampf(col.r, 0, 255), (u8)clampf(col.g, 0, 255), (u8)clampf(col.b, 0, 255), 255 };
                     row[x] = Canvas::pack(o);

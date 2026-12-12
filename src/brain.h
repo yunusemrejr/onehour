@@ -8,7 +8,7 @@
 
 static const int WAVE_F = 5;
 static const int UNIT_F = 4;
-static constexpr int BRAIN_FILE_VERSION = 25;
+static constexpr int BRAIN_FILE_VERSION = 26;
 // Strategic doctrines an AI commander can open a game with. Which one it picks is a multi-armed bandit learned from match results.
 static const int DOCTRINES = 5;
 enum Doctrine { DOC_BALANCED = 0, DOC_RUSH, DOC_TURTLE, DOC_AIR, DOC_BOOM };

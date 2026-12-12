@@ -501,6 +501,8 @@ bool strikeJetTest(u64 seed) {
 // ---------------------------------------------------------------------------------------------------------------- anti-nuke defences
 // Fires warheads at the same spot over and over (the defences reload between trials) and counts how many were shot down
 static int trialsShotDown(Vec2 gz, int trials, float scale, int* fragmentsOut) {
+    // Thousands of simulated seconds should not destroy the fixtures in an earthquake.
+    g_sim.quake.next = INFINITY;
     int down = 0, frag = 0;
     for (int k = 0; k < trials; k++) {
         for (auto& e : g_sim.ents) if (e.alive && e.isBuilding() && e.bt().role == BR_ANTINUKE) e.siloTimer = 0;

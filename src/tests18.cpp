@@ -47,15 +47,19 @@ static bool hardeningTest18(u64 seed) {
     run18(0.3f);
     CHECK18(g_sim.get(br), "two warheads at once destroyed a bunker");
     float f = frac18(br);
-    if (f < 0.45f || f > 0.65f) { fprintf(stderr, "bunkertest: after two direct hits the bunker has %.2f of its health (want about 0.56)\n", f); return fail18("two warheads did not take about a fifth each"); }
-    CHECK18(g_sim.get(br)->hatch <= 0, "two direct hits left the hatch standing");
-    {   // bunkers are fragile now: a handful of warheads landing together destroys one
+    CHECK18(std::fabs(f - (1 - 2 * BUNKER_NUKE_SHARE)) < .001f, "wrong health after two direct hits");
+    CHECK18(std::fabs(g_sim.get(br)->hatch / g_sim.get(br)->hatchMax - (1 - 2 * BUNKER_NUKE_HATCH)) < .001f, "wrong hatch wear");
+    g_sim.nukes.push_back({from, at, 1, Sim::NUKE_FLIGHT - 0.05f});
+    run18(.3f);
+    CHECK18(g_sim.get(br) && g_sim.get(br)->hatch <= 0, "third direct hit did not destroy the hatch");
+    f = frac18(br);
+    {
         Ref b2 = bunkerAt18(0, g_sim.players[0].basePos + Vec2(-14.0f * TILE, 8.0f * TILE));
         run18(0.2f);
         Vec2 at2 = g_sim.get(b2)->pos;
-        for (int k = 0; k < 6; k++) g_sim.nukes.push_back({from, at2, 1, Sim::NUKE_FLIGHT - 0.05f});
+        for (int k = 0; k < (int)std::ceil(1 / BUNKER_NUKE_SHARE); k++) g_sim.nukes.push_back({from, at2, 1, Sim::NUKE_FLIGHT - 0.05f});
         run18(0.3f);
-        CHECK18(!g_sim.get(b2), "six warheads at once did not destroy a bunker");
+        CHECK18(!g_sim.get(b2), "a full barrage did not destroy a bunker");
     }
     // left alone it mends itself slowly, and the blown hatch is refitted
     run18(std::max(BUNKER_REGEN_DELAY, BUNKER_HATCH_REFIT) + 10.0f);

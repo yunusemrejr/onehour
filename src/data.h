@@ -92,6 +92,8 @@ enum UnitTypeId {
     U_C_PHANTOM, U_K_PHANTOM,       // the Phantom Jeep: one per army at a time (factory + tech structure), hand-driven, seen only by aircraft and snipers (see PHANTOM_*)
     U_C_GHOSTSUB, U_K_GHOSTSUB, U_C_GHOSTJET, U_K_GHOSTJET, U_C_GHOST2, U_K_GHOST2,
     U_C_AGENT, U_K_AGENT,           // Special Agent Q: trained by a Command Center, no limit, nearly impossible to notice (see AGENT_* and Sim::agentNotice)
+    U_C_HAIMASU, U_K_HAIMASU,
+    U_C_DIVER, U_K_DIVER,
     U_COUNT
 };
 
@@ -117,6 +119,7 @@ enum BuildRole { BR_HQ = 0, BR_POWER, BR_SUPPLY, BR_BARRACKS, BR_FACTORY, BR_AIR
                  BR_RELICPAD,    // Relic Airstrip: a VTOL hangar that builds the Thunderhawk gunship
                  BR_RELICSILO,   // Relic Hydra Silo: an old missile silo whose warhead splits into several over the target (RELIC_SILO_*)
                  BR_BRIDGE,      // a bridge over the canal: nobody's, broken by fire and raised again by any dozer (see BRIDGE_*)
+                 BR_SPIRE, BR_STORM_CORE,
                  BR_NONE };      // (no structure builds it: the Hotline Strike fighters)
 
 enum BuildTypeId {
@@ -145,6 +148,8 @@ enum BuildTypeId {
     B_N_LIGHTHOUSE,               // Lighthouse: sees far out over land and sea
     B_N_DEPOT,                    // Field Depot: mends the holder's units round it
     B_C_HELLBUNKER, B_K_HELLBUNKER,   // Bunkers from Hell (see hellBunker)
+    B_C_SPIRE, B_K_SPIRE,
+    B_STORM_CORE,
     B_COUNT
 };
 
@@ -275,13 +280,14 @@ inline bool strongholdRole(BuildRole r) { return r == BR_STRONGHOLD; }
 // A prize landmark: a stronghold with a reward for whoever holds it. Unlike the old castles it changes hands: an enemy's infantry may walk into one
 // that stands empty and take it, so a prize has to be kept garrisoned.
 inline bool prizeType(int t) { return t == B_N_DERRICK || t == B_N_LIGHTHOUSE || t == B_N_DEPOT; }
+inline bool haimasuType(int t) { return t == U_C_HAIMASU || t == U_K_HAIMASU; }
 inline bool hellBunker(int t) { return t == B_C_HELLBUNKER || t == B_K_HELLBUNKER; }   // the Bunker from Hell (both armies build the same one)
 static const int DERRICK_PAY = 110;            // $ an Oil Derrick pays its holder every DERRICK_PERIOD seconds
 static const float DERRICK_PERIOD = 10.0f;
 static const float DEPOT_RADIUS = 7.0f;        // tiles round a Field Depot in which its holder's (and allies') units are mended
 static const float DEPOT_HEAL = 0.02f;         // fraction of full health a unit there gets back each second (never less than 6 points)
 inline bool wallRole(BuildRole r) { return r == BR_WALL || r == BR_FWALL; }   // 1x1 segments meant to be chained into a line (no gap rules)
-inline bool neutralRole(BuildRole r) { return r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_BRIDGE; }   // placed by the map generator: never raised by a dozer, never sold
+inline bool neutralRole(BuildRole r) { return r == BR_STORM_CORE || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_BRIDGE; }   // placed by the map generator: never raised by a dozer, never sold
 inline bool invulnerableRole(BuildRole r) { return r == BR_FWALL; }   // nothing damages them and nobody takes them: they only burn (see Entity.heat) (the island launchers can be destroyed now)
 inline bool civilianRole(BuildRole r) { return r == BR_CIVIC || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_FWALL || r == BR_WAYMAKER || r == BR_BRIDGE; }   // no Rugged / Hyper / roof-gun upgrades
 inline bool noArmyUpgrades(const BuildType& b) { return civilianRole(b.role) || b.relic; }   // (and the relic structures: their own plating, not the army's)
@@ -900,7 +906,8 @@ inline bool phantomType(int t) { return t == U_C_PHANTOM || t == U_K_PHANTOM; }
 // shoots through an army unseen, and a crowd of them is a tide nobody can count. Once noticed it is visible for AGENT_LINGER s and a soldier like
 // any other (AGENT_HP, evade). It leaps walls, swims, captures structures (never a Command Center, a tech structure, a wall or a Bunker from Hell:
 // those it can only shoot and blow up), captures ships, plants explosives, and carries a silenced rifle and a heavy machine gun in one.
-inline bool agentType(int t) { return t == U_C_AGENT || t == U_K_AGENT; }
+inline bool diverType(int t) { return t == U_C_DIVER || t == U_K_DIVER; }
+inline bool agentType(int t) { return t == U_C_AGENT || t == U_K_AGENT || diverType(t); }
 static const int   W_AGENT = 87, W_AGENT_RIFLE = 88, W_AGENT_HMG = 89;   // W_AGENT is what it looks for targets with; Sim::agentWeapon picks the shot the target needs
 static const float AGENT_NOTICE_RATE = 0.075f;    // chance per second that the sharpest detector (a sniper's scope) finds an agent standing right beside it ...
 static const float AGENT_RANGE_SHARE = 0.60f;     // ... a detector's reach against an agent is this share of its usual one ...
@@ -924,3 +931,9 @@ static const float AGENT_TNT_FUSE = 5.0f;         // s from planting to the blas
 static const float AGENT_TNT_DAMAGE = 1800.0f;    // flat damage of a charge, plus ...
 static const float AGENT_TNT_SHARE = 0.04f;       // ... this share of the structure's maximum health
 static const float AGENT_TNT_REVEAL = 1.0f;       // s the planting shows it to the structure's army
+
+
+static constexpr float CROWN_CHARGE = 15 * 60.0f;
+static constexpr int CROWN_HOUSES = 20;
+static constexpr int W_HAIMASU = 90;
+inline float crownScale() { return std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f; }

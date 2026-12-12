@@ -128,6 +128,15 @@ void shell(Ico& I, float x) {
 void buildIcon(int id, Ico& I) {
     I.frame(0, 0, 1);
     switch (id) {
+    case ICO_CROWN:
+        I.poly({{-19,9},{-15,-11},{-7,-3},{-6,9}}, STEEL, 0.5f);
+        I.poly({{-8,9},{0,-19},{8,9}}, STEEL, 0.5f);
+        I.poly({{6,9},{7,-3},{15,-11},{19,9}}, STEEL, 0.5f);
+        I.box(0, 12, 19, 4, 1.5f, BRASS, 0.45f);
+        I.circle(0, 1, 7, SLATE, 0.4f);
+        trefoil(I, 0, 1, 5.2f, 1.6f, GOLD);
+        I.circle(0, 1, 1.2f, GOLD);
+        break;
     case ICO_NUKE:
         I.circle(0, 0, 20, RED, 0.45f);
         trefoil(I, 0, 0, 16, 4.5f, ORANGE);

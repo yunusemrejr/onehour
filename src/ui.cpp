@@ -28,7 +28,7 @@ enum { BK_BUILD = 1, BK_TRAIN, BK_SELL, BK_RALLY, BK_POWER, BK_ATTACKMOVE, BK_ST
        BK_PLANT,        // the Phantom Jeep: Plant TNT on an enemy structure
        BK_GHOSTSTRIKE,  // the Ghosts: both warheads on one spot
        BK_NOSTOPME,    // a Bunker from Hell: its uninterceptable warhead
-       BK_HQMODE, BK_HQTRIDENT, BK_HQSALVO, BK_HQSCAN, BK_HQPAGE };
+       BK_HQMODE, BK_HQTRIDENT, BK_HQSALVO, BK_HQSCAN, BK_HQPAGE, BK_CROWN };
 
 static const char* kindHotkey(int kind, int id, bool hqRecruit = false) {
     switch (kind) {
@@ -71,7 +71,7 @@ static const char* kindHotkey(int kind, int id, bool hqRecruit = false) {
     case BK_NUCLEARWAR: return "Z";
     case BK_PLANT: return "T";
     case BK_GHOSTSTRIKE: return "K";
-    case BK_NOSTOPME: return "N";
+    case BK_CROWN: case BK_NOSTOPME: return "N";
     case BK_HQMODE: return "M";
     case BK_HQTRIDENT: return "K";
     case BK_HQSALVO: return "B";
@@ -106,6 +106,7 @@ static int buttonIcon(int kind, int id, const char* label, Faction f) {
     case BK_RELICNUKE: return ICO_RAINNUKE;
     case BK_SUBNUKE: return ICO_NUKE;
     case BK_GHOSTSTRIKE: return ICO_NUKE;
+    case BK_CROWN: return ICO_CROWN;
     case BK_NOSTOPME: return ICO_DEEPNUKE;
     case BK_HQMODE: return id ? ICO_CANCEL : ICO_PROTECT;
     case BK_HQTRIDENT: return ICO_RAINNUKE;
@@ -162,7 +163,7 @@ static std::string armyName(int p) {
 
 // HUD layout: minimap left, command grid anchored right, the info panel takes whatever is between
 static const int MINIMAP_X = 8, MINIMAP_SIZE = 116, BTN_W = 156, BTN_H = 28, BTN_GAP = 3;   // (wide enough for an icon and "Anti-Radiation Truck")
-static const int BTN_MAX = 20, BTN_H_COMPACT = 22, BTN_H_DENSE = 19;   // up to six rows of three; past four rows (12 buttons) every button shrinks to fit, past five (15) a little more;
+static const int BTN_MAX = 24, BTN_H_COMPACT = 22, BTN_H_DENSE = 19;   // up to six rows of three; past four rows (12 buttons) every button shrinks to fit, past five (15) a little more;
                                                                        // past six rows (18) the grid becomes five compact rows of four narrower buttons
 static const int INFO_X = 134;
 static inline int MINIMAP_Y_() { return SCREEN_H - HUD_H + 8; }
@@ -344,6 +345,7 @@ void Game::processEvents() {
 }
 
 void Game::cleanSelection() {
+    if (crownSpire.valid() && (g_sim.crownSpent || !g_sim.get(crownSpire))) cancelModes();
     selection.erase(std::remove_if(selection.begin(), selection.end(), [&](Ref r) { Entity* e = g_sim.get(r); return !e || e->owner != g_sim.humanPlayer || e->carrier.valid(); }), selection.end());
     for (auto& g : groups) g.erase(std::remove_if(g.begin(), g.end(), [&](Ref r) { return !g_sim.get(r); }), g.end());
 }
@@ -658,11 +660,17 @@ void Game::buildButtons() {
         }
         return;
     }
-    // five rows do not fit at full height, and six (a dozer's 18 structures: the Bastion Wall, the Waymaker and the Command structure are the sixth row)
-    // only fit as dense buttons with a 2 px gap: the bar is 124 px tall. (Six compact rows ran off the bottom of the screen and hid that last row.)
-    if ((int)buttons.size() > 18) {   // a dozer's 19 structures (the Healing Antenna joined them): four columns in the same width, five compact rows
-        const int w4 = (3 * BTN_W - BTN_GAP) / 4;
-        for (size_t i = 0; i < buttons.size(); i++) { buttons[i].x = GRID_X + (int)(i % 4) * (w4 + BTN_GAP); buttons[i].w = w4; buttons[i].y = GRID_Y + (int)(i / 4) * (BTN_H_COMPACT + BTN_GAP); buttons[i].h = BTN_H_COMPACT; }
+    // Leave space for both the Command Center and the relic page at the end.
+    if (buttons.size() > 18) {
+        const int width = (3 * BTN_W - BTN_GAP) / 4;
+        const int height = buttons.size() > 20 ? BTN_H_DENSE : BTN_H_COMPACT;
+        const int gap = buttons.size() > 20 ? 2 : BTN_GAP;
+        for (int i = 0; i < int(buttons.size()); ++i) {
+            Button& b = buttons[i];
+            b.x = GRID_X + (i % 4) * (width + BTN_GAP);
+            b.y = GRID_Y + (i / 4) * (height + gap);
+            b.w = width; b.h = height;
+        }
     }
     else if ((int)buttons.size() > 15) for (size_t i = 0; i < buttons.size(); i++) { buttons[i].y = GRID_Y + (int)(i / 3) * (BTN_H_DENSE + 2); buttons[i].h = BTN_H_DENSE; }
     else if ((int)buttons.size() > 12) for (size_t i = 0; i < buttons.size(); i++) { buttons[i].y = GRID_Y + (int)(i / 3) * (BTN_H_COMPACT + BTN_GAP); buttons[i].h = BTN_H_COMPACT; }
@@ -875,7 +883,7 @@ void Game::buildButtonsRaw() {
             add(BK_BUNKERSCAN, 0, g_sim.bunkerScansReady(g_sim.humanPlayer) > 0, "Satellite Scan", tip);
             if (hellBunker(b->type)) {
                 int total = 0, ready = g_sim.nostopmeReadyCount(g_sim.humanPlayer, &total);
-                snprintf(tip, sizeof tip, "nostopme  [N]  One warhead with both Ghost warheads' strength (%d tile blast), landing %.1f s after launch. Nothing can shoot it down. An enemy Bunker from Hell in the blast cuts it to a fifth. Once every %d s (%d of %d ready)", (int)(NUKE_RADIUS * std::sqrt(std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f))), HELL_NOSTOPME_FLIGHT, (int)HELL_NOSTOPME_COOLDOWN, ready, total);
+                snprintf(tip, sizeof tip, "nostopme  [N]  A %d tile blast after %.1f s. An enemy Bunker from Hell in the circle reduces the damage by 35%%. Once every %d s (%d of %d ready)", (int)(NUKE_RADIUS * std::sqrt(crownScale())), HELL_NOSTOPME_FLIGHT, (int)HELL_NOSTOPME_COOLDOWN, ready, total);
                 add(BK_NOSTOPME, 0, ready > 0, "nostopme", tip);
             }
             for (int u = 0; u < BU_COUNT; u++) {   // this bunker's own upgrades (none of them carries over to another bunker); fitted ones leave the bar
@@ -919,6 +927,15 @@ void Game::buildButtonsRaw() {
                     add(BK_BUNKERALL, 1, true, "Cancel Queued Upgrades", tip);
                 }
             }
+            return;
+        }
+        if (role == BR_STORM_CORE) return;
+        if (role == BR_SPIRE) {
+            const float wait = g_sim.crownWait(*b);
+            add(BK_CROWN, 0, wait == 0, "Crown strike", wait < 0 ?
+                "Crown strike spent. The satellite and Haimasu line remain active." :
+                "Crown strike [N]   One launch shared by all armies. Hits allies too. Command Centers and J-bunkers lose 90% health. Permanent fallout.");
+            add(BK_RALLY, 0, true, "Rally", "Set the destination for new Haimasus.");
             return;
         }
         if (hq || role == BR_BARRACKS || role == BR_FACTORY || role == BR_AIRFIELD || role == BR_SUPPLY || role == BR_NAVAL || role == BR_RELICFOUNDRY || role == BR_RELICPAD) add(BK_RALLY, 0, true, "Rally", role == BR_NAVAL ? "Set the point ships sail to (right-click the lake while the yard is selected)" : "Set rally point (right-click ground while selected)");
@@ -1067,6 +1084,7 @@ bool Game::launchNuke(Vec2 at) {
         addMessage("Ghost Strike launched", rgb(255, 120, 90));
         return true;
     }
+    if (crownSpire.valid()) return g_sim.cmdCrown(g_sim.humanPlayer, crownSpire, at);
     if (nostopmeBunker.valid()) {
         if (!g_sim.cmdNostopme(g_sim.humanPlayer, g_sim.readyNostopmeBunker(g_sim.humanPlayer, nostopmeBunker), at)) return false;
         addMessage("nostopme launched", rgb(255, 120, 90));
@@ -1093,7 +1111,7 @@ bool Game::launchNuke(Vec2 at) {
 
 void Game::cancelModes() {
     hqTargetSource = NOREF; hqSalvoMode = false;
-    placingType = -1; attackMoveMode = false; forceMode = false; forceLatch = false; powerMode = false; nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeRelic = false; nukeSub = false; nukeGhost = false; bomberMode = false; dropMode = false; strikeMode = false; fleetMode = false; heliMode = false; aidMode = false; rallyMode = false; areaMode = false; areaDrag = false; dropoffMode = false; plantMode = false; bulkDrag = false; paraBunker = NOREF; tankBunker = NOREF; rainBunker = NOREF; nostopmeBunker = NOREF;
+    placingType = -1; attackMoveMode = false; forceMode = false; forceLatch = false; powerMode = false; nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeRelic = false; nukeSub = false; nukeGhost = false; bomberMode = false; dropMode = false; strikeMode = false; fleetMode = false; heliMode = false; aidMode = false; rallyMode = false; areaMode = false; areaDrag = false; dropoffMode = false; plantMode = false; bulkDrag = false; paraBunker = NOREF; tankBunker = NOREF; rainBunker = NOREF; nostopmeBunker = NOREF; crownSpire = NOREF;
 }
 
 void Game::clickButton(const Button& b) {
@@ -1126,6 +1144,14 @@ void Game::cmdSelection(int kind, int id) {
     case BK_RELICNUKE: if (g_sim.relicNukesReady(g_sim.humanPlayer) > 0) { cancelModes(); nukeMode = true; nukeRelic = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_SUBNUKE: if (g_sim.subNukesReady(g_sim.humanPlayer) > 0) { cancelModes(); nukeMode = true; nukeSub = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
     case BK_GHOSTSTRIKE: if (ghostStrikeWait() == 0) { cancelModes(); nukeMode = true; nukeGhost = true; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break;
+    case BK_CROWN: {
+        Entity* spire = selectedBuilding();
+        if (spire && g_sim.crownWait(*spire) == 0) {
+            cancelModes(); nukeMode = true; crownSpire = g_sim.refOf(*spire);
+            g_audio.play(SND_CLICK, Vec2(), true);
+        }
+        break;
+    }
     case BK_NOSTOPME: { Entity* b = selectedBuilding(); Ref r = g_sim.readyNostopmeBunker(g_sim.humanPlayer, b ? g_sim.refOf(*b) : NOREF); if (r.valid()) { cancelModes(); nukeMode = true; nostopmeBunker = r; g_audio.play(SND_CLICK, Vec2(), true); } else g_audio.play(SND_CANT, Vec2(), true); break; }
     case BK_DIVE: g_sim.cmdDive(selection, id == 0); g_audio.play(SND_ORDER, Vec2(), true); break;
     case BK_HQMODE: case BK_HQPAGE: case BK_HQSCAN: case BK_HQTRIDENT: case BK_HQSALVO: {
@@ -1376,7 +1402,7 @@ void Game::gameEvent(const SDL_Event& e) {
                 if (areaMode) applyArea(wp, AREA_DEFAULT_R);
                 else if (attackMoveMode && !selection.empty()) { g_sim.cmdMove(selection, wp, true); attackMoveMode = false; }
                 else if (powerMode) { if (g_sim.cmdPower(g_sim.humanPlayer, wp, forceFireKey())) { powerMode = false; forceLatch = false; } }
-                else if (nukeMode) { if (launchNuke(wp)) { Ref next = nostopmeBunker.valid() ? g_sim.readyNostopmeBunker(g_sim.humanPlayer, NOREF) : rainBunker.valid() ? g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, NOREF) : NOREF; if (next.valid()) { if (nostopmeBunker.valid()) nostopmeBunker = next; else rainBunker = next; } else { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } } }
+                else if (nukeMode) { if (launchNuke(wp)) { Ref next = nostopmeBunker.valid() ? g_sim.readyNostopmeBunker(g_sim.humanPlayer, NOREF) : rainBunker.valid() ? g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, NOREF) : NOREF; if (next.valid()) { if (nostopmeBunker.valid()) nostopmeBunker = next; else rainBunker = next; } else { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; crownSpire = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } } }
                 else if (dropoffMode) { for (auto r : selection) { Entity* o = g_sim.get(r); if (o && !o->passengers.empty()) g_sim.cmdUnload(r, true, wp); } dropoffMode = false; }
                 else if (dropMode) { if (tankBunker.valid() ? g_sim.cmdTankDrop(g_sim.readyBunker(g_sim.humanPlayer, BU_TANKS, tankBunker), wp) : paraBunker.valid() ? g_sim.cmdBunkerPara(g_sim.readyBunker(g_sim.humanPlayer, BU_PARA, paraBunker), wp) : g_sim.cmdParadrop(g_sim.humanPlayer, wp)) { dropMode = false; paraBunker = NOREF; tankBunker = NOREF; } else g_audio.play(SND_CANT, Vec2(), true); }
                 else if (strikeMode) { if (g_sim.cmdPhoneStrike(g_sim.humanPlayer, wp)) strikeMode = false; else g_audio.play(SND_CANT, Vec2(), true); }
@@ -1409,7 +1435,7 @@ void Game::gameEvent(const SDL_Event& e) {
                 return;
             }
             if (powerMode) { if (g_sim.cmdPower(g_sim.humanPlayer, w, forceFireKey())) { powerMode = false; forceLatch = false; } else g_audio.play(SND_CANT, Vec2(), true); return; }
-            if (nukeMode) { if (launchNuke(w)) { Ref next = nostopmeBunker.valid() ? g_sim.readyNostopmeBunker(g_sim.humanPlayer, NOREF) : rainBunker.valid() ? g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, NOREF) : NOREF; if (next.valid()) { if (nostopmeBunker.valid()) nostopmeBunker = next; else rainBunker = next; } else { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } } else g_audio.play(SND_CANT, Vec2(), true); return; }
+            if (nukeMode) { if (launchNuke(w)) { Ref next = nostopmeBunker.valid() ? g_sim.readyNostopmeBunker(g_sim.humanPlayer, NOREF) : rainBunker.valid() ? g_sim.readyBunker(g_sim.humanPlayer, BU_RAIN, NOREF) : NOREF; if (next.valid()) { if (nostopmeBunker.valid()) nostopmeBunker = next; else rainBunker = next; } else { nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeGhost = false; nostopmeBunker = NOREF; crownSpire = NOREF; rainBunker = NOREF; bomberMode = false; forceLatch = false; } } else g_audio.play(SND_CANT, Vec2(), true); return; }
             if (dropMode) { if (tankBunker.valid() ? g_sim.cmdTankDrop(g_sim.readyBunker(g_sim.humanPlayer, BU_TANKS, tankBunker), w) : paraBunker.valid() ? g_sim.cmdBunkerPara(g_sim.readyBunker(g_sim.humanPlayer, BU_PARA, paraBunker), w) : g_sim.cmdParadrop(g_sim.humanPlayer, w)) { dropMode = false; paraBunker = NOREF; tankBunker = NOREF; } else g_audio.play(SND_CANT, Vec2(), true); return; }
             if (strikeMode) { if (g_sim.cmdPhoneStrike(g_sim.humanPlayer, w)) strikeMode = false; else g_audio.play(SND_CANT, Vec2(), true); return; }
             if (fleetMode) { if (g_sim.cmdFleetCall(g_sim.humanPlayer, w)) fleetMode = false; else g_audio.play(SND_CANT, Vec2(), true); return; }
@@ -1485,6 +1511,9 @@ void Game::render() {
 void Game::drawShroud() {
     Gfx& g = g_gfx;
     if (g_sim.revealed(g_sim.humanPlayer)) {
+        // The permanent uplink has no expiry. Keep the sweep and final
+        // ten-second warning frame exclusive to temporary satellite passes.
+        if (g_sim.players[g_sim.humanPlayer].crownBuilt) return;
         // scan running: no shroud and no tint over the picture (it is lit as if by day, see ambientTint), only a thin sweep line, and a
         // blinking frame for the last ten seconds
         Color ac = hudAccent(g_sim.players[g_sim.humanPlayer].faction);
@@ -1745,6 +1774,12 @@ void Game::drawBuildingAnim(const Entity& e, Vec2 p, bool disabled) {
     bool powered = !(g_sim.players[e.owner < 0 ? 0 : e.owner].lowPower() && bt.power < 0);
     float pulse = powered ? 0.55f + 0.45f * std::sin(t * 3.0f) : 0.12f;
     switch (bt.role) {
+    case BR_SPIRE: {
+        // A tracking dish on the citadel's central mast. The existing dish prop turns with the scan.
+        float angle = disabled || paused ? 0.0f : std::sin(t * .32f) * .32f;
+        g.draw(g.prop[0], p.x, p.y - 46, angle, 1.85f,
+               cy ? rgb(255, 255, 255) : rgb(235, 205, 148));
+        break; }
     case BR_POWER:
         if (cy) { g.glowAdd(p.x - 22, p.y + 7, 20, Color{110, 232, 255, (u8)(60 + 100 * pulse)}); g.glowAdd(p.x + 22, p.y + 7, 20, Color{110, 232, 255, (u8)(60 + 100 * (1 - pulse))}); }
         else { g.glowAdd(p.x + 28, p.y + 2, 9, Color{255, 120, 40, (u8)(40 + 50 * pulse)}); g.glowAdd(p.x + 39, p.y + 2, 9, Color{255, 120, 40, (u8)(40 + 50 * (1 - pulse))}); }
@@ -2143,7 +2178,7 @@ void Game::drawEntity(Entity& e) {
     Color mod = disabled ? rgb(120, 140, 170) : rgb(255, 255, 255);
     if (air || fallK > 0) { Color t = postLightTint(); mod = rgb(mod.r * t.r / 255, mod.g * t.g / 255, mod.b * t.b / 255); }   // (aircraft are drawn after the world's light pass: they take the hour's light themselves)
     const bool ghostSub = ghostSubType(e.type), highJet = ghostJetType(e.type);
-    const u8 ghost = (u8)((ghostSub || highJet ? 220 : Sim::stealthOf(e) ? 150 : 255) * clampf(e.fade, 0, 1));
+    const u8 ghost = (u8)((ghostSub || highJet || haimasuType(e.type) ? 220 : Sim::stealthOf(e) ? 150 : 255) * clampf(e.fade, 0, 1));
     // a submarine: how far up it is (1 surfaced .. 0 dived); its own side sees a shadow under the water while it is down, the enemy nothing at all
     const bool isSub = subType(e.type) || ghostSub;
     float subUp = ghostSub ? 0.0f : 1.0f;
@@ -2153,7 +2188,7 @@ void Game::drawEntity(Entity& e) {
         else if (e.subState == 3) subUp = 1.0f - clampf((e.subT - g_sim.time) / SUB_SURFACE_TIME, 0, 1);
     }
     const bool deckJet = e.type == U_C_CARRIERJET || e.type == U_K_CARRIERJET;
-    const float usc = deckJet ? CARRIER_JET_DECK_SCALE + (1.0f - CARRIER_JET_DECK_SCALE) * clampf(alt, 0, 1) : highJet ? 0.86f : 1.0f;
+    const float usc = deckJet ? CARRIER_JET_DECK_SCALE + (1.0f - CARRIER_JET_DECK_SCALE) * clampf(alt, 0, 1) : highJet ? 0.86f : haimasuType(e.type) ? 1.16f : 1.0f;
     const float airLift = air ? airDrawLift(e) : 0.0f;
     if (air) {
         // The Ghost jet is much higher than other aircraft; its shadow is thrown farther to the south-east.
@@ -2332,7 +2367,7 @@ void Game::drawEntity(Entity& e) {
         // the barrel kicks back for a moment after every shot
         float rec = 0;
         if (ut.weapon >= 0 && !paused) { const Weapon& w = WEAPONS[ut.weapon]; float since = w.cooldown - e.cooldown; if (w.cooldown > 0.6f && since >= 0 && since < 0.15f) rec = 1.0f - since / 0.15f; }
-        g.draw(tur, p.x - std::cos(e.turret) * 3.2f * rec, p.y - std::sin(e.turret) * 3.2f * rec, e.turret, 1, mod);
+        g.draw(tur, p.x - std::cos(e.turret) * 3.2f * rec, p.y - std::sin(e.turret) * 3.2f * rec, e.turret, usc, mod);
     }
     if (fallK <= 0 && !air && ut.kind == UK_VEH) { drawDozerBeacon(e, p); drawPhantomMark(e, p); }   // (beacons and the Phantom's markers sit on top of the hull)
     if (fallK > 0) {   // parachute: shroud lines up to the canopy, which opens just after the drop and collapses as the unit touches down
@@ -2379,7 +2414,7 @@ void Game::drawEntity(Entity& e) {
     }
     if (e.cargo > 0) { float bx = p.x - std::cos(e.angle) * 2, by = p.y - std::sin(e.angle) * 2; g.fillCircle(bx, by, 3.2f, rgb(240, 205, 90)); g.fillCircle(bx - 0.8f, by - 0.8f, 1.4f, rgb(255, 240, 170)); }
     drawEscorts(e, p);
-    if (e.owner == RIOT_PLAYER) {   // the crowd: the petrol bombs' rags burn, and now and then somebody shouts
+    if (e.owner == RIOT_PLAYER && (e.type == U_RIOTER || e.type == U_FIREBOMBER)) {   // the crowd: the petrol bombs' rags burn, and now and then somebody shouts
         u32 h = e.gen * 2654435761u;
         if (e.type == U_FIREBOMBER) {
             float fl = 0.6f + 0.4f * std::sin(wallTime * 17.0f + (h % 50)) * std::sin(wallTime * 7.3f + (h % 13));
@@ -2660,7 +2695,8 @@ void Game::renderWorld() {
         Vec2 m = Vec2(mouseX, mouseY);
         float pulse = 0.6f + 0.4f * std::sin(wallTime * 8.0f);
         float nr = NUKE_RADIUS * TILE * (nukeMini ? std::sqrt(MINI_NUKE_SCALE) : (nukeIsland ? std::sqrt(ISLAND_NUKE_SCALE) : (nukeSub ? std::sqrt(SUB_NUKE_SCALE) : (nukeDeep ? std::sqrt(UNUKE_SCALE) : 1.0f))));
-        const bool silverAim = nukeDeep || nukeSub;
+        if (crownSpire.valid() || nostopmeBunker.valid()) nr = NUKE_RADIUS * TILE * std::sqrt(crownScale());
+        const bool silverAim = nukeDeep || nukeSub || crownSpire.valid();
         g.discFill(m.x, m.y, nr, silverAim ? rgb(200, 206, 216, (int)(30 * pulse)) : rgb(255, 60, 40, (int)(34 * pulse)));
         g.circle(m.x, m.y, nr, silverAim ? rgb(214, 218, 226) : rgb(255, 90, 60), 64);
         g.circle(m.x, m.y, nr * 0.35f, rgb(255, 200, 90), 32);
@@ -2927,6 +2963,10 @@ void Game::renderWorld() {
         g.text(tx, mouseY - 18, rb, rgb(255, 100, 70));
         g.text(tx, mouseY - 6, rb2, rgb(255, 214, 140));
     }
+    else if (nukeMode && crownSpire.valid()) {
+        g.text(clampi(mouseX + 12, 6, SCREEN_W - 288), std::max(34, mouseY - 4),
+               "CROWN  One launch. Permanent fallout.", rgb(255, 196, 98));
+    }
     else if (nukeMode && (nukeGhost || nostopmeBunker.valid())) {
         g.text(mouseX + 12, mouseY - 4, nukeGhost ? "GHOST STRIKE (HITS EVERYONE IN THE CIRCLE, YOU TOO)" : "nostopme (HITS EVERYONE IN THE CIRCLE, YOU TOO)", rgb(255, 100, 70));
         if (!nukeGhost) g.text(mouseX + 12, mouseY + 8, "Nothing can shoot it down", rgb(255, 214, 140));
@@ -2968,10 +3008,24 @@ void Game::renderWorld() {
             bool foe = g_sim.enemies(g_sim.humanPlayer, h->owner);
             char buf[128];
             if (h->district >= 0) { const District& D = g_sim.districts[h->district]; snprintf(buf, sizeof buf, "%s, %s (%s%s)", nm, D.name, h->owner < 0 ? "neutral: an infiltrator takes the whole " : foe ? "enemy-held " : "ally-held ", h->owner < 0 ? (D.city ? "city" : "town") : (D.city ? "city" : "town")); }
+            else if (Sim::isStormCore(*h) && h->owner < 0) {
+                // Keep the command post clear. Selection already explains the objective.
+                buf[0] = 0;
+                if (std::find(selection.begin(), selection.end(), g_sim.refOf(*h)) == selection.end()) {
+                    const char* hint = "Storm Island   Capture with a spy";
+                    const int w = g.textW(hint);
+                    const Vec2 at = h->pos - cam;
+                    const int x = clampi(int(at.x) - w/2, 7, SCREEN_W-w-7);
+                    const int y = int(at.y) < 115 ? int(at.y) + 65 : int(at.y) - 95;
+                    g.fill(x-5, y-4, w+10, 16, rgb(18, 30, 44, 225));
+                    g.text(x, y, hint, hudText());
+                }
+            }
+            else if (h->owner == RIOT_PLAYER && h->type != U_RIOTER && h->type != U_FIREBOMBER) snprintf(buf, sizeof buf, "%s (Storm Island patrol)", nm);
             else if (h->owner < 0) snprintf(buf, sizeof buf, "%s (neutral civilian%s)", nm, h->isBuilding() && h->bt().role == BR_STRONGHOLD ? ": send infantry to garrison it" : "");
             else if (h->owner == RIOT_PLAYER) snprintf(buf, sizeof buf, "%s (rioting civilians: they fight every army)", nm);
             else snprintf(buf, sizeof buf, "%s (%s%s)", nm, foe ? "" : "ally, ", FACTION_NAME[g_sim.players[h->owner].faction]);
-            g.text(mouseX + 12, mouseY - 4, buf, foe ? rgb(255, 150, 140) : (h->owner < 0 ? rgb(228, 220, 190) : rgb(150, 235, 165)));
+            if (buf[0]) g.text(mouseX + 12, mouseY - 4, buf, foe ? rgb(255, 150, 140) : (h->owner < 0 ? rgb(228, 220, 190) : rgb(150, 235, 165)));
         } else if (h && h->kind == EK_RESOURCE) { char buf[40]; snprintf(buf, sizeof buf, "Supplies: $%d", h->amount); g.text(mouseX + 12, mouseY - 4, buf, rgb(240, 220, 150)); }
     }
     SDL_RenderSetClipRect(g.ren, nullptr);
@@ -3035,6 +3089,22 @@ void Game::drawMinimap(int x, int y, int size) {
         g.fill(bx, by, s, s, c);
     }
     drawSonarMinimap(x, y, size);
+    // Clip warning circles at the chart edge, especially on island strikes.
+    SDL_Rect oldClip{}, chartArea{x, y, size, size};
+    const bool clipped = SDL_RenderIsClipEnabled(g.ren);
+    SDL_RenderGetClipRect(g.ren, &oldClip);
+    SDL_RenderSetClipRect(g.ren, &chartArea);
+    auto hazard = [&](Vec2 pos, float radius, Color c) {
+        g.circle(x + pos.x / TILE * sc, y + pos.y / TILE * sc, radius / TILE * sc, c, large ? 64 : 28);
+    };
+    for (const auto& zone : g_sim.fallouts)
+        if (zone.permanent) hazard(zone.pos, zone.r, rgb(255, 183, 94));
+    const auto& quake = g_sim.quake;
+    if (quake.phase && g_sim.explored(g_sim.humanPlayer, tileOf(quake.center.x), tileOf(quake.center.y)))
+        hazard(quake.center, quake.radius, rgb(255, 110, 79));
+    if (crownSpire.valid() && nukeMode && mouseY < VIEW_H)
+        hazard(screenToWorld(mouseX, mouseY), NUKE_RADIUS * TILE * std::sqrt(crownScale()), rgb(255, 244, 185));
+    SDL_RenderSetClipRect(g.ren, clipped ? &oldClip : nullptr);
     if (hasBookmark) {
         int bx = x + int(bookmark.x / WORLD_W * size), by = y + int(bookmark.y / WORLD_H * size);
         g.circle(bx, by, large ? 9 : 4, rgb(255, 217, 83), 4);
@@ -3149,17 +3219,30 @@ void Game::renderHud() {
                 const UnitType& ut = e->ut();
                 if (ut.nukeBomb) snprintf(buf, sizeof buf, "Nuclear Bomb x1: an Underground Nuke's damage in a compact fireball (tail cannon vs air)"), g.text(INFO_X + 86, hy + 58, buf, hudDim());
                 else if (ut.bomber) { const Weapon& bw = WEAPONS[ut.faction == F_CYBER ? W_BOMB_CYBER : W_BOMB_CLANKER]; snprintf(buf, sizeof buf, "%s x%d  dmg %d  blast %.1f  (guns vs air)", bw.name, BOMB_STICK, (int)bw.dmg, bw.splash); g.text(INFO_X + 86, hy + 58, buf, hudDim()); }
+                else if (haimasuType(e->type)) {
+                    const Weapon& w = WEAPONS[ut.weapon];
+                    snprintf(buf, sizeof buf, "20x jeep   DMG %d   Range %.1f   AA", (int)w.dmg, w.range);
+                    g.text(INFO_X + 86, hy + 60, buf, hudDim());
+                }
                 else if (ut.weapon >= 0) { const Weapon& w = WEAPONS[ut.weapon]; snprintf(buf, sizeof buf, "%s  dmg %d  range %.1f%s%s", w.name, (int)w.dmg, w.range, w.air ? "  AA" : "", w.ground ? "" : "  air only"); g.text(INFO_X + 86, hy + 58, buf, hudDim()); }
                 if (ut.role == UR_HARVESTER) { snprintf(buf, sizeof buf, "Cargo $%d / %d", e->cargo, SUPPLY_PER_TRIP); g.text(INFO_X + 86, hy + 58, buf, hudDim()); }
                 if (ut.ammo > 0) { snprintf(buf, sizeof buf, "Ammo %d / %d", e->ammo, ut.ammo); g.text(INFO_X + 86, hy + 70, buf, hudDim()); }
                 if (ut.role == UR_DECON) {
                     int zones = 0;
-                    for (auto& f : g_sim.fallouts) if (dist(e->pos, f.pos) <= f.r + RADTRUCK_RADIUS * TILE) zones++;
-                    if (zones) snprintf(buf, sizeof buf, "Decontamination field %d tiles: scrubbing %d fallout zone%s (the truck is taking damage)", (int)RADTRUCK_RADIUS, zones, zones == 1 ? "" : "s");
+                    bool permanent = false;
+                    for (const auto& f : g_sim.fallouts) if (dist(e->pos, f.pos) <= f.r + RADTRUCK_RADIUS * TILE) {
+                        if (f.permanent) permanent = true;
+                        else ++zones;
+                    }
+                    if (permanent) snprintf(buf, sizeof buf, "Crown fallout persists. Field shields units.");
+                    else if (zones) snprintf(buf, sizeof buf, "Decontamination field %d tiles: scrubbing %d fallout zone%s (the truck is taking damage)", (int)RADTRUCK_RADIUS, zones, zones == 1 ? "" : "s");
                     else snprintf(buf, sizeof buf, "Decontamination field %d tiles: drive into the fallout to scrub it, pull out before the truck melts", (int)RADTRUCK_RADIUS);
                     g.text(INFO_X + 86, hy + 70, buf, zones ? rgb(150, 240, 180) : hudDim());
                 }
-                if (ut.cargoCap > 0) { snprintf(buf, sizeof buf, "Cargo %d / %d places   %d aboard   (right-click it with units selected to load)", g_sim.cargoUsed(*e), ut.cargoCap, (int)e->passengers.size()); g.text(INFO_X + 86, hy + 70, buf, rgb(240, 205, 90)); }
+                if (haimasuType(e->type)) {
+                    snprintf(buf, sizeof buf, "Seats %d/%d    Right-click to board", g_sim.cargoUsed(*e), ut.cargoCap);
+                    g.text(INFO_X + 86, hy + 76, buf, rgb(240, 205, 90));
+                } else if (ut.cargoCap > 0) { snprintf(buf, sizeof buf, "Cargo %d/%d   %d aboard   Right-click to board", g_sim.cargoUsed(*e), ut.cargoCap, (int)e->passengers.size()); g.text(INFO_X + 86, hy + 70, buf, rgb(240, 205, 90)); }
                 if (e->type == U_C_CARRIER || e->type == U_K_CARRIER) {   // the wing: ready on deck, rearming, in the air, and a replacement on its way
                     int ready = 0, rearm = 0, up = 0; Ref cr = g_sim.refOf(*e);
                     for (float t : e->deck) (t <= g_sim.time ? ready : rearm)++;
@@ -3188,13 +3271,17 @@ void Game::renderHud() {
                     if (e->rank > 0) { const size_t n = strlen(buf); snprintf(buf + n, sizeof buf - n, ",  %s", e->rank == 2 ? "ELITE" : "VETERAN"); }
                     g.text(INFO_X + 86, hy + 70, buf, rgb(255, 160, 120));
                 }
-                if (e->rank > 0 && !phantomType(e->type)) { snprintf(buf, sizeof buf, "%s: %d kills (+%d%% damage)", e->rank == 2 ? "ELITE" : "VETERAN", (int)e->kills, 20 * e->rank); g.text(INFO_X + 86, hy + 70, buf, e->rank == 2 ? rgb(255, 224, 110) : rgb(200, 236, 255)); }
+                if (e->rank > 0 && !phantomType(e->type) && !ut.cargoCap) { snprintf(buf, sizeof buf, "%s: %d kills (+%d%% damage)", e->rank == 2 ? "ELITE" : "VETERAN", (int)e->kills, 20 * e->rank); g.text(INFO_X + 86, hy + 70, buf, e->rank == 2 ? rgb(255, 224, 110) : rgb(200, 236, 255)); }
                 else if (ut.kind == UK_INF && ut.weapon >= 0 && !chosenType(e->type)) { snprintf(buf, sizeof buf, "Kills %d (veteran at %d, elite at %d)", (int)e->kills, VET_KILLS, ELITE_KILLS); g.text(INFO_X + 86, hy + 70, buf, hudDim()); }
                 // (the Phantom's longer line takes a row of its own under its state: the right-hand slot would run under the command buttons)
-                if (ut.stealth) g.text(INFO_X + 86 + (ut.stealth == ST_PHANTOM ? 0 : 190), ut.stealth == ST_PHANTOM ? hy + 110 : hy + 36, ut.stealth == ST_DRONE ? "STEALTH: only enemy drones see it" : (ut.stealth == ST_CHOSEN ? "STEALTH: helicopters & snipers only" : (ut.stealth == ST_PHANTOM ? "STEALTH: only aircraft & snipers see it" : "STEALTH: only enemy spy drones see it")), ut.stealth == ST_CHOSEN ? rgb(226, 206, 255) : (ut.stealth == ST_PHANTOM ? rgb(190, 214, 255) : rgb(150, 220, 255)));
-                g.text(INFO_X + 86, hy + 84, ut.desc, hudDim());
+                if (ut.stealth) g.text(INFO_X + 86 + (ut.stealth == ST_PHANTOM ? 0 : 153), ut.stealth == ST_PHANTOM ? hy + 110 : hy + 36, ut.stealth == ST_DRONE ? "STEALTH / drones" : (ut.stealth == ST_CHOSEN ? "STEALTH / heli + sniper" : (ut.stealth == ST_PHANTOM ? "STEALTH: only aircraft & snipers see it" : "STEALTH / spy drones")), ut.stealth == ST_CHOSEN ? rgb(226, 206, 255) : (ut.stealth == ST_PHANTOM ? rgb(190, 214, 255) : rgb(150, 220, 255)));
+                if (!haimasuType(e->type)) g.text(INFO_X + 86, hy + 84, ut.desc, hudDim());
                 const char* st = (e->zoneR > 0 && (e->order == O_GUARDAREA || e->postOrder == O_GUARDAREA)) ? (e->order == O_ATTACK ? "Defending assigned area" : "Guarding assigned area") : (e->zoneR > 0 && (e->order == O_HARVEST || e->order == O_RETURN)) ? (e->order == O_RETURN ? "Returning (assigned area)" : "Gathering in assigned area") : e->order == O_IDLE ? "Idle" : e->order == O_MOVE ? "Moving" : e->order == O_ATTACKMOVE ? "Attack-moving" : e->order == O_ATTACK ? "Attacking" : e->order == O_HARVEST ? "Gathering" : e->order == O_RETURN ? "Returning" : e->order == O_BUILD ? "Constructing" : e->order == O_REARM ? "Rearming" : "Guarding";
-                g.text(INFO_X + 86, hy + 98, st, accent);
+                if (ut.cargoCap && e->rank > 0) {
+                    snprintf(buf, sizeof buf, "%s   %s   %d kills", st, e->rank == 2 ? "Elite" : "Veteran", e->kills);
+                    st = buf;
+                }
+                g.text(INFO_X + 86, hy + (haimasuType(e->type) ? 92 : 98), st, accent);
                 if (subType(e->type) && e->owner == g_sim.humanPlayer) {   // a submarine: under or up, and its missile
                     const bool hunting = e->order == O_ATTACK || e->subHunt, running = e->order == O_MOVE && g_sim.time < e->subEvadeAt;
                     const char* ss = e->subState == 2 ? (hunting ? "DIVED, closing in: it surfaces in torpedo range" : running ? "DIVED, running for safer sea" : "DIVED: nothing can see or hurt it [D] surface")
@@ -3208,7 +3295,7 @@ void Game::renderHud() {
                     g.text(INFO_X + 86, hy + 110, buf, e->subState == 2 ? rgb(150, 220, 255) : rgb(240, 205, 90));
                 } else if (int dn = g_sim.droneCount(*e)) {   // protector drones: how many are ready to fire
                     int rdy = 0; for (int i = 0; i < dn; i++) if (e->droneAt[i] <= g_sim.time) rdy++;
-                    snprintf(buf, sizeof buf, ut.naval ? (g_sim.hasUpgrade(e->owner, UPG_DRONES) ? "Drone swarm %d / %d ready: they stop rockets and shells and sting aircraft" : "Drone swarm %d / %d: they sting aircraft (Guard Drones: they stop shells too)") : "Guard drones %d / %d ready: they shoot down rockets and shells aimed at it", rdy, dn); g.text(INFO_X + 86, hy + 110, buf, rgb(150, 220, 255));
+                    snprintf(buf, sizeof buf, ut.naval ? (g_sim.hasUpgrade(e->owner, UPG_DRONES) ? "Drone swarm %d / %d ready: they stop rockets and shells and sting aircraft" : "Drone swarm %d / %d: they sting aircraft (Guard Drones: they stop shells too)") : "Guard drones %d/%d ready vs rockets and shells", rdy, dn); g.text(INFO_X + 86, hy + 110, buf, rgb(150, 220, 255));
                 }
             } else if (e->district >= 0) {   // a block of a town round the lake: the town as a whole is what matters
                 const District& D = g_sim.districts[e->district];
@@ -3229,6 +3316,18 @@ void Game::renderHud() {
                 g.text(INFO_X + 86, hy + 96, l4, !pays && D.owner >= 0 ? rgb(255, 180, 120) : hudDim());
             } else {
                 const BuildType& bt = e->bt();
+                if (bt.role == BR_SPIRE && e->constructed) {
+                    snprintf(buf, sizeof buf, "Satellite online    $%d / %ds",
+                             CROWN_HOUSES * int(CIVICS[CV_HOUSE].income * pl.econMul()), int(CIVIC_INTERVAL));
+                    g.text(INFO_X + 86, hy + 58, buf, accent);
+                    if (e->queue.empty()) {
+                        g.text(INFO_X + 86, hy + 72, "Keep another building or surrender.", hudDim());
+                        g.text(INFO_X + 86, hy + 85, g_sim.crownSpent ? "Crown strike spent for this match." :
+                               "One shared strike. Permanent fallout.", hudDim());
+                    }
+                }
+                if (bt.role == BR_STORM_CORE)
+                    g.text(INFO_X + 86, hy + 58, g_sim.stormCaptured ? "Patrol production ended" : "Send a spy to capture and end patrols.", accent);
                 if (bt.power != 0) { snprintf(buf, sizeof buf, "Power %+d", bt.power); g.text(INFO_X + 86, hy + 58, buf, hudDim()); }
                 if (bt.role == BR_BUNKER && e->constructed) {
                     snprintf(buf, sizeof buf, "Garrison %d / %d soldiers   Dozers %d / %d", g_sim.garrisonInfantry(*e), BUNKER_INF_CAP, g_sim.garrisonDozers(*e), BUNKER_DOZER_CAP); g.text(INFO_X + 86, hy + 58, buf, rgb(240, 205, 90));
@@ -3264,7 +3363,7 @@ void Game::renderHud() {
                     if (!fit.empty()) { fit = "Fitted: " + fit; g.text(INFO_X + 86, hy + 108, fit.c_str(), accent); }
                     else { snprintf(buf, sizeof buf, "Income $%d / %ds   no upgrades fitted yet", (int)(BUNKER_INCOME * pl.econMul()), (int)BUNKER_INCOME_INTERVAL); g.text(INFO_X + 86, hy + 108, buf, rgb(240, 220, 130)); }
                 }
-                if (e->owner >= 0 && e->constructed && bt.role != BR_BUNKER) {   // structure upgrades of its army (a bunker's line shows its garrison)
+                if (e->owner >= 0 && e->constructed && bt.role != BR_BUNKER && bt.role != BR_SPIRE && bt.role != BR_STORM_CORE) {   // structure upgrades of its army (a bunker's line shows its garrison)
                     const Player& op = g_sim.players[e->owner];
                     std::string ups;
                     for (int u = 0; u < UPG_COUNT; u++) if (op.upg[u]) { if (!ups.empty()) ups += "  "; ups += UPGRADES[op.faction][u].name; }
@@ -3288,7 +3387,7 @@ void Game::renderHud() {
                     int ships = 0; for (auto& u : g_sim.ents) if (u.alive && u.isUnit() && u.owner == g_sim.humanPlayer && u.ut().naval) ships++;
                     snprintf(buf, sizeof buf, "%d ship%s afloat   (right-click the lake to set where new ships sail)", ships, ships == 1 ? "" : "s"); g.text(INFO_X + 86, hy + 84, buf, hudDim());
                 }
-                if (bt.role != BR_BUNKER && bt.role != BR_ANTINUKE) {   // the description, word-wrapped to the room there is (two lines unless the row below is taken)
+                if (bt.role != BR_BUNKER && bt.role != BR_ANTINUKE && bt.role != BR_SPIRE && bt.role != BR_STORM_CORE) {   // the description, word-wrapped to the room there is (two lines unless the row below is taken)
                     int maxW = (e->queue.empty() ? INFO_W - 96 : (INFO_W - 96) / 2);
                     std::vector<std::string> dl = wrapTip(g, bt.desc, maxW);
                     if (bt.role == BR_HQ) { const std::string d = bt.desc; dl = { d.substr(0, d.find('.') + 1) }; }   // one line: its first sentence, whole
@@ -3317,7 +3416,8 @@ void Game::renderHud() {
                         for (int u = 0; u < UPG_COUNT; u++) if (pl.upgBusy[u]) { char t[64]; snprintf(t, sizeof t, "%s%s %d%%", ups.empty() ? "Upgrading: " : "  ", UPGRADES[pl.faction][u].name, (int)(pl.upgProgress[u] * 100)); ups += t; }
                         if (!ups.empty() && !g_sim.revealed(g_sim.humanPlayer)) g.text(INFO_X + 86, hy + 98, ups.c_str(), accent);
                     }
-                    if (g_sim.revealed(g_sim.humanPlayer)) { snprintf(buf, sizeof buf, "%s: %ds left", SCANS[pl.faction].name, (int)std::ceil(pl.revealUntil - g_sim.time)); g.text(INFO_X + 86, hy + 98, buf, accent); }
+                    if (pl.crownBuilt) g.text(INFO_X + 86, hy + 98, "Crown satellite online", accent);
+                    else if (g_sim.revealed(g_sim.humanPlayer)) { snprintf(buf, sizeof buf, "%s: %ds left", SCANS[pl.faction].name, (int)std::ceil(pl.revealUntil - g_sim.time)); g.text(INFO_X + 86, hy + 98, buf, accent); }
                 }
                 if (!e->queue.empty()) {
                     int count = int(e->queue.size()), hoverQueue = queueAt(mouseX, mouseY, count);
@@ -3470,6 +3570,10 @@ void Game::renderHud() {
         Color bc = b.enabled ? (hover ? shade(base, 1.5f) : shade(base, 1.15f)) : shade(base, 0.7f);
         g.fill(b.x, b.y, b.w, b.h, bc);
         if (hover) g.box(b.x, b.y, b.w, b.h, b.enabled ? accent : hudDim());
+        if (b.kind == BK_CROWN && b.enabled) {
+            g.fill(b.x, b.y, b.w, b.h, hover ? rgb(142, 88, 31) : rgb(105, 64, 24));
+            g.box(b.x, b.y, b.w, b.h, rgb(255, 208, 116));
+        }
         if (b.h == 56) {
             iconDraw(g, buttonIcon(b.kind,b.id,b.label,pl.faction),b.x+25,b.y+28,34,b.enabled);
             g.text(b.x+49,b.y+21,b.label,hudText(),2,false);
@@ -3521,6 +3625,12 @@ void Game::renderHud() {
             if (pl.upg[b.id]) g.text(tx, b.y + sy, "DONE", accent);
             else if (pl.upgBusy[b.id]) { snprintf(buf, sizeof buf, "%d%%", (int)(pr * 100)); g.text(tx, b.y + sy, buf, accent); g.fill(bx, b.y + sy + 3, (int)((b.x + b.w - 16 - bx) * clampf(pr, 0, 1)), 3, accent); }
             else { snprintf(buf, sizeof buf, "$%d", ug.cost); g.text(tx, b.y + sy, buf, pl.money >= ug.cost ? rgb(240, 220, 130) : rgb(255, 120, 100)); }
+        }
+        if (b.kind == BK_CROWN && production) {
+            const int left = int(std::ceil(g_sim.crownWait(*production)));
+            if (left > 0) snprintf(buf, sizeof buf, "%d:%02d", left / 60, left % 60);
+            else snprintf(buf, sizeof buf, "%s", left == 0 ? "READY   1 LAUNCH" : "SPENT");
+            g.text(tx, b.y + sy, buf, left == 0 ? rgb(255, 225, 156) : hudDim());
         }
         if (b.kind == BK_GHOSTSTRIKE || b.kind == BK_NOSTOPME) {   // the two Ghost-side warheads: mm:ss while they reload, READY when armed
             Entity* hb = b.kind == BK_NOSTOPME ? selectedBuilding() : nullptr;
@@ -3722,6 +3832,19 @@ void Game::drawNukes() {
         if (frameDt > 0 && fxRng.f() < 30.0f * frameDt)
             emitP(w.x - d.x * 12, w.y - d.y * 12, fxRng.f(-4, 4), fxRng.f(-4, 4), fxRng.f(0.8f, 1.5f), 2.5f, 9.0f, rgb(230, 226, 220, 170), PK_SMOKE, (u8)fxRng.range(0, 3), 0, 0.5f, fxRng.f(0, 6), 0.2f);
     }
+    const auto& quake = g_sim.quake;
+    if (quake.phase && g_sim.explored(g_sim.humanPlayer, tileOf(quake.center.x), tileOf(quake.center.y))) {
+        Vec2 epicenter = worldToScreen(quake.center);
+        g.dashedCircle(epicenter.x, epicenter.y, quake.radius, rgb(246, 179, 104), wallTime * 8);
+        if (dist(epicenter, Vec2(SCREEN_W / 2, VIEW_H / 2)) < quake.radius + VIEW_H * 0.5f) {
+            char msg[40];
+            snprintf(msg, sizeof msg, "%s in %ds", quake.phase == 1 ? "Earthquake" : "Aftershock",
+                     std::max(0, int(std::ceil(quake.next - g_sim.time))));
+            int width = g.textW(msg, 2);
+            g.fill((SCREEN_W - width) / 2 - 8, 39, width + 16, 24, rgb(39, 29, 25, 225));
+            g.text((SCREEN_W - width) / 2, 43, msg, rgb(255, 208, 135), 2);
+        }
+    }
     for (auto& n : g_sim.nukes) {
         float k = clampf(n.t / Sim::flightOf(n), 0, 1);
         Vec2 tgt = worldToScreen(n.pos);
@@ -3729,7 +3852,7 @@ void Game::drawNukes() {
         float pulse = 0.5f + 0.5f * std::sin(wallTime * (n.super ? 16.0f : 9.0f));
         float nr = Sim::nukeRadius(n);
         const bool hell = n.nostopme;
-        const bool sv = n.deep;   // an Underground Nuke: everything about it is silver
+        const bool sv = n.deep || n.crown;   // an Underground Nuke: everything about it is silver
         const bool su = n.super;  // an island Super Nuke: magenta-white, and the whole of its huge circle flashes
         const bool hy = n.hydra;  // one of a Hydra's warheads: the relic silos' green-white
         g.discFill(tgt.x, tgt.y, nr, su ? rgb(255, 70, 190, (int)(16 + 26 * pulse)) : sv ? rgb(196, 202, 212, (int)(18 + 22 * pulse)) : hy ? rgb(90, 255, 150, (int)(18 + 24 * pulse)) : rgb(255, 60, 40, (int)(20 + 26 * pulse)));
@@ -3742,7 +3865,7 @@ void Game::drawNukes() {
             char warn[64]; snprintf(warn, sizeof warn, "INSIDE THE SUPER NUKE'S BLAST  %ds", (int)std::ceil(Sim::flightOf(n) - n.t));
             g.text((int)(SCREEN_W * 0.5f - g.textW(warn, 2) * 0.5f), 34, warn, rgb(255, 214, 240), 2);
         }
-        char buf[48]; snprintf(buf, sizeof buf, "%s %ds", n.broken ? "SHOT DOWN: PIECES" : (su ? "SUPER NUKE" : sv ? "UNDERGROUND NUKE" : hy ? "HYDRA" : n.rain ? "RAIN NUKE" : (n.scale < 1.0f ? "MINI NUKE" : "NUKE")), (int)std::ceil(Sim::flightOf(n) - std::max(0.0f, n.t)));
+        char buf[48]; snprintf(buf, sizeof buf, "%s %ds", n.broken ? "SHOT DOWN: PIECES" : n.crown ? "CROWN STRIKE" : (su ? "SUPER NUKE" : sv ? "UNDERGROUND NUKE" : hy ? "HYDRA" : n.rain ? "RAIN NUKE" : (n.scale < 1.0f ? "MINI NUKE" : "NUKE")), (int)std::ceil(Sim::flightOf(n) - std::max(0.0f, n.t)));
         g.text((int)(tgt.x - g.textW(buf) / 2), (int)(tgt.y - 6), buf, n.broken ? rgb(255, 214, 140) : rgb(255, 230, 200));
         if (hell && k > 0.9f) { float flash = (k - 0.9f) * 10.0f; g.discFill(tgt.x, tgt.y, nr * flash, rgb(255, 45, 20, (int)(60 * flash))); g.addBloom(tgt.x, tgt.y, nr * flash, rgb(255, 90, 25), (u8)(160 * flash)); }
         if (n.broken) continue;   // (the missile is gone: its pieces are drawn with the anti-nuke shots)

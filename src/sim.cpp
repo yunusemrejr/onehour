@@ -15,8 +15,9 @@ void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const in
     cellBeg.clear(); cellEnd.clear(); gridIdx.clear(); gridOwners.clear(); gridUsed.clear();
     for (int p = 0; p < MAX_PLAYERS; p++) { exFull[p].clear(); exChecked[p].clear(); }   // (the explored map starts over: so do its full blocks)
     ents.reserve(1024);
-    time = 0; tick = 0; gameOver = false; winnerTeam = -1;
+    time = 0; tick = 0; crownSpent = false; gameOver = false; winnerTeam = -1;
     signal = {};
+    quake = {}; quake.next = 240 + float(seed % 121);
     rng = Rng(seed);
     resetFire(seed);
     for (auto& pair : ghosts) pair = {};
@@ -52,6 +53,7 @@ void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const in
     }
     for (auto& s : g_map.supplies) spawnResource(s.tx, s.ty, s.amount);
     spawnMapLandmarks();   // the map's neutral civilian strongholds: empty until somebody garrisons them
+    initStormIsland();
     for (int p = 0; p < numPlayers; p++) { players[p].powerReady = 120.0f; players[p].scanReady = 90.0f; players[p].dropReady = 150.0f; } // powers unlock a couple of minutes in (and need the tech structure)
     rebuildGrid();
     updateVision(); updateSight();
@@ -105,6 +107,7 @@ Ref Sim::placeBuilding(int type, int owner, int tx, int ty, bool instant) {
     e.hp = instant ? e.maxHp : e.maxHp * 0.1f;
     e.rally = e.pos + Vec2(0, b.h * TILE * 0.5f + 40);
     if (b.role == BR_HQ && instant) hqArm(e);
+    if (b.role == BR_SPIRE && instant) commissionSpire(e);
     if (b.role == BR_BUNKER && instant) { e.hatchMax = e.hatch = BUNKER_HATCH_HP; e.siloTimer = time + MINI_NUKE_ARM; }
     if (b.role == BR_UNUKE && instant) { e.hatchMax = e.hatch = UNUKE_DOOR_HP; e.actionTimer = time + UNUKE_ARM; }
     if (b.role == BR_CIVIC && instant) e.dozerAt = time + CIVICS[civicKind(type)].dozerEvery;
@@ -353,6 +356,7 @@ bool Sim::hasRole(int player, BuildRole role) const {
 bool Sim::unitAvailable(int player, int unitType) const {
     if (player < 0 || player >= numPlayers || unitType < 0 || unitType >= U_COUNT) return false;
     const UnitType& t = UNITS[unitType];
+    if (diverType(unitType)) return false;
     if (ghostType(unitType)) return ghostSubType(unitType) && t.faction == players[player].faction && !ghostTrainBlockReason(player);
     if (t.relic) return !t.temp && prereqMet(player, t.requires_);   // a relic war machine: any army that holds the relic factory that builds it
     if (t.faction != players[player].faction) return false;
@@ -375,6 +379,7 @@ bool Sim::atIncomeLimit(int player, int buildType) const {
 }
 // a dozer may found or rebuild a Command Core / Post any time it can pay for one; up to HQ_MAX stand (or rise) at once
 bool Sim::atBuildLimit(int player, int buildType) const {
+    if (BUILDS[buildType].role == BR_SPIRE) return players[player].crownBuilt || countRole(player, BR_SPIRE, false) > 0;
     if (atIncomeLimit(player, buildType)) return true;
     if (hellBunker(buildType)) return countBuildings(player, B_C_HELLBUNKER) + countBuildings(player, B_K_HELLBUNKER) >= HELL_MAX;   // construction sites included
     BuildRole r = BUILDS[buildType].role;
@@ -912,6 +917,7 @@ void Sim::cmdSetRally(Ref building, Vec2 p) {
 void Sim::cmdSell(Ref building) {
     Entity* b = get(building);
     if (!b || !b->isBuilding() || b->owner < 0 || neutralRole(b->bt().role) || b->district >= 0 || b->bt().relic) return;   // (a captured island launcher, a claimed stronghold, a relic structure or a town is held, not sold)
+    if (b->bt().role == BR_SPIRE && b->constructed) return;
     if (b->bt().role == BR_HQ && countBuildings(b->owner, -1, false) == 1 && countUnits(b->owner) == 0) return;
     float frac = b->constructed ? 0.5f : 0.5f * (0.3f + 0.7f * (1 - b->progress));
     players[b->owner].money += (int)(b->bt().cost * frac);
@@ -1588,9 +1594,19 @@ void Sim::nukeBlast(const Nuke& n) {
     igniteBlast(n.pos, R / TILE, 450.0f * P * D * hellCut, true);
     const bool heavy = n.deep || n.super;   // (the two big warheads flatten large structures in their inner blast and throw things further)
     std::vector<Ref> hit;
-    forEachNear(n.pos, R + 80, [&](Entity& e) { if (e.kind != EK_RESOURCE) hit.push_back(refOf(e)); });
+    bool alliedHit[MAX_PLAYERS] = {};
+    if (n.crown) {
+        // A single match event, including sites and aircraft placed since the last grid rebuild.
+        for (const auto& e : ents) if (e.alive && e.kind != EK_RESOURCE && !e.carrier.valid() &&
+            (e.isBuilding() ? distToEntity(n.pos, e) : dist(e.pos, n.pos)) <= R) hit.push_back(refOf(e));
+    } else forEachNear(n.pos, R + 80, [&](Entity& e) { if (e.kind != EK_RESOURCE) hit.push_back(refOf(e)); });
     for (auto r : hit) {
         Entity* e = get(r); if (!e) continue;
+        if (n.crown) {
+            if (e->owner >= 0 && !invulnerable(*e)) alliedHit[e->owner] = true;
+            crownHit(*e, n.owner);
+            continue;
+        }
         if (hiddenSub(*e, n.owner) || (e->isUnit() && ghostJetType(e->type) && !ghostSightedBy(*e, n.owner))) continue;
         float d = std::max(0.0f, dist(e->pos, n.pos) - e->radius() * 0.5f);
         if (bridgeEnt(*e)) {   // a bridge anywhere in the blast: the span is thrown down
@@ -1602,6 +1618,7 @@ void Sim::nukeBlast(const Nuke& n) {
         float f = d < R * 0.35f ? 1.0f : 1.0f - 0.75f * ((d - R * 0.35f) / (R * 0.65f));   // flat lethal core, then a falloff to a quarter at the rim
         // the pieces of a warhead that was shot down do P of what it would have done to the target, and never more than the target had left to lose
         auto lessen = [&](float dmg, const Entity& t) { return P < 1.0f ? P * std::min(dmg, t.hp) : dmg; };
+        if (e->owner >= 0 && !invulnerable(*e) && !(n.source.valid() && refOf(*e) == n.source)) alliedHit[e->owner] = true;
         bool foe = nukeHurts(n, e->owner);   // a human's nuke flattens allies and the human's own army as well
         if (e->owner < 0 && e->isBuilding() && e->constructed && (relicEnt(*e) || e->bt().role == BR_ISLANDNUKE)) foe = true;   // (nobody's launcher or relic structure: a warhead wears it down too, within its cap)
         if (e->isAir()) {   // nothing flying survives the fireball and the shock front, whoever owns it: torn apart, it falls out of the sky
@@ -1683,15 +1700,16 @@ void Sim::nukeBlast(const Nuke& n) {
             e->path.clear();
         }
     }
+    for (int p = 0; p < numPlayers; ++p) if (alliedHit[p]) noteFriendlyStrike(n.owner, p, n.pos);
     // paradrop cargo planes in the blast go down with their load, whoever sent them (updateAirlifts wrecks them on its next pass); an aid
-    // plane only goes down in its own sender's nuke (nobody else ever harms it), with the crates still aboard
+    // plane only goes down in a Crown strike or its own sender's nuke (nobody else ever harms it), with the crates still aboard
     for (auto& a : airlifts) if (dist(a.pos, n.pos) <= R) a.hp = 0;
-    for (auto& a : aidDrops) if (!a.downed && a.owner == n.owner && dist(a.pos, n.pos) <= R) {
+    for (auto& a : aidDrops) if (!a.downed && (n.crown || a.owner == n.owner) && dist(a.pos, n.pos) <= R) {
         a.downed = true;
         fx.push_back({FX_EXPLODE, a.pos, a.pos, 0, 1.2f, rgb(255, 190, 90), 70.0f});
         fx.push_back({FX_SMOKE, a.pos, a.pos, 0, 4.0f, rgb(44, 42, 40), 40.0f, Vec2(rng.f(-10, 10), -20)});
         for (int k = 0; k < 14; k++) fx.push_back({FX_DEBRIS, a.pos, a.pos, 0, rng.f(0.7f, 1.6f), rgb(220, 222, 226), rng.f(2, 5), Vec2(rng.f(-200, 200), rng.f(-220, -30))});
-        emit(EV_MSG, a.owner, SND_NONE, a.pos, a.crates.empty() ? "Your nuke brought down the aid plane: the aid is lost" : "Your nuke brought down the aid plane: only the crates already out will land");
+        emit(EV_MSG, a.owner, SND_NONE, a.pos, a.crates.empty() ? "Aid plane lost with all supplies" : "Aid plane lost. Only released crates will land.");
     }
     if (n.broken) {   // a warhead that was shot down: its pieces come down in a rain of scattered blasts and burning wreckage, with no fireball or mushroom
         fx.push_back({FX_EXPLODE, n.pos, n.pos, 0, 1.0f, rgb(255, 236, 190), R * 0.55f});
@@ -1737,7 +1755,7 @@ void Sim::nukeBlast(const Nuke& n) {
         for (int k = 0; k < 4; k++) emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
         return;
     }
-    const bool sv = n.deep, hy = n.hydra;   // (a Hydra's warhead: the relic silos' green-white fire and radiation)
+    const bool sv = n.deep || n.crown, hy = n.hydra;   // (a Hydra's warhead: the relic silos' green-white fire and radiation)
     const float Rv = sv ? std::min(R, NUKE_RADIUS * TILE * 1.7f) : R;
     fx.push_back({FX_EXPLODE, n.pos, n.pos, 0, 2.0f, sv ? rgb(240, 242, 246) : hy ? rgb(226, 255, 232) : rgb(255, 240, 200), Rv * 1.3f});
     fx.push_back({FX_RING, n.pos, n.pos, 0, 1.8f, sv ? rgb(214, 218, 224) : hy ? RELIC_GLOW : rgb(255, 210, 140), sv ? R * 1.05f : R * 1.2f});
@@ -1750,10 +1768,10 @@ void Sim::nukeBlast(const Nuke& n) {
         fx.push_back({FX_SMOKE, p, p, -rng.f(0, 3.5f), 6.0f, sv ? rgb(120, 124, 130) : rgb(60, 54, 50), rng.f(28, 56), Vec2(rng.f(-12, 12), rng.f(-44, -18))});
     }
     for (int k = 0; k < 40; k++) fx.push_back({FX_DEBRIS, n.pos, n.pos, -rng.f(0, 0.6f), rng.f(0.9f, 2.0f), rgb(70, 66, 62), rng.f(2, 6), Vec2(rng.f(-420, 420), rng.f(-520, -120))});
-    const float life = FALLOUT_LIFE * (sv ? UNUKE_FALLOUT : 1.0f) * hellCut;
+    const float life = n.crown ? INFINITY : FALLOUT_LIFE * (sv ? UNUKE_FALLOUT : 1.0f) * hellCut;
     fx.push_back({FX_FALLOUT, n.pos, n.pos, 0, life, sv ? UNUKE_GLOW : hy ? RELIC_GLOW : rgb(120, 255, 90), R * 0.95f});
     fx.back().tag = ++fxTagSeq;
-    fallouts.push_back({n.pos, R * 0.95f, 0.0f, 0.0f, (sv ? UNUKE_FALLOUT : 1.0f) * hellCut, -1, false, life, fxTagSeq});
+    fallouts.push_back({n.pos, R * 0.95f, 0.0f, 0.0f, (sv ? UNUKE_FALLOUT : 1.0f) * hellCut, -1, false, life, fxTagSeq, false, n.crown});
     emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
     emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
     emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
@@ -1789,7 +1807,7 @@ void Sim::updateFallout() {
     }
     for (size_t i = 0; i < fallouts.size();) {
         Fallout& f = fallouts[i];
-        if (!masts.empty() || !stacks.empty()) {
+        if (!f.permanent && (!masts.empty() || !stacks.empty())) {
             int n = 0, nb = 0;
             for (auto& m : masts) if (dist(m, f.pos) <= f.r + HEALANT_RADIUS * TILE) n++;
             for (size_t s = 0; s < stacks.size(); s++) if (!(f.enemyOnly && f.owner >= 0 && !enemies(f.owner, stackOwner[s])) && dist(stacks[s], f.pos) <= f.r + BUNKER_SCRUB_RADIUS * TILE) nb++;
@@ -1805,7 +1823,7 @@ void Sim::updateFallout() {
                 }
             }
         }
-        if (!trucks.empty()) {
+        if (!f.permanent && !trucks.empty()) {
             int scrubbing = 0;
             for (Ref tr : trucks) { const Entity* t = get(tr); if (t && dist(t->pos, f.pos) <= f.r + RADTRUCK_RADIUS * TILE) scrubbing++; }
             if (scrubbing > 0) {
@@ -1827,6 +1845,7 @@ void Sim::updateFallout() {
             }
         }
         f.t += SIM_DT; f.tick += SIM_DT;
+        if (f.permanent) f.power = 0.08f + (UNUKE_FALLOUT - 0.08f) * std::exp(-f.t / 180.0f);
         if (f.t >= f.life) { fallouts.erase(fallouts.begin() + i); continue; }
         if (!f.toxic && f.t < 12.0f && rng.f() < 0.06f) {   // chaos: random blasts and flame inside the crater
             float a = rng.f(0, 6.283f), r = f.r * std::sqrt(rng.f(0.0f, 1.0f)) * 0.9f; Vec2 p = f.pos + Vec2(std::cos(a) * r, std::sin(a) * r);
@@ -2262,7 +2281,8 @@ bool Sim::tryFire(Entity& e, Entity& tgt) {
     if (e.cooldown > 0) return true;  // in range, waiting on cooldown
     if (e.isAir() && e.ut().ammo > 0) {
         if (e.ammo <= 0) return false;
-        e.ammo--;
+        // The neutral island patrol is supplied by its command post.
+        if (e.owner != RIOT_PLAYER) e.ammo--;
     }
     fireWeapon(e, tgt, wp);
     e.cooldown = wp.cooldown;
@@ -2337,11 +2357,14 @@ void Sim::fireWeapon(Entity& e, Entity& tgt, const Weapon& w, const Vec2* muzzle
 }
 
 void Sim::noteCombat(Entity& e, const Entity& opponent) {
-    if (signal.enabled || !e.isUnit() || e.owner < 0 || !players[e.owner].isAI || e.ut().role != UR_COMBAT || e.ut().temp || e.combatSeen) return;
+    if (signal.enabled || !e.isUnit() || e.owner < 0 || e.owner >= numPlayers || !players[e.owner].isAI || e.ut().role != UR_COMBAT || e.ut().temp || e.combatSeen) return;
+    // A structure hit can precede the first real unit encounter. Leave the
+    // observation open until there is a force to classify.
+    if (!opponent.isUnit() || opponent.ut().role != UR_COMBAT || opponent.owner >= numPlayers) return;
     e.combatSeen = true;
     int n = 0;
     forEachNear(e.pos, 12 * TILE, [&](Entity& foe) {
-        if (!foe.isUnit() || !enemies(e.owner, foe.owner) || foe.ut().role != UR_COMBAT || foe.fall > 0 || !visibleTo(foe, e.owner)) return;
+        if (!foe.isUnit() || foe.owner >= numPlayers || !enemies(e.owner, foe.owner) || foe.ut().role != UR_COMBAT || foe.fall > 0 || !visibleTo(foe, e.owner)) return;
         int k = foe.isAir() ? 2 : foe.ut().kind == UK_INF ? 0 : 1;
         e.combatMix[k]++; n++;
     });
@@ -2438,7 +2461,9 @@ void Sim::applyDamage(Entity& tgt, float dmg, int attackerOwner, Ref attacker, c
             // Damage absorbed by a hatch or stopped at the bunker floor is not a kill.
             float value = tv * std::max(0.0f, hpBefore - std::max(0.0f, tgt.hp)) / tgt.maxHp;
             players[attackerOwner].valueDealt[a->type] += value;
-            a->combatValue += value;
+            // Base raids still count toward the wave, never toward unit counter fit.
+            if (tgt.isUnit() && tgt.ut().role == UR_COMBAT && tgt.owner < numPlayers)
+                a->combatValue += value;
             if (a->waveSerial && a->waveSerial == players[attackerOwner].waveSerial) players[attackerOwner].waveCredit += value;
         }
         if (a && tgt.owner >= 0 && tgt.owner < numPlayers && stealthOf(*a) == ST_CHOSEN && !visibleTo(*a, tgt.owner)) players[tgt.owner].noteChosen(tgt.pos, time);   // unseen Shadow Guard at work
@@ -3982,6 +4007,7 @@ void Sim::finishBuilding(Entity& b) {
     if (b.district >= 0) return;   // a town block raised again from its ruins: no fanfare (see updateDistrictBlock)
     if (b.bt().role == BR_RELICSILO) b.siloTimer = time + RELIC_SILO_ARM;
     if (b.bt().role == BR_HQ) hqArm(b);
+    if (b.bt().role == BR_SPIRE) commissionSpire(b);
     if (b.bt().role == BR_BUNKER) { b.hatchMax = b.hatch = BUNKER_HATCH_HP; b.siloTimer = time + MINI_NUKE_ARM; bunkerStartGarrison(b); }
     if (b.bt().role == BR_UNUKE) b.hatchMax = b.hatch = UNUKE_DOOR_HP;
     emit(EV_BUILD_DONE, b.owner, SND_BUILD_DONE, b.pos, b.bt().name);
@@ -4060,7 +4086,8 @@ void Sim::updateBuilding(Entity& b) {
     if (b.district >= 0) { updateDistrictBlock(b); return; }   // a block of a town round the lake: it mends and rebuilds itself, the town pays (see updateDistricts)
     if (!b.constructed) return;
     if (b.bt().role == BR_ISLANDNUKE) { b.disabledUntil = -1; updateIslandNuke(b); return; }   // (an island launcher keeps its clock and is never switched off; no upgrades, no guns)
-    if (invulnerable(b)) { b.disabledUntil = -1; if (b.owner >= 0 && b.bt().weapon >= 0) updateStructureGun(b); return; }   // (a Bastion Wall: burning or not, nothing switches it off; no upgrades, only its weak sentry laser)
+    if (b.bt().role == BR_SPIRE) updateSpire(b);
+    else if (invulnerable(b)) { b.disabledUntil = -1; if (b.owner >= 0 && b.bt().weapon >= 0) updateStructureGun(b); return; }   // (a Bastion Wall: burning or not, nothing switches it off; no upgrades, only its weak sentry laser)
     if (isHq(b)) { b.disabledUntil = -1; if (b.owner >= 0) updateHq(b); }   // (a Command Center is never knocked offline)
     if (b.disabledUntil > time) { if (b.bt().role == BR_BUNKER && b.owner >= 0) bunkerMend(b); return; }   // (knocked offline, a bunker still mends itself)
     if (b.owner < 0) return;   // a neutral map landmark has nobody to pay, repair or command it until it is garrisoned
@@ -4076,7 +4103,7 @@ void Sim::updateBuilding(Entity& b) {
     }
     if (bt.role == BR_CIVIC) { updateCivic(b); return; }
     if (bt.role == BR_HEALANT) { updateHealAntenna(b); return; }   // (no guns, no queue: it mends what stands round it)   // the town has no roof guns, no queue: it pays and sends out dozers (may spawn a unit: b is done with)
-    if ((pl.upg[UPG_GUNS] || bt.role == BR_WALL) && bt.role != BR_BUNKER && bt.role != BR_HQ) updateRoofGun(b, powered);   // (an ordinary wall's sentry laser needs no upgrade)
+    if ((pl.upg[UPG_GUNS] || bt.role == BR_WALL) && bt.role != BR_BUNKER && bt.role != BR_HQ && bt.role != BR_SPIRE) updateRoofGun(b, powered);   // (an ordinary wall's sentry laser needs no upgrade)
     if (bt.role == BR_BUNKER) { if (hellBunker(b.type)) { updateHellBunker(b); updateHellLaunchers(b); } updateBunkerSelf(b); updateBunkerUpgrades(b); updateBunkerWard(b); updateBunker(b); }
     if (bt.role == BR_UNUKE) updateSilo(b);
     if (bt.role == BR_INCOME) {
@@ -4902,7 +4929,7 @@ void Sim::cmdCapture(const std::vector<Ref>& sel, Ref building) {
 // A spy finishes the job: the structure changes hands, with what it holds. Its production queue is refunded to the old owner, a bunker's
 // garrison is turned out onto the ground, and the health is carried over in proportion.
 void Sim::captureBuilding(Entity& b, Entity& spy) {
-    if (b.isBuilding() && (b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return;
+    if (b.isBuilding() && (b.bt().role == BR_SPIRE || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return;
     int from = b.owner, to = spy.owner;
     if (to < 0 || from == to) return;
     if (b.district >= 0) { captureDistrict(b.district, to); return; }   // the whole town changes hands
@@ -4913,6 +4940,7 @@ void Sim::captureBuilding(Entity& b, Entity& spy) {
     float oldMax = b.maxHp;
     b.takenFrom = from; b.takenByChosen = spy.isUnit() && chosenType(spy.type);
     b.owner = to;
+    if (isStormCore(b)) updateStormIsland();
     if (isHq(b)) { b.hqEmergency = 0; b.hqDome = 0; hqArm(b); }   // Standard mode, and the new crew needs its time
     if (b.bt().role == BR_ISLANDNUKE) { b.siloTimer = std::max(b.siloTimer, time + ISLAND_NUKE_ARM); players[to].launchersTaken++; }   // the new crew needs a while to take over the launch codes
     if (b.bt().role == BR_RELICSILO) b.siloTimer = std::max(b.siloTimer, time + RELIC_SILO_ARM);   // (and the Hydra's old launch codes take a while to crack)
@@ -5244,7 +5272,15 @@ void Sim::checkVictory() {
         // a computer army with nothing left that matters lays down its arms (SURRENDER_*): it has to have been so for SURRENDER_GRACE seconds
         bool aidInbound = false;   // (a relief flight in the air may be bringing it a dozer: nobody gives up while one is on its way)
         for (auto& a : aidDrops) if (!a.delivered && !a.downed) { aidInbound = true; break; }
-        if (pl.isAI && !aidInbound && armyBeaten(p)) {
+        bool spireAlone = pl.crownBuilt;
+        if (spireAlone) for (const auto& e : ents) {
+            if (e.alive && e.owner == p && e.isBuilding() && !invulnerable(e) &&
+                e.district < 0 && !prizeType(e.type)) { spireAlone = false; break; }
+        }
+        if (spireAlone) {
+            surrender(p);
+            for (auto& e : ents) if (e.alive && e.owner == p && e.isBuilding() && e.bt().role == BR_SPIRE) destroy(e, false);
+        } else if (pl.isAI && !aidInbound && armyBeaten(p)) {
             if (beatenSince[p] <= 0) beatenSince[p] = time;
             else if (time - beatenSince[p] >= SURRENDER_GRACE) surrender(p);
         } else beatenSince[p] = 0;
@@ -5310,6 +5346,8 @@ void Sim::step() {
     updateFleetArrivals();
     updateHunts();
     updateNuclearWarfare();
+    if (tick % 20 == 8) updateStormIsland();
+    updateQuakes();
     updateTnt();
     updateProtect();
     updateFallout();

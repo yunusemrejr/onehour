@@ -177,10 +177,10 @@ static bool riotTest15() {
     CHECK15(g_sim.players[1].alive || g_sim.gameOver, "riots broke the game state");
     // rioters belong to no army and fight every army
     Entity* rioter = nullptr;
-    for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && e.owner == RIOT_PLAYER) { rioter = &e; break; }
+    for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && e.owner == RIOT_PLAYER && (e.type == U_RIOTER || e.type == U_FIREBOMBER)) { rioter = &e; break; }
     if (!rioter) {   // (the crowd may have melted away already: raise one to check)
         g_sim.unrest[1] = 5.0f; run15(1.1f);
-        for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && e.owner == RIOT_PLAYER) { rioter = &e; break; }
+        for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && e.owner == RIOT_PLAYER && (e.type == U_RIOTER || e.type == U_FIREBOMBER)) { rioter = &e; break; }
     }
     CHECK15(rioter && (rioter->type == U_RIOTER || rioter->type == U_FIREBOMBER), "no rioter to check");
     CHECK15(g_sim.enemies(RIOT_PLAYER, 0) && g_sim.enemies(RIOT_PLAYER, 1) && !g_sim.players[RIOT_PLAYER].active, "rioters are on some army's side");

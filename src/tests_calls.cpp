@@ -113,17 +113,27 @@ static bool huntTest(u64 seed) {
     CHECKC(sub, "could not spawn the submarine");
     sub->subState = 2;
     for (int k = 0; k < 2; k++) g_sim.spawnUnit(U_C_DESTROYER, 0, g_map.nearestWater(seaH + Vec2(k * 2 * TILE, 0), 8, true, Map::OPEN_SEA));
+    // Keep a live production line behind the original column. Reinforcements
+    // should join the hunt without a second click against a fortified HQ.
+    Vec2 site = openGroundNear(hb, 4);
+    Ref spire = g_sim.placeBuilding(B_C_SPIRE, 0, tileOf(site.x)-2, tileOf(site.y)-2, true);
+    CHECKC(g_sim.get(spire), "could not place the reinforcement line");
     g_sim.cmdFindDestroy(0, true);
     CHECKC(g_sim.players[0].hunting, "Find and Destroy did not switch on");
     g_sim.cmdFindDestroy(1, true);
     CHECKC(!g_sim.players[1].hunting, "a computer army may use Find and Destroy");
     float t0 = g_sim.time;
-    while (g_sim.players[0].hunting && g_sim.time - t0 < 600.0f) runC(5);
+    while (g_sim.players[0].hunting && g_sim.time - t0 < 600.0f) {
+        if (g_sim.get(spire)->queue.empty()) CHECKC(g_sim.cmdTrain(spire, U_C_HAIMASU), "reinforcements could not train");
+        runC(5);
+    }
     int left = 0;
     for (auto& e : g_sim.ents) if (e.alive && e.owner == 1 && e.kind != EK_RESOURCE && !Sim::invulnerable(e)) left++;
     if (left > 0 || g_sim.players[0].hunting) {
         fprintf(stderr, "callstest: after %.0f s, %d enemy things left (hunting %d)\n", g_sim.time - t0, left, (int)g_sim.players[0].hunting);
         for (auto& e : g_sim.ents) if (e.alive && e.owner == 1 && e.kind != EK_RESOURCE) fprintf(stderr, "  left: %s at %.0f,%.0f\n", e.isUnit() ? e.ut().name : e.bt().name, e.pos.x / TILE, e.pos.y / TILE);
+        for (auto& e : g_sim.ents) if (e.alive && (e.owner == 1 || (e.owner == 0 && e.isUnit() && e.weapon() >= 0)))
+            fprintf(stderr, "  %s hp %.0f at %.0f,%.0f order %d hunt %d target %d\n", e.isBuilding() ? e.bt().name : e.ut().name, e.hp, e.pos.x/TILE, e.pos.y/TILE, int(e.order), e.huntRef.idx, e.targetEnt.idx);
         return failC("Find and Destroy did not finish off the enemy");
     }
     fprintf(stderr, "callstest: Find and Destroy cleared the enemy in %.0f s\n", g_sim.time - t0);

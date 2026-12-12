@@ -154,6 +154,8 @@ const Gfx::Chart& Gfx::chart(MapLayout layout) {
                 else if (t == T_ROCK && y > 0 && map->tile(x, y - 1) != T_ROCK)
                     c = rgb(213, 206, 168);
             }
+            if (t != T_WATER && stormIslandInland(x, y) > 0)
+                c = t == T_ROCK ? rgb(75, 77, 85) : rgb(152, 158, 167);
             cv.set(x, y, shade(c, 0.94f + map->variant[k] * 0.00044f));
         }
     for (const auto& d : map->districts)
@@ -488,6 +490,8 @@ void Game::atlasEvent(const SDL_Event& e) {
                 addMessage("Open the map with F3 and right-click to set a bookmark.", paper);
         } else if (k == SDLK_ESCAPE)
             atlasOpen = false;
+        else if (k == SDLK_i)
+            jump(Vec2(STORM_ISLE_X * TILE, STORM_ISLE_Y * TILE));
         else if (k == SDLK_HOME)
             jump(g_sim.players[g_sim.humanPlayer].basePos);
         else if (k == SDLK_SPACE && !e.key.repeat)
@@ -558,6 +562,16 @@ void Game::renderAtlas() {
         g.text(x, y + 164, "HOME", mist, 1, false);
         g.text(x + 100, y + 164, corners[pl.startIdx + 1], paper, 1, false);
     }
+    // The field map keeps the permanent crater visible after the flash fades.
+    const auto& quake = g_sim.quake;
+    const char* hazard = nullptr;
+    if (known && stormIslandInland(tx, ty) > 0)
+        hazard = g_sim.stormCaptured ? "Storm Island   Patrols ended" : "Storm Island   Patrols active";
+    for (const auto& zone : g_sim.fallouts)
+        if (zone.permanent && dist(atlasCursor, zone.pos) <= zone.r) hazard = "Crown fallout   Permanent";
+    if (quake.phase && known && dist(atlasCursor, quake.center) <= quake.radius)
+        hazard = quake.phase == 1 ? "Earthquake imminent" : "Aftershock imminent";
+    if (hazard) g.text(x, y + (g_sim.signal.enabled ? 62 : 141), hazard, brass, 1, false);
     int seen = std::count(pl.explored.begin(), pl.explored.end(), u8(1));
     snprintf(buf, sizeof buf, "%.1f%%", 100.f * seen / pl.explored.size());
     g.text(x, y + 188, "EXPLORED", mist, 1, false);
@@ -589,6 +603,7 @@ void Game::renderAtlas() {
     } else
         snprintf(buf, sizeof buf, "Right-click or B to bookmark");
     g.text(x, bottom - 148, buf, brass, 1, false);
+    g.text(x, bottom - 132, "I                  Storm Island", paper, 1, false);
     g.text(x, bottom - 116, "Click or Enter     Jump to sector", paper, 1, false);
     if (lead) {
         g.text(x, bottom - 94, "M or Shift + click     Move selection", brass, 1, false);
@@ -663,7 +678,8 @@ void Game::renderStatus() {
     g.fill(SCREEN_W - 84, 4, 76, 23, mouseX >= SCREEN_W - 84 && mouseY < 31 ? rule : chartBlue);
     label(SCREEN_W - 46, 16, "F3  Map", brass);
     if (g_sim.revealed(g_sim.humanPlayer)) {
-        snprintf(buf, sizeof buf, "%s  %ds", SCANS[pl.faction].name, int(std::ceil(pl.revealUntil - g_sim.time)));
+        if (pl.crownBuilt) snprintf(buf, sizeof buf, "Crown satellite online");
+        else snprintf(buf, sizeof buf, "%s  %ds", SCANS[pl.faction].name, int(std::ceil(pl.revealUntil - g_sim.time)));
         int tw = g.textW(buf);
         int y = g_sim.signal.enabled ? 114 : 36;
         g.fill(SCREEN_W - tw - 23, y, tw + 15, 19, ink);

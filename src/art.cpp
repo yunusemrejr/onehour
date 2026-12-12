@@ -71,10 +71,12 @@ static int unitLocal(int type) {
     if (type == U_C_LASERCMD || type == U_K_LASERCMD) return 32;        // laser commandos (art_commando.cpp)
     if (chosenType(type)) return 33;                                    // The Chosen (art_chosen.cpp)
     if (shadowType(type)) return 34;                                    // its Shadow Guard (art_chosen.cpp)
+    if (type == U_C_HAIMASU || type == U_K_HAIMASU) return 40;
     if (phantomType(type)) return 18;                                   // the Phantom Jeep: the jeep's art and scale when its 3D model is missing (ONEHOUR_OLDART)
     if (ghostSubType(type)) return 35;                                  // the Ghost submarine: the attack submarine's art and scale
     if (ghostJetType(type)) return 25;                                  // the Ghost jet: the plain fighter's art and scale
     if (ghost2Type(type)) return 16;                                    // the Ghost2 drone: the Ghost Drone / Recon Drone (spy drone) art
+    if (diverType(type)) return 41;
     if (agentType(type)) return 13;                                    // Special Agent Q: the sniper's art and scale when its 3D model is missing
     if (type >= U_C_SPY) return 15 + (type - U_C_SPY) / 2;
     return type >= U_C_SNIPER ? 13 : type >= U_C_MEDIC ? 12 : type - firstUnitOf(UNITS[type].faction);
@@ -1211,6 +1213,33 @@ void artUnitBody(Canvas& c, int type, Color team, int frame) {
     case 15: spyBody(A, cy, frame); break;
     case 16: spyDroneBody(A, cy); break;
     case 17: cargoBody(A, cy); break;
+    case 41: { // Dark diving suit with a mask and paired air cylinders.
+        sniperBody(A, cy, frame);
+        Color tank = cy ? rgb(190, 213, 215) : rgb(183, 171, 133);
+        A.box(25, 28.5f, 2.2f, 3, 1, tank, 1, .5f);
+        A.box(25, 35.5f, 2.2f, 3, 1, tank, 1, .5f);
+        A.box(35, 32, 2, 4, 1, rgb(67, 112, 123), 1, .5f);
+        A.line(25, 27, 34, 29, .6f, rgb(25, 34, 35));
+        c.outline(rgb(8,10,14,200));
+        break; }
+    case 40: { // Six-wheel armoured Haimasu, viewed from above.
+        Color hull = cy ? rgb(166, 182, 192) : rgb(140, 139, 116);
+        Color roof = cy ? rgb(221, 230, 232) : rgb(198, 190, 161);
+        Color steel = rgb(52, 60, 64), brass = rgb(170, 138, 81);
+        A.shadowRect(6, 19, 52, 26, 2, 2, 3, 95);
+        for (float x : {14.f, 32.f, 50.f}) for (int s : {-1, 1}) {
+            A.box(x, 32 + s * 12.f, 5.f, 2.8f, 1.5f, steel, 1, .4f);
+            for (int j = -1; j <= 1; j++) A.line(x + j * 2.f, 32 + s * 10.f, x + j * 2.f, 32 + s * 14.f, .5f, rgb(120, 130, 132));
+        }
+        A.poly({{7,24},{13,21},{43,21},{54,25},{59,29},{59,35},{54,39},{43,43},{13,43},{7,40}}, hull, 2, .5f);
+        A.poly({{18,25},{39,25},{46,29},{46,35},{39,39},{18,39},{14,35},{14,29}}, roof, 1.4f, .5f);
+        A.poly({{38,26},{45,29},{45,35},{38,38}}, rgb(42, 76, 88), 1, .4f);
+        A.box(31,32,5,5,1.5f,steel,1,.4f);
+        for (int s : {-1,1}) A.cap(32,32+s*1.7f,48,32+s*1.7f,.7f,brass,.7f,.4f);
+        A.box(22, 23, 5, .8f, .3f, team, .6f, .3f);
+        A.box(22, 41, 5, .8f, .3f, team, .6f, .3f);
+        c.outline(rgb(8,10,14,200));
+        break; }
     case 18: artJeepBody(c, team, cy, frame); break;           // the jeeps, ships and strike fighters have their own files (art_jeep.cpp, art_ship.cpp, art_jet.cpp)
     case 19: artShipBody(c, team, cy, false); break;
     case 20: artShipBody(c, team, cy, true); break;
@@ -1600,7 +1629,7 @@ float artScale(int type) {
     if (local == 9) return 1.06f;    // elite infantry
     if (local == 33) return 1.12f;   // The Chosen: a laser commando's footprint
     if (local == 17) return 2.0f;    // cargo lifters: the biggest airframes on the field
-    if (local == 18) return 1.2f;    // jeeps
+    if (local == 18 || local == 40) return 1.2f;    // jeeps and Haimasu
     if (local == 19) return 1.75f;   // destroyers
     if (local == 20) return 1.95f;   // cruisers
     if (local == 21) return 1.4f;    // Hotline Strike fighters

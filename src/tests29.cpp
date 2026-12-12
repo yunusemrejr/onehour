@@ -225,7 +225,7 @@ static bool hellTest(u64 seed) {
         check(outside == 1 && unharmed == HELL_GARRISON_TANKS + 1, "the seventh tank stays outside and all seven survive unharmed");
     }
 
-    // 3. ten times a Deep Bunker's health, a warhead does 0.08x to it, and its own mending rule
+    // 3. The upgraded Hell bunker, a warhead does 0.08x to it, and its own mending rule
     {
         setup(seed);
         const Faction f = g_sim.players[0].faction;
@@ -236,7 +236,7 @@ static bool hellTest(u64 seed) {
         advance(2);
         Entity* h = g_sim.get(hr);
         Entity* d = g_sim.get(dr);
-        check(h && d && std::fabs(h->maxHp - 10.0f * d->maxHp) < 1.0f, "it has ten times a Deep Bunker's health");
+        check(h && d && h->maxHp == 130000 && d->maxHp == 14400, "both bunkers have their deployed base health");
         if (h && d) {
             d->bunkerUpg = h->bunkerUpg;   // the same shell, so only the Hell hardening differs
             const float hh = h->hp, dh = d->hp;
@@ -289,6 +289,8 @@ static bool hellTest(u64 seed) {
         auto shotsAt = [&](int id) { int n = 0; for (auto& it : g_sim.interceptors) if (it.nukeId == id) n++; return n; };
         h = g_sim.get(hr);
         if (h) {
+            // Keep the HQ from adding its own shots to this single-source check.
+            for (auto& e : g_sim.ents) if (e.alive && Sim::isHq(e)) e.hqAntiAt = INFINITY;
             const Vec2 near = h->pos + Vec2(20.0f * TILE, 0);
             h->antiNukeCd = 0;
             launch(9101, near, true, false, 1.0f);    // a Ghost submarine warhead: deep and sub
@@ -351,10 +353,10 @@ static bool nostopmeTest(u64 seed) {
                   "it is the firer's warhead, cannot be intercepted, and leaves the bunker itself");
             check(std::fabs(Sim::flightOf(n) - HELL_NOSTOPME_FLIGHT) < 1e-4f && HELL_NOSTOPME_FLIGHT == 1.5f,
                   "it flies 1.5 s instead of NUKE_FLIGHT");
-            check(std::fabs(n.scale - std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f)) < 1e-4f,
-                  "its radius is the larger of the two Ghost warheads' (the submarine's)");
-            check(std::fabs(Sim::nukeDamageFactor(n) - (SUB_NUKE_DAMAGE * 2.0f + 5.0f)) < 1e-3f,
-                  "its damage factor is the sum of both Ghost warheads'");
+            check(std::fabs(n.scale - std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f) < 1e-4f,
+                  "its area matches the upgraded Hell strike");
+            check(std::fabs(Sim::nukeDamageFactor(n) - (SUB_NUKE_DAMAGE * 2.0f + 5.0f) * 2.1f) < 1e-3f,
+                  "its damage matches the upgraded Hell strike");
         }
         check(!g_sim.cmdNostopme(0, hr, at), "a second nostopme is refused at once");
         g_sim.time = h->nostopmeReadyAt - 1.0f;

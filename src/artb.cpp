@@ -763,6 +763,34 @@ void artBuilding(Canvas& c, Canvas& mask, int type) {
     bool cy = bt.faction == F_CYBER;
     Bld b(c, mask, bt.w * TILE, bt.h * TILE, cy, 1000u + (u32)type * 31u);
     switch (bt.role) {
+    case BR_STORM_CORE: {
+        const Color base = rgb(75, 85, 85), roof = rgb(145, 151, 145);
+        const Color wall = rgb(83, 94, 92), brass = rgb(168, 143, 96);
+        b.pad(base, rgb(40, 49, 49), .06f, 4);
+        b.block(8, 10, b.W - 16, b.H - 20, 10, wall, base, 5);
+        b.block(20, 22, b.W - 40, b.H - 44, 16, roof, wall, 4);
+        b.block(31, 30, b.W - 62, b.H - 60, 22, base, wall, 3);
+        b.a.circle(b.W * .5f, b.H * .5f - 21, 8, brass, 1, .4f);
+        b.a.circle(b.W * .5f, b.H * .5f - 21, 4, base, 1, .4f);
+        b.mark(b.W * .5f - 8, b.H - 20, 16, 3);
+        break; }
+    case BR_SPIRE: {
+        const Color wall = rgb(72, 84, 90), metal = rgb(120, 137, 145);
+        const Color pale = cy ? rgb(213, 222, 224) : rgb(185, 184, 162), brass = rgb(168, 130, 66);
+        b.pad(rgb(92, 98, 98), rgb(50, 57, 58), 0.08f, 6);
+        b.block(10, 13, b.W - 20, b.H - 26, 6, metal, wall, 5);
+        b.block(24, 27, b.W - 48, b.H - 54, 16, pale, wall, 6);
+        b.block(39, 42, b.W - 78, b.H - 84, 23, metal, wall, 5);
+        b.block(53, 55, b.W - 106, b.H - 110, 30, pale, wall, 5);
+        for (int k = 0; k < 2; k++) {
+            float x = k ? b.W - 45.0f : 32.0f;
+            b.block(x, 43, 13, b.H - 86.0f, 24, metal, wall, 2);
+            b.a.rect(x + 3, 24, 7, b.H - 100.0f, 1, brass, 1, .4f);
+        }
+        b.a.circle(b.W * .5f, b.H * .5f - 31, 13, wall, 1.5f, .5f);
+        b.a.ring(b.W * .5f, b.H * .5f - 31, 10, 2, brass, 1, .3f);
+        b.mark(b.W * .5f - 11, b.H - 32, 22, 3);
+        break; }
     case BR_HQ:       cy ? hqCyber(b)       : hqClanker(b);       break;
     case BR_POWER:    cy ? powerCyber(b)    : powerClanker(b);    break;
     case BR_SUPPLY:   cy ? supplyCyber(b)   : supplyClanker(b);   break;

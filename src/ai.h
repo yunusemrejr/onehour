@@ -374,6 +374,7 @@ struct AiPlayer {
     void garrisonStrongholds();
     void frontier();                    // FEAT_FRONTIER (ai_frontier.cpp): take the island launchers, fire them, call the Nuclear Bomber
     float nextFrontier = 0;
+    float nextStormRaid = 0;
     // ---- F2_EXPAND (ai_frontier.cpp): a second base (two on Hard and Brutal; F2_SPREAD: up to four, the later ones forward bases round the enemy) beside
     // supply piles 25 to 60 tiles from home. Its structures are kept apart
     // from the home base's in the survey (they do not count for its turrets, production or threat), its fighters stay and guard it, and a raid on it is met

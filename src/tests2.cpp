@@ -221,7 +221,7 @@ static bool bunkerTest(Faction me, Faction foe, u64 seed) {
     CHECK(alive(bk), "three nukes destroyed an underground bunker outright");
     B = g_sim.get(bk);
     CHECK(B->hatch <= 0, "three direct nukes left the surface hatch intact");
-    CHECK(B->hp < B->maxHp * 0.55f && B->hp > B->maxHp * 0.15f, "three nukes did not take about a fifth of the bunker each");
+    CHECK(std::fabs(B->hp / B->maxHp - (1 - 3 * BUNKER_NUKE_SHARE)) < 0.002f, "three direct hits did not remove their full health share");
     CHECK(g_sim.garrisonInfantry(*B) == BUNKER_INF_CAP, "a nuke killed soldiers sheltering underground");
     Ref tk3 = spawnAt(tankFoe, 1, bp + Vec2(4 * TILE, 3 * TILE));
     {   // (the pop-up rocket pod still answers the tank: only the garrison and the hatch guns are silenced, so watch the hatch's own fire)
@@ -242,7 +242,7 @@ static bool bunkerTest(Faction me, Faction foe, u64 seed) {
     float t31 = hpOf(tk4); run(10);
     CHECK(!alive(tk4) || hpOf(tk4) < t31, "the garrison did not resume fire after the hatch was patched");
     (void)tk2;
-    // ---- a handful of warheads destroys a bunker (bunkers are fragile now: about a fifth each) and the garrison spills out
+    // ---- a handful of warheads destroys a bunker and the garrison spills out
     {
         int shells = 0;
         while (alive(bk) && shells < 40) { g_sim.nukes.push_back({g_sim.players[1].basePos, g_sim.get(bk)->pos, 1, Sim::NUKE_FLIGHT - 0.05f, false}); run(0.2f); g_sim.fallouts.clear(); shells++; }
@@ -286,17 +286,17 @@ static bool bunkerCapture(Faction me, Faction foe, u64 seed) {
     int spyMe = me == F_CYBER ? U_C_SPY : U_K_SPY, sdroneMe = me == F_CYBER ? U_C_SDRONE : U_K_SDRONE;
     Ref spy = spawnAt(spyMe, 0, bp + Vec2(0, 8 * TILE));
     g_sim.cmdAttack({spy}, bk);
-    CHECK(g_sim.get(spy)->order == O_CAPTURE, "a spy could not be ordered to capture a plainly visible bunker");
+    CHECK(g_sim.get(spy)->order != O_CAPTURE, "a spy accepted a capture order on a protected bunker");
     Ref sd = spawnAt(sdroneMe, 0, bp + Vec2(0, 4 * TILE)); if (Entity* a = g_sim.get(sd)) a->alt = 1;
     CHECK(g_sim.visibleTo(*g_sim.get(bk), 0), "the bunker is no longer visible to its attacker");
-    // the garrison shoots the spy before it gets there: knock the hatch off first
+    // A blown hatch exposes the garrison to attack but cannot change ownership.
     g_sim.get(bk)->hatch = 0; g_sim.get(bk)->lastDamaged = g_sim.time;
+    g_sim.cmdCapture({spy}, bk);
+    CHECK(g_sim.get(spy)->order != O_CAPTURE, "a blown hatch allowed a capture order");
     run(g_sim.captureTime(*g_sim.get(bk)) + 16);
-    CHECK(g_sim.get(bk)->owner == 0, "a spy did not capture a bunker");
-    CHECK(g_sim.get(bk)->passengers.empty(), "the old garrison stayed in a captured bunker");
-    int out = 0; for (Ref r : garrison) if (!alive(r) || (!g_sim.get(r)->carrier.valid() && g_sim.get(r)->owner == 1)) out++;   // (the captured bunker's miniguns may already have cut some of them down)
-    CHECK(out == 12, "the old garrison did not spill out of a captured bunker");
-    printf("stealthtest %s: bunker capture ok\n", FACTION_NAME[me]);
+    CHECK(g_sim.get(bk)->owner == 1, "a spy captured a protected bunker");
+    for (Ref r : garrison) CHECK(alive(r) && g_sim.get(r)->carrier == bk, "a failed capture displaced the garrison");
+    printf("stealthtest %s: bunker capture immunity ok\n", FACTION_NAME[me]);
     return true;
 }
 
@@ -437,7 +437,11 @@ bool uiNewTest(Faction me, Faction foe, u64 seed) {
     Ref spy = spawnAt(spyMe, 0, g_sim.get(enemyBk)->pos + Vec2(0, 5 * TILE));
     g_game.selection.clear(); g_game.selection.push_back(spy);
     g_game.issueRightClick(g_sim.get(enemyBk)->pos);
-    CHECK(g_sim.get(spy)->order == O_CAPTURE, "a right-click on an enemy structure did not send the spy to capture it");
+    CHECK(g_sim.get(spy)->order != O_CAPTURE, "a spy tried to take a protected bunker");
+    Ref bar = placeAt(firstBuildOf(foe) + BR_BARRACKS, 1, mid + Vec2(12*TILE, 6*TILE));
+    CHECK(bar.valid(), "no spot for the enemy barracks");
+    g_game.issueRightClick(g_sim.get(bar)->pos);
+    CHECK(g_sim.get(spy)->order == O_CAPTURE && g_sim.get(spy)->targetEnt == bar, "a right-click did not send the spy to the barracks");
     // ---- a cargo lifter: soldiers board by right-click, the buttons unload and drop off
     int cargo = me == F_CYBER ? U_C_CARGO : U_K_CARGO;
     Ref ch = spawnAt(cargo, 0, mid + Vec2(-5 * TILE, 0)); g_sim.get(ch)->alt = 1;   // (inside the clear square openField found: rock lies just west of it, and the crew would be squeezed onto the lifter)

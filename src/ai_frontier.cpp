@@ -19,7 +19,7 @@ template <class F> void forNear(Vec2 p, float r, F&& fn) {
 
 // Where a warhead of blast radius R would cost the enemy most, as far as this army has seen: units and small structures in the inner blast count in
 // full, big structures half; friends and own units in the circle count against it; enemy anti-nuke cover and (for a bomber) flak on the way lower it.
-Vec2 frontierTarget(int player, float R, float scale, bool bomber, float& best) {
+Vec2 frontierTarget(int player, float R, float scale, bool bomber, float& best, bool unstoppable = false) {
     Sim& S = g_sim;
     std::vector<const Entity*> cand;
     for (auto& e : S.ents) {
@@ -38,7 +38,10 @@ Vec2 frontierTarget(int player, float R, float scale, bool bomber, float& best) 
     Vec2 bestPos; best = 0;
     for (const Entity* c : cand) {
         float score = 0;
-        forNear(c->pos, R * 1.05f, [&](Entity& o) {
+        bool unsafe = false;
+        forNear(c->pos, unstoppable ? R + 8*TILE : R * 1.05f, [&](Entity& o) {
+            if (unstoppable && o.owner >= 0 && !S.enemies(player, o.owner) &&
+                (o.owner != player || o.isBuilding()) && S.distToEntity(c->pos, o) <= R) unsafe = true;
             float d2 = dist2(c->pos, o.pos);
             size_t oi = &o - &S.ents[0];
             if (oi < isCand.size() && isCand[oi]) {
@@ -49,12 +52,15 @@ Vec2 frontierTarget(int player, float R, float scale, bool bomber, float& best) 
                 else { const BuildType& bt = o.bt(); float cost = bt.cost * (o.district >= 0 ? 0.1f : bt.role == BR_CIVIC ? 0.4f : 1.0f); score += bt.w * bt.h <= 6 ? cost * (f >= 0.62f ? 0.9f : 0.3f) : cost * 0.5f * f; }
                 return;
             }
-            if (o.isUnit() && o.owner >= 0 && !S.enemies(player, o.owner) && d2 < F2) score -= UNITS[o.type].cost * 1.2f;   // our own and our allies' people
+            if (o.owner >= 0 && !S.enemies(player, o.owner) && d2 < F2) {
+                if (o.isUnit()) score -= UNITS[o.type].cost * 1.2f;
+                else if (unstoppable && o.isBuilding()) score -= BUILDS[o.type].cost;
+            }
         });
-        if (score <= best) continue;
+        if (unsafe || score <= best) continue;
         const bool super = !bomber && scale >= ISLAND_NUKE_SCALE;   // (an island launcher's Super Nuke: only lasers try for it, at a fifth of their chance)
         const bool silver = super || (!bomber && scale >= UNUKE_SCALE);   // (an Underground Nuke's or a submarine's silver warhead: only lasers count)
-        score *= 1.0f - 0.8f * S.antiNukeChance(c->pos, player, true, scale, silver, super);
+        if (!unstoppable) score *= 1.0f - 0.8f * S.antiNukeChance(c->pos, player, true, scale, silver, super);
         if (bomber) {   // the bomber flies in from our corner over whatever stands in the way: count the batteries round the target
             int flak = 0;
             for (Vec2 a : flakAt) if (dist2(a, c->pos) < 12.0f * TILE * 12.0f * TILE) flak++;
@@ -111,6 +117,14 @@ void AiPlayer::frontier() {
         return score >= bar;
     };
     Vec2 at;
+    // This strike cannot be intercepted. Save the one shot for a known
+    // valuable target and account for friendly buildings as well as troops.
+    for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.bt().role == BR_SPIRE && S.crownWait(e) == 0) {
+        float score = 0;
+        Vec2 target = frontierTarget(player, NUKE_RADIUS * TILE * std::sqrt(crownScale()), crownScale(), false, score, true);
+        if (score >= nukeBar * 0.9f) S.cmdCrown(player, S.refOf(e), target);
+        break;
+    }
     if (S.islandNukesReady(player) > 0 && strikeSpot(ISLAND_NUKE_SCALE, false, nukeBar * 0.5f, at)) S.cmdIslandNuke(player, at);
     if (pl.difficulty >= 1 && S.bombersReady(player) > 0 && strikeSpot(NUKEBOMBER_SCALE, true, nukeBar * 0.9f, at)) S.cmdNukeBomber(player, at);
 
@@ -145,11 +159,34 @@ void AiPlayer::frontier() {
 
     // ---------- the island launchers we do not hold
     if (pl.difficulty < 1 || minutes < 6.0f) return;
+    // A small air detachment can scout and suppress the distant storm island
+    // while the main wave continues elsewhere. Only free aircraft are used.
+    const Entity* storm = S.get(S.stormCore);
+    if (storm && storm->owner < 0 && minutes >= 8 && S.time >= nextStormRaid) {
+        std::vector<Ref> raid;
+        for (const auto& e : S.ents) {
+            if (!e.alive || e.owner != player || !e.isUnit() || !e.isAir() || e.ut().role != UR_COMBAT || e.weapon() < 0 || e.ut().temp ||
+                e.carrier.valid() || e.engaged.valid() || e.ammo < e.ut().ammo || inEmpireRaid(S.refOf(e)) ||
+                (e.order != O_IDLE && e.order != O_GUARDPOS && e.order != O_GUARDAREA) || islandReserved(S.refOf(e)) ||
+                std::find(wave.begin(), wave.end(), S.refOf(e)) != wave.end()) continue;
+            raid.push_back(S.refOf(e));
+        }
+        if (raid.size() >= 4) {
+            if (raid.size() > 8) raid.resize(8);
+            groupMove(raid, storm->pos, true);
+            nextStormRaid = S.time + 180;
+        } else nextStormRaid = S.time + 30;
+    }
     const Entity* prize = nullptr; float prizeD = 1e30f;
     for (auto& e : S.ents) {
-        if (!e.alive || !e.isBuilding() || e.bt().role != BR_ISLANDNUKE) continue;
+        if (!e.alive || !e.isBuilding() || (e.bt().role != BR_ISLANDNUKE && S.refOf(e) != S.stormCore)) continue;
         if (e.owner == player || (e.owner >= 0 && !S.enemies(player, e.owner))) continue;   // ours or a friend's
         float d = dist(e.pos, pl.basePos);
+        if (S.refOf(e) == S.stormCore) {
+            // The scouts must find it before the commander commits a spy.
+            if (!S.explored(player, tileOf(e.pos.x), tileOf(e.pos.y))) continue;
+            d *= 0.5f;
+        }
         if (d < prizeD) { prizeD = d; prize = &e; }
     }
     if (!prize) return;
@@ -159,7 +196,7 @@ void AiPlayer::frontier() {
     Entity* lifter = nullptr; std::vector<Entity*> spies;
     for (auto& e : S.ents) {
         if (!e.alive || !e.isUnit() || e.owner != player) continue;
-        if (e.type == liftT && !lifter) lifter = &e;
+        if (e.type == liftT && !lifter && !islandReserved(S.refOf(e))) lifter = &e;
         if (e.type == spyT) spies.push_back(&e);
     }
     // an infiltrator already on the island: take the launcher
@@ -399,7 +436,7 @@ void AiPlayer::islandOps() {
     const Player& pl = S.players[player];
     if (S.time < nextIsland) return;
     nextIsland = S.time + 2;
-    const int cap = pl.difficulty >= 3 ? 4 : pl.difficulty;
+    const int cap = pl.difficulty >= 3 ? 4 : std::max(1, pl.difficulty);
     const int base = firstBuildOf(pl.faction);
     const bool cyber = pl.faction == F_CYBER;
     const int liftType = cyber ? U_C_CARGO : U_K_CARGO;
@@ -411,6 +448,64 @@ void AiPlayer::islandOps() {
     rejectedIslands.erase(std::remove_if(rejectedIslands.begin(), rejectedIslands.end(), [&](const auto& r) {
         return S.time >= r.second;
     }), rejectedIslands.end());
+    // A dozer already ashore needs no expedition slot. Each can lay a
+    // foundation while the cargo crew is preparing or flying another route.
+    if (pl.money >= 4000) {
+        std::vector<Ref> landed;
+        for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isUnit() && e.ut().role == UR_DOZER &&
+            !civicDozerType(e.type) && !e.carrier.valid() && e.fall <= 0 && e.order == O_IDLE &&
+            !dozerReserved(S.refOf(e)) && !g_map.sameGround(e.pos, home) && !S.inFallout(e.pos, 3*TILE))
+            landed.push_back(S.refOf(e));
+        for (Ref dr : landed) {
+            const Vec2 at = S.get(dr)->pos;
+            auto found = [&](Vec2 center, float rx, float ry) {
+                Vec2 delta = (at - center) * (1.0f / TILE);
+                if (delta.x*delta.x/(rx*rx) + delta.y*delta.y/(ry*ry) > 1.06f) return false;
+                if (island.active && dist(center, island.ground) < TILE) return true;
+                for (const Colony& c : colonies) if (dist(center, c.ground) < TILE) return true;
+                if (siteRisk(at) > 2500) return true;
+                for (int type : {base+BR_HQ, bunker}) {
+                    if (!S.buildAvailable(player, type) || pl.money < BUILDS[type].cost + 1000) continue;
+                    if (empireBuildAt(dr, type, at, 9)) {
+                        colonies.push_back({center, S.get(dr)->targetEnt});
+                        return true;
+                    }
+                }
+                Vec2 site;
+                trimForHq(dr, base+BR_HQ, at, 10, site);
+                return true;
+            };
+            bool lake = false;
+            for (const auto& i : g_map.islands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.r, i.r)) { lake = true; break; }
+            if (!lake) for (const auto& i : g_map.seaIslands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.rx, i.ry)) break;
+        }
+    }
+    // Colonies continue growing after their landing mission has finished. A
+    // temporary shortage or a blocked footprint must not freeze a base forever.
+    // Work with a local idle builder so this never diverts the home economy.
+    for (const Colony& c : colonies) {
+        const Entity* anchor = S.get(c.anchor);
+        if (!anchor || !anchor->constructed) continue;
+        Entity* builder = nullptr;
+        for (auto& e : S.ents) if (e.alive && e.owner == player && e.isUnit() && e.ut().role == UR_DOZER &&
+            !civicDozerType(e.type) && !e.carrier.valid() && e.fall <= 0 && e.order == O_IDLE && !dozerReserved(S.refOf(e)) &&
+            dist(e.pos, c.ground) < 30 * TILE && g_map.sameGround(e.pos, g_map.nearestFree(anchor->pos, 6))) {
+            builder = &e; break;
+        }
+        if (!builder) continue;
+        const Ref dr = S.refOf(*builder);
+        const int support[] = {base+BR_TURRET, base+BR_AATURRET, base+BR_INCOME, base+BR_POWER,
+                               base+BR_BARRACKS, base+BR_FACTORY, base+BR_HQ, cyber ? B_C_ANTINUKE : B_K_ANTINUKE};
+        for (int type : support) {
+            bool has = false;
+            for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.type == type &&
+                dist(e.pos, c.ground) < 18 * TILE && g_map.sameGround(g_map.nearestFree(e.pos, 5), builder->pos)) { has = true; break; }
+            if (has || !S.buildAvailable(player, type) || pl.money < BUILDS[type].cost + 1400) continue;
+            if (empireBuildAt(dr, type, c.ground, 14)) break;
+            Vec2 cleared;
+            if (trimForHq(dr, type, c.ground, 10, cleared)) break;
+        }
+    }
     auto finish = [&](bool failed) {
         if (failed) rejectedIslands.push_back({island.ground, S.time + 200});
         if (const Entity* h = S.get(island.lifter)) if (h->owner == player) {
@@ -421,7 +516,8 @@ void AiPlayer::islandOps() {
         island = IslandMission{}; nextIsland = S.time + (failed ? 12 : 20);
     };
     if (!island.active) {
-        if (S.time < (pl.difficulty == 3 ? 175 : 230) || pl.money < 4000 || (int)colonies.size() >= cap) return;
+        if (pl.money < 4000 || (int)colonies.size() >= cap) return;
+        if (S.time < (pl.difficulty == 3 ? 175 : 230)) return;
         float best = -1e9; Vec2 ground, landing;
         auto sample = [&](float cx, float cy, float rx, float ry) {
             Vec2 center(cx * TILE, cy * TILE);
@@ -509,7 +605,10 @@ void AiPlayer::islandOps() {
     }
     if (island.stage == IslandMission::Board) {
         if (d->carrier == island.lifter) {
-            island.stage = IslandMission::Fly; island.deadline = S.time + 90;
+            // Ocean islands can be far from the starting corner. Allow for
+            // the actual flight distance, landing and unloading before retrying.
+            island.stage = IslandMission::Fly;
+            island.deadline = S.time + 45 + 1.8f * dist(h->pos, island.landing) / std::max(1.0f, h->ut().speed);
             S.cmdUnload(island.lifter, true, island.landing);
         } else if (h->order == O_IDLE && d->order != O_ENTER) S.cmdEnter({island.dozer}, island.lifter);
         return;
@@ -539,10 +638,16 @@ void AiPlayer::islandOps() {
         bool hq = false;
         if (S.countRole(player, BR_HQ, false) < empireHqLimit()) hq = build(base+BR_HQ, 1500);
         if (hq || build(bunker, 950)) island.anchor = S.get(dz)->targetEnt;
+        else {
+            // Clear a usable footprint on a wooded island rather than leaving
+            // the dozer idle until the mission times out.
+            Vec2 site;
+            trimForHq(dz, base+BR_HQ, at, 10, site);
+        }
         return;
     }
     if (!anchor->constructed) { S.cmdAssist({dz}, island.anchor); return; }
-    const int support[] = {base+BR_TURRET, base+BR_AATURRET, cyber ? B_C_ANTINUKE : B_K_ANTINUKE, base+BR_INCOME};
+    const int support[] = {base+BR_TURRET, base+BR_AATURRET, base+BR_INCOME, base+BR_BARRACKS};
     for (int type : support) {
         bool has = false;
         for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.type == type && dist(e.pos, at) < 14 * TILE &&

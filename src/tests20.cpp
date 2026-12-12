@@ -140,11 +140,13 @@ bool learnUpdateTest(u64 seed) {
             VERIFY20(!r.load(path.c_str()) && r.prof[2].n == 6 && r.docN[DOC_TURTLE] == 5,
                      "truncated history replaced the current brain");
         }
-        // v24 used the same unit table with only its original per-unit weights.
+        // v24 had 86 unit rows with only its original per-unit weights.
         size_t evidence = text.find("unit-evidence");
         size_t doctrines = text.find("doctrines");
         VERIFY20(evidence != std::string::npos && doctrines > evidence, "production evidence missing from the file");
-        std::string v24 = "onehour-brain 24" + text.substr(16, evidence - 16) + text.substr(doctrines);
+        size_t v24End = text.find('\n', text.find('\n') + 1) + 1;
+        for (int k = 0; k < 86; ++k) v24End = text.find('\n', v24End) + 1;
+        std::string v24 = "onehour-brain 24" + text.substr(16, v24End - 16) + text.substr(doctrines);
         f = fopen(path.c_str(), "w"); VERIFY20(f, "cannot write a v24 fixture"); fputs(v24.c_str(), f); fclose(f);
         Brain old;
         VERIFY20(old.load(path.c_str()) && old.unitSamples[U_C_TANK] == 17 && old.prof[2].n == 6 &&
@@ -245,7 +247,7 @@ bool learnUpdateTest(u64 seed) {
     }
     // ---- Both runs face the same scripted arrival. Letting an independent
     // opponent choose when to fly gave the two commanders different deadlines.
-    int aaWith = 0, aaWithout = 0;
+    int aaWith = 0, aaWithout = 0, coverageWith = 0, coverageWithout = 0;
     constexpr float aircraftArrival = 300.0f;
     constexpr u64 profileScenarioSeed = 12345;  // keep the opening, build sites and opponent start fixed for this comparison
     for (int run = 0; run < 2; run++) {
@@ -263,17 +265,23 @@ bool learnUpdateTest(u64 seed) {
         g_ai.ais[0].feat2 &= ~(F2_EXPAND | F2_FORTIFY | F2_EMPIRE);
         g_ai.ais[1].player = -1;
         g_sim.players[0].money += 10000;
-        run20(aircraftArrival);
+        int coverage = 0;
+        run20(aircraftArrival, [&] {
+            if (g_sim.time >= 180.0f && g_sim.tick % (10 * SIM_HZ) == 0)
+                coverage += g_sim.countRole(0, BR_AATURRET, true);
+            return true;
+        });
         int aa = g_sim.countRole(0, BR_AATURRET, true);
         (run == 0 ? aaWith : aaWithout) = aa;
+        (run == 0 ? coverageWith : coverageWithout) = coverage;
         VERIFY20(g_ai.ais[0].oppProf == (run == 0 ? &brains[0].prof[context] : nullptr),
                  "the commander did not consult the opponent model (or did without FEAT_PROFILE)");
         Ref aircraft = g_sim.spawnUnit(U_K_JET, 1, g_sim.players[1].basePos);
         VERIFY20(g_sim.get(aircraft) && g_sim.get(aircraft)->isAir(), "scripted aircraft did not arrive");
     }
-    if (aaWith < 5 || aaWith <= aaWithout)
-        fprintf(stderr, "learnupdatetest: before %.0f s, %d completed batteries with profile, %d without\n", aircraftArrival, aaWith, aaWithout);
-    VERIFY20(aaWith >= 5 && aaWith > aaWithout, "an air force foretold by the model got no extra anti-air ahead of it");
+    if (aaWith < 5 || aaWith <= aaWithout || coverageWith <= coverageWithout)
+        fprintf(stderr, "learnupdatetest: before %.0f s, batteries %d vs %d, cumulative ten-second coverage %d vs %d\n", aircraftArrival, aaWith, aaWithout, coverageWith, coverageWithout);
+    VERIFY20(aaWith >= 5 && aaWith > aaWithout && coverageWith > coverageWithout, "an air force foretold by the model did not gain more and earlier anti-air coverage");
     // ---- an enemy commander that has met this person before tells them what it has readied for (and one meeting them first says nothing of it)
     for (int run = 0; run < 2; run++) {
         Brain brains[4];

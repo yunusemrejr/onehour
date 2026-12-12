@@ -27,6 +27,7 @@ static void usage() {
            "  --home CORNER    nw, ne, sw, se or random\n"
            "  --inputtest      run the UI suite with sampled rendering during long waits\n"
            "  --maptest        check all layouts and starting positions\n"
+           "  --tempesttest, --stormislandtest, --armyislandtest   Crown, quakes, alliances, Storm Island, colonies and learning\n"
            "  --gallery DIR    render the setup, game and overlay states to BMPs\n"
            "  --selftest [T]   run an AI-only game headless for T seconds of sim time and report\n"
            "  --shot FILE      render a frame to FILE (BMP) after --ticks and exit (headless)\n"
@@ -1320,6 +1321,8 @@ static bool aidTest(u64 seed) {
         bool ai[4] = { false, true, true, true }; int diff[4] = { 1, 1, 3, 1 }; int team[4] = { 0, 0, 1, 1 };
         g_sim.init(4, fac, ai, diff, team, seed + fi);
         for (int p = 0; p < 4; p++) std::fill(g_sim.players[p].explored.begin(), g_sim.players[p].explored.end(), 1);
+        // Attribute cash changes only to the flight, not periodic HQ payouts.
+        for (auto& e : g_sim.ents) if (e.alive && Sim::isHq(e)) e.hqPayAt = INFINITY;
         auto techNear = [&](int p, Vec2 at, int skip) -> Ref {   // a finished tech structure of p's army near 'at' (skip: candidate sites passed over)
             int type = firstBuildOf(g_sim.players[p].faction) + BR_TECH;
             for (int r = 3; r < 24; r++) for (int dy = -r; dy <= r; dy++) for (int dx = -r; dx <= r; dx++) {
@@ -1334,7 +1337,7 @@ static bool aidTest(u64 seed) {
         auto dozers = [&](int p) { int n = 0; for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && e.owner == p && e.ut().role == UR_DOZER) n++; return n; };
         auto nearestArmies = [&](Vec2 at, std::vector<int>& out) {   // brute force, independent of the game's own code
             float best[4] = { -1, -1, -1, -1 };
-            for (auto& e : g_sim.ents) if (e.alive && e.kind != EK_RESOURCE && e.owner > 0) {
+            for (auto& e : g_sim.ents) if (e.alive && e.kind != EK_RESOURCE && e.owner > 0 && e.owner < g_sim.numPlayers) {
                 float d;
                 if (e.isBuilding()) { float x0 = e.tx * TILE, y0 = e.ty * TILE, x1 = x0 + e.bt().w * TILE, y1 = y0 + e.bt().h * TILE; float dx = std::max({x0 - at.x, 0.0f, at.x - x1}), dy = std::max({y0 - at.y, 0.0f, at.y - y1}); d = std::sqrt(dx * dx + dy * dy); }
                 else d = std::max(0.0f, dist(at, e.pos) - e.radius());
@@ -1493,6 +1496,10 @@ static bool dropTest(u64 seed) {
         if (g_sim.cmdParadrop(0, target)) return fail("paradrop ignored its cooldown");
         if (std::abs(g_sim.dropWait(0) - 120.0f) > 0.5f) return fail("cooldown is not two minutes");
         if (g_sim.airlifts.size() != 1) return fail("no cargo plane");
+        int escorts = 0;
+        for (const auto& f : g_sim.fleetArrivals) if (f.owner == 0 && f.air && f.escort) ++escorts;
+        if (escorts != DROP_ESCORT_HELIS) return fail("missing paradrop escort");
+        wantAir += escorts;
         bool sawFall = false; int maxFalling = 0;
         for (int t = 0; t < 20 * 50 && !g_sim.airlifts.empty(); t++) {   // (a plane flies its track edge to edge: about 45 s from a diagonal base on the 384 map, 40 s on the old 320 one)
             g_sim.step(); g_sim.events.clear();
@@ -1512,7 +1519,7 @@ static bool dropTest(u64 seed) {
             if (dist(e.pos, target) > (DROPS[fac[0]].radius + 6.0f) * TILE && dist(e.pos, g_sim.players[0].basePos) > 10 * TILE) return fail("a paratrooper landed far from the drop zone");
         }
         if (inf != wantInf || veh != wantVeh + 1 /* the starting dozer */ || air - beforeAir != wantAir) { fprintf(stderr, "droptest: landed %d infantry %d vehicles %d aircraft (manifest said %d/%d/%d)\n", inf, veh, air - beforeAir, wantInf, wantVeh, wantAir); return fail("the load that landed is not the manifest the plane loaded"); }
-        if (g_sim.countUnits(0) - before != (int)want.size() + jeepsIn * JEEP_SEATS) return fail("wrong unit count");
+        if (g_sim.countUnits(0) - before != (int)want.size() + jeepsIn * JEEP_SEATS + escorts) return fail("wrong unit count");
         {   // the jeeps carry one rifleman, one sniper, one thrower and rocket troopers in the rest; they shoot from inside
             int jeeps = 0, aboard = 0;
             for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isUnit() && e.ut().kind == UK_VEH && e.ut().cargoCap > 0) {
@@ -1577,7 +1584,7 @@ static bool dropTest(u64 seed) {
             int got2 = g_sim.countUnits(0) - before2, topJeeps = (int)std::count(top.begin(), top.end(), fac[0] == F_CYBER ? U_C_JEEP : U_K_JEEP);
             if (topJeeps != g_sim.dropJeeps(0) || topJeeps <= jeepsIn) { fprintf(stderr, "droptest: the top tier carried %d jeeps (a fresh drop has %d, the manifest says %d)\n", topJeeps, jeepsIn, g_sim.dropJeeps(0)); return false; }
             { bool keep = pl.upg[UPG_RUGGED]; pl.upg[UPG_RUGGED] = true; int allJeeps = g_sim.dropJeeps(0); pl.upg[UPG_RUGGED] = keep; if (allJeeps != DROP_JEEPS_MAX) return fail("an army with everything unlocked does not drop the most jeeps"); }
-            if (got2 != (int)top.size() + topJeeps * JEEP_SEATS) { fprintf(stderr, "droptest: the top-tier drop landed %d of %d\n", got2, (int)top.size() + topJeeps * JEEP_SEATS); return false; }
+            if (got2 != (int)top.size() + topJeeps * JEEP_SEATS + DROP_ESCORT_HELIS) { fprintf(stderr, "droptest: the top-tier drop landed %d of %d\n", got2, (int)top.size() + topJeeps * JEEP_SEATS + DROP_ESCORT_HELIS); return false; }
             if (got2 <= (int)want.size() + jeepsIn * JEEP_SEATS) return fail("the top-tier drop is not bigger than the first one");
             printf("droptest upgrades %s: ok (tier 1 -> tier 3 grew the load from %d to %d units, snipers in it, cooldown %d s -> %d s)\n", FACTION_NAME[fac[0]], (int)want.size(), got2, (int)DROP_TIERS[0].cooldown, (int)DROP_TIERS[2].cooldown);
         }
@@ -3201,6 +3208,10 @@ static bool fireShot(int ticks) {
     return true;
 }
 
+bool armyIslandTest(u64 seed);
+bool stormIslandTest(u64 seed);
+bool tempestTest(u64 seed);
+bool tempestGallery(const char* path);
 int main(int argc, char** argv) {
     if (const char* as = getenv("ONEHOUR_ARTSHEET")) { writeArtSheet(as); return 0; }   // preview only: no window, no game state
     if (const char* bs = getenv("ONEHOUR_BUNKERSHEET")) { writeBunkerSheet(bs); return 0; }
@@ -3234,6 +3245,9 @@ int main(int argc, char** argv) {
         }
         else if (a == "--signal") g_game.menu.signalRun = true;
         else if (a == "--signaltest") return signalTest() ? 0 : 1;
+        else if (a == "--armyislandtest") return armyIslandTest(seed) ? 0 : 1;
+        else if (a == "--stormislandtest") return stormIslandTest(seed) ? 0 : 1;
+        else if (a == "--tempesttest") return tempestTest(seed) ? 0 : 1;
         else if (a == "--maptest") return mapLayoutsTest() ? 0 : 1;
         else if (a == "--gallery" && i+1 < argc) { gallery = argv[++i]; headless = software = true; }
         else if (a == "--software") software = true;
@@ -4011,6 +4025,50 @@ int main(int argc, char** argv) {
                 for (int t = 0; t < n; t++) { g_sim.step(); g_sim.events.clear(); }
                 if (Entity* fe = g_sim.get(follow)) stealthCam = Vec2(clampf(fe->pos.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(fe->pos.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
             }
+            if (const char* scene = getenv("ONEHOUR_TEMPEST")) {
+                const int p = g_sim.humanPlayer;
+                const bool cyber = g_sim.players[p].faction == F_CYBER;
+                const std::string mode(scene);
+                Vec2 focus;
+                if (mode == "storm" || mode == "coast") {
+                    g_sim.players[p].revealUntil = g_sim.time + 120;
+                    g_game.selection = {g_sim.stormCore};
+                    focus = g_sim.get(g_sim.stormCore)->pos;
+                    if (mode == "coast") focus.x += (STORM_ISLE_RX - 3) * TILE;
+                } else {
+                    const int type = cyber ? B_C_SPIRE : B_K_SPIRE;
+                    const Vec2 base = g_sim.players[p].basePos;
+                    Ref spire;
+                    for (int r = 6; r <= 30 && !spire.valid(); ++r)
+                        for (int dy = -r; dy <= r && !spire.valid(); ++dy) for (int dx = -r; dx <= r; ++dx) {
+                            const int x = tileOf(base.x) + dx, y = tileOf(base.y) + dy;
+                            if (std::max(std::abs(dx), std::abs(dy)) == r && g_sim.canPlace(p, type, x, y)) {
+                                spire = g_sim.placeBuilding(type, p, x, y, true); break;
+                            }
+                        }
+                    if (!spire.valid()) return 1;
+                    focus = g_sim.get(spire)->pos;
+                    g_game.selection = {spire};
+                    for (int i = 0; i < 4; ++i) {
+                        Ref u = g_sim.spawnUnit(cyber ? U_C_HAIMASU : U_K_HAIMASU, p, g_map.nearestFree(focus + Vec2(-92 + i * 62, 116), 8));
+                        g_sim.get(u)->angle = -0.4f + i * 0.7f;
+                        if (mode == "jeep" && !i) g_game.selection = {u};
+                    }
+                    if (mode == "ready" || mode == "spent") g_sim.get(spire)->siloTimer = 0;
+                    if (mode == "spent") g_sim.cmdCrown(p, spire, g_sim.players[1].basePos);
+                    if (mode == "quake") g_sim.quake = {focus, g_sim.time + 7, 11 * TILE, 1};
+                    if (mode == "chart") {
+                        g_sim.quake = {focus, g_sim.time + 7, 11 * TILE, 1};
+                        g_game.atlasOpen = true;
+                        g_game.atlasCursor = focus;
+                    }
+                    if (mode == "dozer") for (auto& e : g_sim.ents) if (e.alive && e.owner == p && e.isUnit() && e.ut().role == UR_DOZER) {
+                        g_game.selection = {g_sim.refOf(e)}; break;
+                    }
+                }
+                stealthCam = focus - Vec2(SCREEN_W / 2, VIEW_H / 2);
+                haveStealthCam = true;
+            }
             if (haveStealthCam) g_game.cam = stealthCam;
             g_game.renderAlpha = 1;
             if (viewPlayer != 0 || getenv("ONEHOUR_REVEAL")) { std::fill(g_sim.players[0].explored.begin(), g_sim.players[0].explored.end(), 1); }
@@ -4673,6 +4731,7 @@ int main(int argc, char** argv) {
             g_game.openScience(fact); g_game.scienceClicks = clicks; g_game.scienceOpenedAt = g_game.wallTime - secs;
         }
         g_game.render();
+        if (const char* mode = getenv("ONEHOUR_TEMPEST")) if (std::string(mode) == "gallery" && !tempestGallery(shot)) return 1;
         if (!g_game.screenshot(shot)) {
             fprintf(stderr, "Could not save %s: %s\n", shot, SDL_GetError());
             g_gfx.shutdown(); SDL_Quit(); return 1;

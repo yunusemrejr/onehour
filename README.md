@@ -14,6 +14,27 @@ under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of
 
 ![The One Hour skirmish desk showing a selectable home base and the Clanker roster on Crossroads](docs/skirmish.png)
 
+## Crown Spire and Storm Island
+
+After building your tech structure, select a military dozer and press **V**. The **Crown Spire** costs **$450,000** and takes two minutes to build. Each army can finish one per match. Protect the construction site. Once complete, the Spire has your Command Center's health, cannot be damaged, captured or sold, and keeps the satellite online. It pays the equivalent of 20 civilian houses every ten seconds. Keep another ordinary building standing or your army surrenders, even if it still has units.
+
+| Spire control | Effect |
+| --- | --- |
+| **H** | Queue a **Haimasu** for $350. The six-wheel jeep has 14,400 HP, sniper stealth, seven seats and the firepower of 20 standard jeeps. Production takes eight seconds each, with no lifetime limit. |
+| **N**, then click a location | Launch the **Crown strike**. The 15-minute clock starts when construction finishes. There is one launch across all armies. The first to fire spends it for everyone. **Esc** cancels aiming without spending it. |
+
+The strike cannot be stopped. It covers the same area as the Bunker from Hell's strongest strike. It wipes out units, ordinary buildings and even Bastion Walls, regardless of allegiance. Command Centers and Bunkers from Hell lose 90% of their remaining health. Finished Spires and Storm Island Command survive. Fallout weakens over time but never disappears. A protective field can shield units there.
+
+![The Crown Spire ready beside a Cyber Command Core and four Haimasus](docs/crown-spire.png)
+
+Press **F3**, then **I** to jump to **Storm Island** in the far northwest. Grey clouds, rain and lightning cover a broad, buildable basalt plateau. Five snipers, three attack boats, two gunships and two Scuba Assassins defend it. The command post replaces lost defenders after 45 seconds. Send a spy to capture the post. The first capture ends replacements for the rest of the match and puts surviving guards under the occupier's control. Bring a military dozer to build a base.
+
+![A lightning flash over Storm Island Command](docs/storm-island.png)
+
+**Earthquakes** give eight seconds of warning. Check the marked area on the field map, move ground units out and watch for an aftershock five seconds later. **Allies** warn you twice before breaking away on the third nuclear incident. Hits less than five seconds from the same incident count together.
+
+Computer commanders use spare builders delivered by aid flights, clear trees with Waymakers, and build up island bases while the home army keeps working. Find and Destroy splits hunters across targets. Nuclear Warfare checks allies in the blast area and reserves locations already under attack. Switching to Protect Us ends Nuclear Warfare.
+
 ## Signal Run
 
 Press **S** in setup to switch between classic Skirmish and Signal Run. There are four radio sites around the lake. You have 90 seconds to reach the first one. The active zone then moves clockwise every 90 seconds. Send a few units ahead or take the last seconds at the current site.
@@ -63,9 +84,13 @@ Signal Run uses the existing commander profiles and keeps its match results out 
 
 Each unit type learns how much value it tends to deliver against the mix of opponents it encounters. A discounted ridge regression gives recent observations more weight. The commander relies less on a prediction when it has seen few similar lineups, and compares options it can afford to produce. A canceled order or an order refunded when a building changes hands or falls no longer counts as production spending.
 
-The game reads brain files from versions 2 through 25. Older unit weights become the starting estimates for the new model. Version 25 also records the evidence behind each estimate. A file the loader rejects is left in place. Use `ONEHOUR_BRAIN` to try a separate history.
+Commanders learn unit matchups from fights with other armies. Structure damage contributes to the raid outcome separately, so an undefended building cannot teach the army which unit counters a tank. A history of early air raids also changes how soon the commander builds air defenses.
+
+The game reads brain files from versions 2 through 26. Older unit weights become the starting estimates for the new model. Version 26 preserves version 25 evidence and adds rows for the new units. A file the loader rejects is left in place. Use `ONEHOUR_BRAIN` to try a separate history.
 
 Run `./run.sh --signaltest` to check capture rules, rotation, AI participation and training isolation. `--signal --selftest 600` plays up to ten simulated minutes. `--soundcheck` checks the music loop, stereo mix, radio and mute.
+
+Run `./run.sh --tempesttest` for the Spire, Haimasu, earthquakes, diplomacy and automatic orders. `--stormislandtest` checks terrain, patrols and capture. `--armyislandtest` checks colony growth, cargo flights, migration and controlled counter choices. These tests measure specific decisions.
 
 Run `./run.sh --maptest` for routes, resources, starting corners and refunds. `--learnupdatetest` checks migration, opponent profiles and held-out synthetic predictions. `--inputtest` exercises SDL controls with sampled rendering during long waits. `--uitest` renders every frame. `--gallery build/gallery` saves a set of developer screenshots, including simulated result screens.
 
