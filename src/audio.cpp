@@ -9,6 +9,7 @@ const float TAU = 6.2831853f;
 const float BED_LOOP = 7.5f;   // seconds in one ambience loop: every LFO in a bed runs whole cycles over it, so the loop repeats cleanly
 const float BED_FADE = 0.5f;   // the wrap is a crossfade of this length (a bed is synthesized 8 s long and cut to BED_LOOP)
 enum { BED_WIND, BED_SEA, BED_RAIN, BED_STORM, BED_BATTLE };
+constexpr float MASTER_LEVEL = 0.8f;
 
 // RBJ biquad (type 0 low-pass, 1 high-pass, 2 band-pass with 0 dB peak). Swept filters re-tune it every few samples, which is cheap enough.
 struct Bq {
@@ -193,11 +194,11 @@ float knee(float x) {
     return x < 0 ? -y : y;
 }
 
-// the WAV writer for --soundcheck: 16-bit stereo (mono sources are written to both channels)
-void writeWav(const std::string& path, const std::vector<float>& d) {
+// 16-bit stereo WAV. Mono sources are written to both channels.
+void writeWav(const std::string& path, const std::vector<float>& d, bool stereo = false) {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) { printf("  cannot write %s\n", path.c_str()); return; }
-    const uint32_t rate = AUDIO_RATE, dataBytes = (uint32_t)d.size() * 4;
+    const uint32_t rate = AUDIO_RATE, dataBytes = (uint32_t)d.size() * (stereo ? 2 : 4);
     unsigned char h[44];
     auto put32 = [&](int at, uint32_t v) { for (int i = 0; i < 4; i++) h[at + i] = (unsigned char)(v >> (8 * i)); };
     auto put16 = [&](int at, uint32_t v) { h[at] = (unsigned char)v; h[at + 1] = (unsigned char)(v >> 8); };
@@ -205,10 +206,10 @@ void writeWav(const std::string& path, const std::vector<float>& d) {
     put32(24, rate); put32(28, rate * 4); put16(32, 4); put16(34, 16); memcpy(h + 36, "data", 4); put32(40, dataBytes);
     fwrite(h, 1, 44, f);
     std::vector<unsigned char> pcm(dataBytes);
-    for (size_t i = 0; i < d.size(); i++) {
-        int16_t v = (int16_t)std::lrintf(clampf(d[i], -1, 1) * 32767.0f);
-        pcm[i * 4] = (unsigned char)v; pcm[i * 4 + 1] = (unsigned char)((uint16_t)v >> 8);
-        pcm[i * 4 + 2] = pcm[i * 4]; pcm[i * 4 + 3] = pcm[i * 4 + 1];
+    for (size_t i = 0; i < pcm.size() / 2; i++) {
+        u16 v = (u16)(int16_t)std::lrintf(clampf(d[stereo ? i : i / 2], -1, 1) * 32767.0f);
+        pcm[i * 2] = (unsigned char)v;
+        pcm[i * 2 + 1] = (unsigned char)(v >> 8);
     }
     fwrite(pcm.data(), 1, pcm.size(), f);
     fclose(f);
@@ -228,12 +229,14 @@ void Reverb::init() {
 
 void Reverb::process(float in, float& outL, float& outR) {
     float o[2];
+    // The bias prevents floating-point denormals as a tail goes quiet.
+    const float input = in * 0.1f + 1e-20f;
     for (int ch = 0; ch < 2; ch++) {
         float acc = 0;
         for (auto& c : comb[ch]) {
             float y = c.buf[c.pos];
-            c.store = y * (1 - damp) + c.store * damp;   // the damping is a low-pass inside the loop: the tail gets darker
-            c.buf[c.pos] = in * 0.1f + c.store * feedback;
+            c.store = y * (1 - damp) + c.store * damp;
+            c.buf[c.pos] = input + c.store * feedback;
             if (++c.pos >= (int)c.buf.size()) c.pos = 0;
             acc += y;
         }
@@ -253,10 +256,9 @@ void Reverb::process(float in, float& outL, float& outR) {
 void Audio::synthAll() {
     auto t0 = std::chrono::steady_clock::now();
     reverb.init();
-    bus.assign(8192, 0.0f);   // the reverb send of one callback block (pre-sized: the audio thread never allocates)
     // each clip is peak-normalized to its own level (UI quiet, blasts loud). Guns and blasts get AUDIO_VARIANTS takes (other seeds and a
     // few percent of pitch), so repeated shots do not sound identical.
-    auto make = [&](Sound id, float sec, int nv, float peak, auto gen) {
+    auto make = [&](int id, float sec, int nv, float peak, auto gen) {
         clips[id].nv = nv;
         for (int v = 0; v < nv; v++) {
             Synth s(sec, 0xC0FFEEull + 7919ull * (v + 1) + 104729ull * (u64)id);
@@ -445,6 +447,30 @@ void Audio::synthAll() {
         s.bpNoise(3000, 1400, 0.9f, 1.0f, 0.0005f, 0.02f, 0.9f, 0.12f);              // the crack
         s.sweep(90, 30, 0.9f, 0.003f, 0.12f, 0.1f, 0.9f, 0.6f);                      // the boom
     });
+    // Four short transmissions. Their rhythms and pitch direction are
+    // distinct on speakers as well as in headphones.
+    make(SND_COUNT + 0, 0.69f, 1, 0.34f, [](Synth& s, float) {
+        s.bpNoise(3300, 2400, 1.4f, 0.26f, 0.001f, 0.022f, 0, 0.10f);
+        s.fm(330, 330, 2, 0.8f, 0.1f, 0.55f, 0.006f, 0.042f, 0.052f, 0.13f);
+        s.fm(494, 494, 2, 0.75f, 0.1f, 0.55f, 0.006f, 0.045f, 0.171f, 0.14f);
+        s.bell(659, 0.85f, 0.300f, 0.39f, 0.068f);
+    });
+    make(SND_COUNT + 1, 0.77f, 1, 0.33f, [](Synth& s, float) {
+        s.bell(294, 0.66f, 0, 0.42f, 0.076f);
+        s.bell(440, 0.63f, 0.105f, 0.51f, 0.088f);
+        s.bell(587, 0.81f, 0.214f, 0.556f, 0.102f);
+        s.bell(881, 0.24f, 0.235f, 0.535f, 0.091f);
+    });
+    make(SND_COUNT + 2, 0.54f, 1, 0.29f, [](Synth& s, float) {
+        s.fm(385, 354, 1.5f, 1.1f, 0.14f, 0.7f, 0.007f, 0.037f, 0, 0.18f);
+        s.fm(385, 354, 1.5f, 1.1f, 0.14f, 0.7f, 0.007f, 0.037f, 0.17f, 0.18f);
+        s.bpNoise(2700, 1600, 0.9f, 0.43f, 0.002f, 0.031f, 0.31f, 0.16f);
+    });
+    make(SND_COUNT + 3, 0.79f, 1, 0.36f, [](Synth& s, float) {
+        s.fm(486, 462, 2, 0.8f, 0.08f, 0.6f, 0.008f, 0.056f, 0, 0.24f);
+        s.fm(348, 327, 1.5f, 0.9f, 0.09f, 0.74f, 0.007f, 0.083f, 0.18f, 0.49f);
+        s.bell(165, 0.3f, 0.22f, 0.57f, 0.098f);
+    });
     // ---- ambience beds: 8 s synthesized, looped at 7.5 s with a 0.5 s crossfade (see Synth::loop); RMS-levelled
     auto bed = [&](int b, u64 seed, float rms, auto gen) {
         Synth s(8.0f, seed);
@@ -502,41 +528,56 @@ void Audio::synthAll() {
         s.crackle(0, 8, 5, 0.05f, 0.01f, 1400);
     });
     beds[BED_WIND].target = 0.35f;   // the wind runs from the start
+    score.prepare();
     synthMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
 // ------------------------------------------------------------ device
 void Audio::callback(void* ud, u8* stream, int len) {
-    Audio* a = (Audio*)ud;
-    float* out = (float*)stream;
-    int frames = len / (int)(sizeof(float) * 2);
-    memset(out, 0, len);
-    a->mixInto(out, frames);
+    Audio& a = *static_cast<Audio*>(ud);
+    std::memset(stream, 0, len);
+    float* out = reinterpret_cast<float*>(stream);
+    int frames = len / int(sizeof(float) * 2);
+    // Most devices use the requested 512-frame block. Splitting a larger
+    // block keeps all scratch memory fixed, even for a different backend.
+    while (frames > 0) {
+        int n = std::min(frames, BLOCK_FRAMES);
+        a.mixInto(out, n);
+        out += 2 * n;
+        frames -= n;
+    }
 }
 
 void Audio::mixInto(float* out, int frames) {
-    float master = muted ? 0.0f : masterVolume;
-    if ((int)bus.size() < frames) bus.resize(frames);
-    std::fill(bus.begin(), bus.begin() + frames, 0.0f);
+    std::fill_n(bus.begin(), frames, 0.0f);
     // ambience beds: each glides to its target over ~0.4 s and loops on its own clock
     float glide = 1 - std::exp(-frames / (0.4f * AUDIO_RATE));
     for (auto& b : beds) {
         b.level += (b.target - b.level) * glide;
         if (b.d.empty()) continue;
-        float g = b.level * master;
         size_t n = b.d.size();
+        if (b.level < 1e-5f && b.target == 0) {
+            b.level = 0;
+            b.pos += frames;
+            if (b.pos >= n) b.pos -= n;
+            continue;
+        }
         for (int i = 0; i < frames; i++) {
-            float v = b.d[b.pos] * g;
+            float v = b.d[b.pos] * b.level;
             out[i * 2] += v; out[i * 2 + 1] += v;
             if (++b.pos >= n) b.pos = 0;
         }
     }
     // voices: fractional read with linear interpolation, one-pole low-pass, constant-power pan, and a send to the room
+    bool radio = false;
+    float impact = 0;
     for (auto& v : voices) {
         if (v.clip < 0) continue;
         const std::vector<float>& d = clips[v.clip].var[v.var];
         int size = (int)d.size();
-        float gl = v.gainL * master, gr = v.gainR * master, send = v.send * master;
+        float strength = std::max(v.gainL, v.gainR);
+        radio |= v.priority >= 2 && v.delay < frames;
+        if (v.send > 0) impact = std::max(impact, v.env);
         for (int i = 0; i < frames; i++) {
             if (v.delay > 0) { v.delay--; continue; }
             int idx = (int)v.pos;
@@ -544,23 +585,34 @@ void Audio::mixInto(float* out, int frames) {
             float s = d[idx] + (d[idx + 1] - d[idx]) * (v.pos - idx);
             v.pos += v.rate;
             v.lp += (s - v.lp) * v.lpA;
-            v.env = std::max(std::abs(v.lp), v.env * 0.99993f);
-            out[i * 2] += v.lp * gl; out[i * 2 + 1] += v.lp * gr;
-            bus[i] += v.lp * send;
+            v.env = std::max(std::abs(v.lp) * strength, v.env * 0.99993f);
+            out[i * 2] += v.lp * v.gainL; out[i * 2 + 1] += v.lp * v.gainR;
+            bus[i] += v.lp * v.send;
         }
     }
+    float targetDuck = radio ? 0.46f : 1.0f - std::min(impact * 0.75f, 0.34f);
+    duck += (targetDuck - duck) * (1 - std::exp(-frames / ((targetDuck < duck ? 0.06f : 0.55f) * AUDIO_RATE)));
+    score.mix(out, frames, scorePressure, musicEnabled() ? scorePresence * duck : 0.0f);
+
     // room, then a limiter: the gain drops at once when the peak passes 0.9 and climbs back over ~0.15 s; the knee keeps every sample under 1
     const float lim = 0.9f, relK = 1 - std::exp(-1 / (0.15f * AUDIO_RATE));
+    const float masterTarget = isMuted() ? 0.0f : MASTER_LEVEL;
+    const float masterStep = MASTER_LEVEL / (0.028f * AUDIO_RATE);
+    const float masterEnd = masterLevel + clampf(masterTarget - masterLevel, -masterStep * frames, masterStep * frames);
+    const float masterDelta = (masterEnd - masterLevel) / frames;
     for (int i = 0; i < frames; i++) {
         float wl, wr;
         reverb.process(bus[i], wl, wr);
-        float L = out[i * 2] + wl * 0.6f, R = out[i * 2 + 1] + wr * 0.6f;
+        float L = (out[i * 2] + wl * 0.6f) * masterLevel;
+        float R = (out[i * 2 + 1] + wr * 0.6f) * masterLevel;
         float peak = std::max(std::abs(L), std::abs(R));
         float target = peak > lim ? lim / peak : 1.0f;
         if (target < limGain) limGain = target; else limGain += (target - limGain) * relK;
         out[i * 2] = knee(L * limGain); out[i * 2 + 1] = knee(R * limGain);
+        masterLevel += masterDelta;
     }
-    clock += frames / (float)AUDIO_RATE;
+    masterLevel = masterEnd;
+    clock += frames;
 }
 
 bool Audio::init() {
@@ -579,12 +631,13 @@ bool Audio::init() {
 
 void Audio::shutdown() {
     if (dev) { SDL_CloseAudioDevice(dev); dev = 0; }
+    ok = false;
 }
 
 // ------------------------------------------------------------ playing
-void Audio::playAt(Sound s, Vec2 pos, bool isUi, float gain, float wet, float delaySec, float fcOverride) {
-    if (!ok || s <= SND_NONE || s >= SND_COUNT || clips[s].nv == 0) return;
-    float gl = gain * 0.7f, gr = gain * 0.7f, fc = 16000.0f;
+void Audio::playAt(int s, Vec2 pos, bool isUi, float gain, float wet, float delaySec, float fcOverride) {
+    if (!ok || s <= SND_NONE || s >= CLIPS || clips[s].nv == 0 || isMuted()) return;
+    float gl = gain * 0.7f, gr = gain * 0.7f, fc = 16000.0f, attenuation = 1;
     if (!isUi) {
         // attenuate by distance outside the view; the farther, the quieter and the duller (a one-pole low-pass)
         float dx = 0, dy = 0;
@@ -595,6 +648,7 @@ void Audio::playAt(Sound s, Vec2 pos, bool isUi, float gain, float wet, float de
         float att = 1.0f - dist;
         if (att <= 0.02f) return;
         att *= att;
+        attenuation = att;
         float pan = clampf((pos.x - camX - vw * 0.5f) / (vw * 0.7f), -1, 1);
         float th = (pan + 1) * 0.25f * 3.14159265f;   // constant power: cos^2 + sin^2 = 1 across the stereo field
         gl = gain * att * 0.7f * std::cos(th);
@@ -602,40 +656,64 @@ void Audio::playAt(Sound s, Vec2 pos, bool isUi, float gain, float wet, float de
         fc = 16000.0f * std::pow(1400.0f / 16000.0f, dist);
     }
     if (fcOverride > 0) fc = fcOverride;
+    int priority = isUi ? 1 : 0;
+    if (s >= SND_COUNT || s == SND_ATTACKED || s == SND_LOWPOWER || s == SND_NUKE) priority = 2;
+    if (s == SND_VICTORY || s == SND_DEFEAT) priority = 3;
     if (dev) SDL_LockAudioDevice(dev);
-    // throttle: the same sound at most every 30 ms (a gun firing on every tick is one sound, not a buzz)
-    if (delaySec <= 0 && clock - lastPlay[s] < 0.03f) { if (dev) SDL_UnlockAudioDevice(dev); return; }
-    lastPlay[s] = clock;
+    // Throttle repeats without losing a clip played before the first callback.
+    if (delaySec <= 0 && lastPlay[s] && clock + 1 - lastPlay[s] < AUDIO_RATE * 30 / 1000) {
+        if (dev) SDL_UnlockAudioDevice(dev);
+        return;
+    }
     // a voice: a free one, unless this sound already has its share; otherwise steal the quietest (then the oldest) of this sound, or of all
     int same = 0;
     for (auto& v : voices) if (v.clip == s) same++;
     int slot = -1;
     if (same < PER_SOUND) for (int i = 0; i < MAX_VOICES; i++) if (voices[i].clip < 0) { slot = i; break; }
     if (slot < 0) {
-        float best = 1e18f, bestT = 1e18f;
+        int weakest = priority;
+        float quietest = 1e18f;
+        u64 oldest = UINT64_MAX;
         for (int i = 0; i < MAX_VOICES; i++) {
             const Voice& v = voices[i];
             if (same >= PER_SOUND && v.clip != s) continue;
-            if (v.env < best || (v.env == best && v.startTime < bestT)) { best = v.env; bestT = v.startTime; slot = i; }
+            if (v.priority > weakest) continue;
+            if (v.priority < weakest || v.env < quietest || (v.env == quietest && v.start < oldest)) {
+                weakest = v.priority;
+                quietest = v.env;
+                oldest = v.start;
+                slot = i;
+            }
         }
     }
+    if (slot < 0) {
+        if (dev) SDL_UnlockAudioDevice(dev);
+        return;
+    }
+    lastPlay[s] = clock + 1;
     Voice& v = voices[slot];
     v.clip = s;
+    v.priority = priority;
     v.var = mixRng.range(0, clips[s].nv - 1);
     v.pos = 0;
     v.rate = isUi ? 1.0f : 1.0f + mixRng.f(-0.05f, 0.05f);
     v.gainL = gl; v.gainR = gr;
-    v.send = isUi && wet <= 0 ? 0.0f : wet;
+    v.send = wet * gain * attenuation;
     v.lp = 0;
     v.lpA = 1 - std::exp(-TAU * fc / AUDIO_RATE);
-    v.env = gain * 0.3f;   // a prior until the mixer has measured it
-    v.startTime = clock;
+    v.env = std::max(gl, gr) * 0.3f;   // a prior until the mixer has measured it
+    v.start = clock;
     v.delay = (int)(delaySec * AUDIO_RATE);
     if (dev) SDL_UnlockAudioDevice(dev);
 }
 
 void Audio::play(Sound s, Vec2 pos, bool isUi, float gain) {
+    if (s <= SND_NONE || s >= SND_COUNT) return;
     playAt(s, pos, isUi, gain, isUi ? 0.0f : sendOf(s));
+}
+
+void Audio::signalCue(int kind) {
+    if (kind >= 0 && kind < CUES) playAt(SND_COUNT + kind, Vec2(), true, 1.0f, 0.07f);
 }
 
 void Audio::explosion(Vec2 pos, float size) {
@@ -655,13 +733,20 @@ void Audio::nuke(Vec2 pos) {
     playAt(SND_NUKE, pos, false, 1.0f, sendOf(SND_NUKE));
 }
 
-void Audio::setAmbience(float sea, float rain, float storm, float battle) {
+void Audio::setAmbience(float sea, float rain, float storm, float battle, float pressure, float presence) {
+    auto quantize = [](float x) { return int(clampf(x, 0, 1) * 64 + 0.5f); };
+    const std::array<int, 6> scene = {quantize(sea), quantize(rain), quantize(storm), quantize(battle),
+                                     quantize(pressure), quantize(presence)};
+    if (scene == lastAmbience) return;
+    lastAmbience = scene;
     if (dev) SDL_LockAudioDevice(dev);
-    beds[BED_WIND].target = 0.35f + 0.5f * clampf(storm, 0, 1);
-    beds[BED_SEA].target = clampf(sea, 0, 1);
-    beds[BED_RAIN].target = clampf(rain, 0, 1);
-    beds[BED_STORM].target = clampf(storm, 0, 1);
-    beds[BED_BATTLE].target = clampf(battle, 0, 1);
+    beds[BED_WIND].target = 0.35f + 0.5f * (scene[2] / 64.f);
+    beds[BED_SEA].target = scene[0] / 64.f;
+    beds[BED_RAIN].target = scene[1] / 64.f;
+    beds[BED_STORM].target = scene[2] / 64.f;
+    beds[BED_BATTLE].target = scene[3] / 64.f;
+    scorePressure = scene[4] / 64.f;
+    scorePresence = scene[5] / 64.f;
     if (dev) SDL_UnlockAudioDevice(dev);
 }
 
@@ -671,7 +756,9 @@ double Audio::benchMix(float seconds) {
     static const Sound busy[8] = { SND_EXPLODE_L, SND_CANNON, SND_LASER, SND_MG, SND_RIFLE, SND_ROCKET, SND_RAIL, SND_ARC };
     for (auto& b : beds) { b.target = 1; b.level = 1; }
     for (auto& v : voices) v.clip = -1;
-    const int frames = 512;
+    score.reset();
+    scorePresence = scorePressure = 1;
+    const int frames = BLOCK_FRAMES;
     std::vector<float> out(frames * 2);
     int blocks = (int)(seconds * AUDIO_RATE / frames);
     double spent = 0;
@@ -680,7 +767,7 @@ double Audio::benchMix(float seconds) {
             Voice& v = voices[i];
             if (v.clip >= 0) continue;
             v.clip = busy[i % 8]; v.var = i % clips[v.clip].nv; v.pos = 0; v.rate = 1.01f;
-            v.gainL = v.gainR = 0.4f; v.send = 0.3f; v.lpA = 0.3f; v.lp = 0; v.env = 0.3f; v.startTime = clock;
+            v.gainL = v.gainR = 0.4f; v.send = 0.3f; v.lpA = 0.3f; v.lp = 0; v.env = 0.3f; v.start = clock;
         }
         memset(out.data(), 0, out.size() * sizeof(float));
         auto t0 = std::chrono::steady_clock::now();
@@ -691,25 +778,28 @@ double Audio::benchMix(float seconds) {
     return spent / seconds;
 }
 
-void Audio::debugStats() {
+bool Audio::debugStats() {
+    if (dev) { fprintf(stderr, "soundcheck requires a closed audio device\n"); return false; }
     if (clips[SND_RIFLE].nv == 0) synthAll();
     static const char* NAMES[SND_COUNT] = { "none", "rifle", "mg", "laser", "laser_heavy", "arc", "cannon", "rocket", "rail", "explode_s", "explode_l", "hit", "select", "order", "place", "build_done", "unit_ready", "nofunds", "lowpower", "attacked", "victory", "defeat", "click", "emp", "supply", "air", "cant", "jet", "explode_m", "nuke", "thunder", "splash", "shiphorn", "collapse", "shell_impact" };
     static const char* BED_NAMES[BEDS] = { "wind", "sea", "rain", "storm", "battle" };
+    static const char* CUE_NAMES[CUES] = {"signal_active", "signal_friendly", "signal_disputed", "signal_enemy"};
     const char* dump = getenv("ONEHOUR_SOUNDDUMP");
     // one line per id: length of the first take, how many takes, and peak / RMS / clipped samples over all takes
     auto line = [](const std::string& name, const std::vector<float>* takes, int nt) {
-        float peak = 0, sq = 0; size_t cnt = 0; int clipped = 0;
+        float peak = 0; double sq = 0; size_t cnt = 0; int clipped = 0;
         for (int t = 0; t < nt; t++)
             for (float v : takes[t]) { peak = std::max(peak, std::abs(v)); sq += v * v; cnt++; if (std::abs(v) >= 0.999f) clipped++; }
         printf("  %-14s %5.2fs x%d peak %.2f rms %.3f clipped %d\n", name.c_str(), takes[0].size() / (float)AUDIO_RATE, nt,
                peak, std::sqrt(sq / std::max<size_t>(1, cnt)), clipped);
     };
     int clipCount = 0, bedCount = 0;
-    for (int i = 1; i < SND_COUNT; i++) {
+    for (int i = 1; i < CLIPS; i++) {
         if (clips[i].nv == 0) continue;
-        line(NAMES[i], clips[i].var, clips[i].nv);
+        const char* name = i < SND_COUNT ? NAMES[i] : CUE_NAMES[i - SND_COUNT];
+        line(name, clips[i].var, clips[i].nv);
         clipCount++;
-        if (dump) for (int v = 0; v < clips[i].nv; v++) writeWav(std::string(dump) + "/" + NAMES[i] + "_" + std::to_string(v) + ".wav", clips[i].var[v]);
+        if (dump) for (int v = 0; v < clips[i].nv; v++) writeWav(std::string(dump) + "/" + name + "_" + std::to_string(v) + ".wav", clips[i].var[v]);
     }
     for (int b = 0; b < BEDS; b++) {
         if (beds[b].d.empty()) continue;
@@ -717,8 +807,122 @@ void Audio::debugStats() {
         bedCount++;
         if (dump) writeWav(std::string(dump) + "/bed_" + BED_NAMES[b] + ".wav", beds[b].d);
     }
-    printf("synth %.0f ms for %d clips and %d ambience beds\n", synthMs, clipCount, bedCount);
-    double load = benchMix(1.0f);
-    printf("mixer: %.2f%% of one core for 1 s of audio with %d busy voices (reverb and beds on)\n", load * 100, MAX_VOICES);
+    printf("synth %.0f ms for %d clips, %d ambience beds and score\n", synthMs, clipCount, bedCount);
+    setMusic(false);
+    double dry = benchMix(2.0f);
+    setMusic(true);
+    double scored = benchMix(2.0f);
+    printf("mixer: %.2f%% of one core with score, %.2f%% without (%d busy voices, reverb and beds on)\n",
+           scored * 100, dry * 100, MAX_VOICES);
+    const bool verified = checkScore(dump);
     if (dump) printf("sound dump written to %s\n", dump);
+    return verified;
+}
+
+bool Audio::checkScore(const char* dump) {
+    struct Meter {
+        double energy = 0, separation = 0;
+        float peak = 0, last[2] = {};
+        size_t count = 0;
+        bool finite = true;
+        void push(const float* samples, int frames) {
+            for (int n = 0; n < frames; ++n) {
+                float difference = samples[n * 2] - samples[n * 2 + 1];
+                separation += double(difference) * difference;
+                for (int ch = 0; ch < 2; ++ch) {
+                    float v = samples[n * 2 + ch];
+                    finite &= std::isfinite(v);
+                    peak = std::max(peak, std::abs(v));
+                    energy += double(v) * v;
+                    last[ch] = v;
+                }
+            }
+            count += frames;
+        }
+        double rms() const { return count ? std::sqrt(energy / (count * 2)) : 0; }
+        double stereoDifference() const { return count ? std::sqrt(separation / count) : 0; }
+    };
+    std::array<float, 2 * BLOCK_FRAMES> out;
+    Meter quiet, engaged;
+    float seam = 0;
+    constexpr int crossfadeStart = AUDIO_RATE * 9;
+    constexpr int previewFrames = AUDIO_RATE * 28;
+    std::vector<float> preview;
+    if (dump) preview.reserve(previewFrames * 2);
+    const int renderFrames = Score::LOOP_FRAMES + BLOCK_FRAMES;
+    for (int mode = 0; mode < 2; ++mode) {
+        score.reset();
+        Meter& meter = mode == 0 ? quiet : engaged;
+        for (int at = 0; at < renderFrames; ) {
+            // Split at the loop boundary so the exact sample jump is checked.
+            int frames = std::min(BLOCK_FRAMES, (at < Score::LOOP_FRAMES ? Score::LOOP_FRAMES : renderFrames) - at);
+            out.fill(0);
+            score.mix(out.data(), frames, float(mode), 1);
+            if (at == Score::LOOP_FRAMES) {
+                seam = std::max({seam, std::abs(out[0] - meter.last[0]), std::abs(out[1] - meter.last[1])});
+            }
+            meter.push(out.data(), frames);
+            at += frames;
+        }
+    }
+    if (dump) {
+        score.reset();
+        for (int at = 0; at < previewFrames; at += BLOCK_FRAMES) {
+            int frames = std::min(BLOCK_FRAMES, previewFrames - at);
+            out.fill(0);
+            float pressure = at < crossfadeStart ? 0.0f : at < AUDIO_RATE * 21 ? 1.0f : 0.0f;
+            score.mix(out.data(), frames, pressure, 1);
+            preview.insert(preview.end(), out.begin(), out.begin() + frames * 2);
+        }
+        writeWav(std::string(dump) + "/score_adaptive.wav", preview, true);
+    }
+    printf("score: %d bars, %.2f s, %.0f KiB samples, peak %.3f/%.3f, RMS %.4f/%.4f (quiet/combat), seam %.5f\n",
+           Score::BAR_COUNT, Score::LOOP_FRAMES / float(AUDIO_RATE), score.sampleBytes() / 1024.0,
+           quiet.peak, engaged.peak, quiet.rms(), engaged.rms(), seam);
+
+    // Check the actual callback mixer. Stop the beds to isolate score and radio.
+    for (auto& bed : beds) bed.level = bed.target = 0;
+    for (auto& voice : voices) voice = {};
+    reverb.init();
+    score.reset();
+    scorePressure = 0.75f;
+    scorePresence = 1;
+    masterLevel = MASTER_LEVEL;
+    setMuted(false);
+    setMusic(true);
+    auto render = [&](int blocks) {
+        Meter meter;
+        for (int n = 0; n < blocks; ++n) {
+            out.fill(0);
+            mixInto(out.data(), BLOCK_FRAMES);
+            meter.push(out.data(), BLOCK_FRAMES);
+        }
+        return meter;
+    };
+    const Meter running = render(100);
+    setMusic(false);
+    render(200);   // after the musical release, radio and game sounds still play
+    const Meter silent = render(4);
+    ok = true;    // local check with no SDL device
+    bool cues = true;
+    for (int cue = 0; cue < CUES; ++cue) {
+        signalCue(cue);
+        const Meter signal = render(76);
+        cues &= signal.finite && signal.peak > 0.08f && signal.peak < 0.45f;
+    }
+    signalCue(3);
+    setMuted(true);
+    render(4);
+    const Meter mutedTail = render(8);
+    setMuted(false);
+    setMusic(true);
+    ok = false;
+
+    const bool verified = quiet.finite && engaged.finite && quiet.rms() > 0.005 &&
+        engaged.rms() > quiet.rms() * 1.18 && engaged.peak < 0.50f && quiet.peak < 0.50f &&
+        quiet.stereoDifference() > 0.001 && seam < 0.025f && running.peak > 0.015f &&
+        silent.peak < 0.0001f && cues && mutedTail.peak == 0.0f;
+    printf("score check: %s (stereo difference %.4f, music off peak %.6f, radio %s, muted tail %.6f)\n",
+           verified ? "pass" : "FAIL", quiet.stereoDifference(), silent.peak, cues ? "pass" : "FAIL", mutedTail.peak);
+    return verified;
 }

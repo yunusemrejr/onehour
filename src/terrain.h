@@ -8,7 +8,7 @@
 // The world is never held whole: it is painted in bands of TERRAIN_BAND rows, top to bottom, and each finished band (WORLD_W wide, 32-bit
 // Canvas::pack pixels) is handed to 'emit' with its first world row; the band's memory is reused for the next one.
 static const int TERRAIN_BAND = 1024;
-void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit);
+void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(const Canvas& band, int y0)>& emit);
 // Box-filtered overview of the baked world (minimap), gathered from the bands as they come out of terrainBake: Begin, Add every band, End.
 struct TerrainOverview { int w = 0, h = 0; std::vector<float> sum; };
 void terrainOverviewBegin(TerrainOverview& o, int w, int h);

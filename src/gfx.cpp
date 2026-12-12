@@ -116,7 +116,13 @@ bool Gfx::init(int scale, bool software, int reqW, int reqH) {
             if (cold) { const char* once = "First start   Preparing the model cache"; text(SCREEN_W / 2 - textW(once) / 2, by + 22, once, rgb(120, 160, 172)); }
             SDL_RenderPresent(ren); SDL_PumpEvents();
         };
-        buildFont(); lap("font"); note("Shaping the land", 0); bakeTerrain(); lap("terrain"); note("Mustering the armies", 1); buildUnits(); lap("units");
+        buildFont(); lap("font");
+        // Setup needs only the survey chart. Allocate and shade the full
+        // battlefield once, when the player commits to a layout.
+        if (getenv("ONEHOUR_WORLDBMP") || getenv("ONEHOUR_OVERVIEW") || getenv("ONEHOUR_BAKESTAT")) {
+            note("Shaping the land", 0); bakeTerrain(); lap("terrain");
+        }
+        note("Mustering the armies", 1); buildUnits(); lap("units");
         note("Raising the structures", 2); buildBuildings(); lap("buildings"); note("Last touches", 3);
         buildMisc(); lap("misc"); buildEffects(); lap("effects");
 #ifdef __GLIBC__
@@ -732,9 +738,7 @@ static u16 dithered565(u32 argb, int wx, int wy) {
     int r = std::min(31, (int)(col.r * (31.0f / 255.0f) + u)), gg = std::min(63, (int)(col.g * (63.0f / 255.0f) + u)), b = std::min(31, (int)(col.b * (31.0f / 255.0f) + u));
     return (u16)((r << 11) | (gg << 5) | b);
 }
-// The colour grade every baked ground pixel gets, and every repainted patch with it: a touch more colour and depth than the painter's own palette,
-// and broad patches of warmer and cooler light drifting over the land (sun and high cloud on a summer field), so a wide meadow or a sweep of
-// desert never reads as one flat colour. Baked once: it costs nothing a frame.
+// Broad light patches shared by the original bake and later terrain edits.
 static float groundLight(int wx, int wy) {
     static std::vector<float> grid; static const int CELLPX = 900, GW = WORLD_W / CELLPX + 3;
     if (grid.empty()) { Rng r(4242); grid.resize((size_t)GW * GW); for (auto& v : grid) v = r.f(); }
@@ -748,15 +752,13 @@ static u32 gradeGround(u32 argb, int wx, int wy) {
     if (off) return argb;
     Color c = Canvas::unpack(argb);
     float r = c.r, g = c.g, b = c.b, l = 0.299f * r + 0.587f * g + 0.114f * b;
-    const float S = 1.13f, C = 1.07f, MID = 108.0f;
-    r = l + (r - l) * S; g = l + (g - l) * S; b = l + (b - l) * S;   // richer colour
-    r = MID + (r - MID) * C; g = MID + (g - MID) * C; b = MID + (b - MID) * C;   // a little more depth
-    float w = (groundLight(wx, wy) - 0.5f) * 0.14f;   // +-7%: warm sunlit patches, cooler shaded ones
-    r *= 1.0f + w; g *= 1.0f + w * 0.55f; b *= 1.0f - w * 0.7f;
-    // daylight exposure: the painter's palette sat low (a sunny field averaged a third of full brightness); lift the darks and mids, keep the
-    // highlights where they are, so the ground reads as sunlit and the shadows of things on it have room to show
-    auto lift = [](float v) { float x = clampf(v / 255.0f, 0, 1); x = x + 0.42f * x * (1.0f - x) * (1.0f - 0.35f * x); return x * 255.0f * 1.04f; };
-    r = lift(r); g = lift(g); b = lift(b);
+    // Raise the midtones evenly, preserving team colours as the most
+    // saturated objects on the battlefield.
+    const float w = (groundLight(wx, wy) - 0.5f) * 0.10f;
+    const float lift = l * (1.0f - l / 255.0f) * 0.24f;
+    r = (l + (r - l) * 0.96f) * (1.0f + w) + lift;
+    g = (l + (g - l) * 0.96f) * (1.0f + w * 0.6f) + lift;
+    b = (l + (b - l) * 0.96f) * (1.0f - w * 0.4f) + lift;
     return Canvas::pack(Color{ (u8)clampf(r, 0, 255), (u8)clampf(g, 0, 255), (u8)clampf(b, 0, 255), c.a });
 }
 
@@ -806,9 +808,11 @@ void Gfx::subTexels(const WorldChunk& ch, int k, std::vector<u16>& out) const {
     upscale565(ch.blk[k].data(), S / 2, S / 2, out.data());
 }
 
-void Gfx::bakeTerrain() {
+void Gfx::bakeTerrain(const BakeProgress& progress) {
     bakedLayout = g_map.layout;
     static_assert(TERRAIN_BAND == WORLD_CHUNK, "a baked band is one row of chunks");
+    static_assert(WORLD_W % WORLD_CHUNK == 0 && WORLD_H % WORLD_CHUNK == 0,
+                  "terrain sampling and packing require complete edge chunks");
     static_assert(WORLD_SUB * WORLD_SUBS == WORLD_CHUNK, "a chunk is a square of sub-blocks");
     // The bake paints the world one band (a row of chunks) at a time; each band is graded and dithered into the chunks' RGB565 pixels as it comes
     // out, so neither a 32-bit copy of the whole world nor of a whole chunk row outlives its band. No texture is made here: makeChunkTexture
@@ -817,6 +821,8 @@ void Gfx::bakeTerrain() {
     worldChunks.assign((size_t)worldCols * worldRows, WorldChunk());
     worldResident = 0;
     const bool fullSea = getenv("ONEHOUR_FULLSEA") != nullptr;
+    std::vector<u8> halfTiles(MAP_W * MAP_H);
+    static_assert(WORLD_SUB % TILE == 0);
     for (int cy = 0; cy < worldRows; cy++) for (int cx = 0; cx < worldCols; cx++) {
         WorldChunk& ch = worldChunks[(size_t)cy * worldCols + cx];
         int x0 = cx * WORLD_CHUNK, y0 = cy * WORLD_CHUNK;
@@ -826,6 +832,10 @@ void Gfx::bakeTerrain() {
             int bx = x0 + (k % WORLD_SUBS) * WORLD_SUB, by = y0 + (k / WORLD_SUBS) * WORLD_SUB;
             ch.blkHalf[k] = !fullSea && openSeaBlock(bx, by, WORLD_SUB);
             all = all && ch.blkHalf[k];
+            if (ch.blkHalf[k]) {
+                for (int j=by/TILE; j<(by+WORLD_SUB)/TILE; ++j)
+                    std::fill_n(&halfTiles[j*MAP_W+bx/TILE], WORLD_SUB/TILE, 1);
+            }
             ch.blk[k].assign(ch.blkHalf[k] ? (size_t)(WORLD_SUB / 2) * (WORLD_SUB / 2) : (size_t)WORLD_SUB * WORLD_SUB, 0);
         }
         ch.half = all;
@@ -836,10 +846,11 @@ void Gfx::bakeTerrain() {
     std::vector<u32> full; if (wp) full.assign((size_t)WORLD_W * WORLD_H, 0);
     TerrainOverview big;
     if (op) terrainOverviewBegin(big, 960, 960);
-    terrainBake([&](const Canvas& band, int oy) {
+    terrainBake(halfTiles, [&](const Canvas& band, int oy) {
         // The band callback is on the window thread. Service the desktop
         // during a long terrain change without dispatching input mid-reset.
         SDL_PumpEvents();
+        if (progress) progress(oy + band.h, WORLD_H);
         if (wp) std::copy(band.px.begin(), band.px.end(), full.begin() + (size_t)oy * WORLD_W);
         if (op) terrainOverviewAdd(big, band, oy);
         const int cy = oy / WORLD_CHUNK;
@@ -892,12 +903,18 @@ void Gfx::bakeTerrain() {
     if (shroudTex) SDL_SetTextureBlendMode(shroudTex, SDL_BLENDMODE_BLEND);
 }
 
-void Gfx::rebakeTerrain() {
+void Gfx::rebakeTerrain(const BakeProgress& progress) {
     for (auto& ch : worldChunks) if (ch.tex) worldRetired.push_back(ch.tex);
     worldChunks.clear(); worldResident = 0;
     if (shroudTex) SDL_DestroyTexture(shroudTex);
     shroudTex = nullptr;
-    bakeTerrain();
+    u64 start = SDL_GetPerformanceCounter();
+    bakeTerrain(progress);
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+    if (getenv("ONEHOUR_INITPROF"))
+        fprintf(stderr, "[init] terrain %.0f ms\n", (SDL_GetPerformanceCounter() - start)*1000.0/SDL_GetPerformanceFrequency());
     terrainEdited = false;
 }
 
@@ -1018,29 +1035,36 @@ void Gfx::drawWorld(int wx, int wy, int w, int h, int dx, int dy) {
 
 void Gfx::updateShroud(const std::vector<u8>& fog, bool force) {
     if (!shroudTex) return;
-    // Three levels: ground never seen is covered completely (a mottled near-black, fully opaque: nothing shows through it), remembered ground lies
-    // under a cool grey veil (its terrain and structures show, its people do not), ground in sight is clear. The tile levels are upsampled with
-    // bilinear weights and the boundaries pushed around by value noise, so they are ragged, cloudy fringes instead of a staircase of tiles.
+    // Three levels: unexplored cloud, a translucent veil over remembered
+    // ground, and clear sight. Extend the soft fringe into explored ground.
     const int SS = SHROUD_SS, W2 = MAP_W * SS, H2 = MAP_H * SS;
-    static std::vector<u32> buf; static std::vector<float> noise;
-    static std::vector<u8> mottle, edgeN, bakedT;   // the mottling and the fringe displacement (edgeN / 255) are fixed per pixel: baked per tile the first
-                                                    // time a tile needs them (bakedT bit 0: mottle, bit 1: fringe), looked up after that
-    if (noise.empty()) { Rng r(99); noise.resize(64 * 64); for (auto& v : noise) v = r.f(); }
-    auto vn = [&](float x, float y) {
-        int ix = (int)std::floor(x), iy = (int)std::floor(y); float fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
-        auto at = [&](int a, int b) { return noise[(b & 63) * 64 + (a & 63)]; };
-        return lerpf(lerpf(at(ix, iy), at(ix + 1, iy), fx), lerpf(at(ix, iy + 1), at(ix + 1, iy + 1), fx), fy);
-    };
-    if ((int)mottle.size() != W2 * H2) { mottle.assign((size_t)W2 * H2, 0); edgeN.assign((size_t)W2 * H2, 0); bakedT.assign((size_t)MAP_W * MAP_H, 0); }
-    auto needMottle = [&](int tx, int ty) {
-        u8& b = bakedT[(size_t)ty * MAP_W + tx]; if (b & 1) return; b |= 1;
-        for (int y = ty * SS; y < ty * SS + SS; y++) for (int x = tx * SS; x < tx * SS + SS; x++) mottle[(size_t)y * W2 + x] = (u8)(vn(x * 0.35f, y * 0.35f) * 10);
-    };
-    auto needEdge = [&](int tx, int ty) {
-        u8& b = bakedT[(size_t)ty * MAP_W + tx]; if (b & 2) return; b |= 2;
-        for (int y = ty * SS; y < ty * SS + SS; y++) for (int x = tx * SS; x < tx * SS + SS; x++)
-            edgeN[(size_t)y * W2 + x] = (u8)clampi((int)std::lround((vn(x * 0.55f + 11, y * 0.55f + 5) * 0.65f + vn(x * 1.4f, y * 1.4f) * 0.35f) * 255.0f), 0, 255);
-    };
+    // Only the opacity changes with intelligence. A seamless 64-tile noise
+    // field replaces two map-sized planes and their first-use bake flags.
+    // Integer lattice periods give identical values on both sides of a seam.
+    static std::vector<u32> buf;
+    constexpr int N = 256;
+    static u8 mottle[N*N], edgeN[N*N];
+    static const bool prepared = [] {
+        Rng r(99);
+        float noise[64*64];
+        for (float& v : noise) v = r.f();
+        auto sample = [&](int x, int y, int nx, int ny) {
+            float u = float(x * nx) / N, v = float(y * ny) / N;
+            int ix = int(u), iy = int(v);
+            float fx = u - ix, fy = v - iy;
+            fx *= fx * (3 - 2 * fx);
+            fy *= fy * (3 - 2 * fy);
+            auto at = [&](int a, int b) { return noise[((b % ny) & 63) * 64 + ((a % nx) & 63)]; };
+            return lerpf(lerpf(at(ix, iy), at(ix+1, iy), fx), lerpf(at(ix, iy+1), at(ix+1, iy+1), fx), fy);
+        };
+        for (int y=0; y<N; ++y) for (int x=0; x<N; ++x) {
+            mottle[y*N+x] = u8(22 * sample(x,y,10,14) + 8 * sample(x,y,36,51));
+            edgeN[y*N+x] = u8(255 * (sample(x,y,141,141) * .65f + r.f() * .35f));
+        }
+        return true;
+    }();
+    (void)prepared;
+    auto grain = [](int x, int y) { return (y & (N-1))*N + (x & (N-1)); };
     // Only the tiles whose fog changed, and the ring of tiles round them (the bilinear fringe of a tile reaches one tile into its neighbours), are
     // rebuilt, and the texture is updated band by band (BLK tile rows at a time, the span of what changed in it). The old scheme rebuilt whole
     // 8 x 8-tile blocks and all eight neighbours of each for every tile that changed: in a late battle that was most of the frame's CPU time.
@@ -1067,6 +1091,9 @@ void Gfx::updateShroud(const std::vector<u8>& fog, bool force) {
     const float DIM = 118.0f;   // the remembered veil's opacity
     auto E = [&](int a, int b) { return LV[fog[clampi(b, 0, MAP_H - 1) * MAP_W + clampi(a, 0, MAP_W - 1)]]; };
     auto pack = [](float a, int r, int g, int b) { return (u32)clampi((int)a, 0, 255) << 24 | (u32)b << 16 | (u32)g << 8 | (u32)r; };
+    const Color veil = rgb(39, 53, 66);
+    auto cloud = [](int m) { return rgb(13 + m / 2, 23 + m * 3 / 4, 35 + m); };
+    auto smooth = [](float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); };
     auto F = [&](int a, int b) { return fog[clampi(b, 0, MAP_H - 1) * MAP_W + clampi(a, 0, MAP_W - 1)]; };
     for (int band = 0; band < BH; band++) {
         int bx0 = MAP_W, bx1 = -1;
@@ -1079,35 +1106,31 @@ void Gfx::updateShroud(const std::vector<u8>& fog, bool force) {
             const u8 l0 = F(tx, ty);
             bool flat = true;
             for (int j = -1; j <= 1 && flat; j++) for (int k = -1; k <= 1; k++) if (F(tx + k, ty + j) != l0) { flat = false; break; }
-            if (flat) {
-                if (l0 == 0) needMottle(tx, ty);
+            if (flat || l0 == 0) {
                 for (int y = py0; y < py0 + SS; y++) for (int x = px0; x < px0 + SS; x++) {
                     u32& o = buf[(size_t)y * W2 + x];
                     if (l0 == 2) o = 0;
-                    else if (l0 == 1) o = pack(DIM, 14, 20, 30);
-                    else { int m = mottle[(size_t)y * W2 + x]; o = pack(255, 5 + m / 3, 8 + m / 3, 12 + m / 2); }
+                    else if (l0 == 1) o = pack(DIM, veil.r, veil.g, veil.b);
+                    else o = Canvas::pack(cloud(mottle[grain(x,y)]));
                 }
                 continue;
             }
-            needMottle(tx, ty); needEdge(tx, ty);
             for (int y = py0; y < py0 + SS; y++) for (int x = px0; x < px0 + SS; x++) {
                 float fx = (x + 0.5f) / SS - 0.5f, fy = (y + 0.5f) / SS - 0.5f;
                 int x0 = (int)std::floor(fx), y0 = (int)std::floor(fy); float tx2 = fx - x0, ty2 = fy - y0;
                 float a00 = E(x0, y0), a10 = E(x0 + 1, y0), a01 = E(x0, y0 + 1), a11 = E(x0 + 1, y0 + 1);
                 float v = lerpf(lerpf(a00, a10, tx2), lerpf(a01, a11, tx2), ty2);
                 u32& o = buf[(size_t)y * W2 + x];
-                int m = mottle[(size_t)y * W2 + x];
                 bool pflat = a00 == a10 && a00 == a01 && a00 == a11;   // inside one level: no fringe to displace
-                if (!pflat) v = clampf(v + (edgeN[(size_t)y * W2 + x] * (1.0f / 255.0f) - 0.5f) * 0.34f, 0.0f, 1.0f);
-                if (v <= 0.0f) { o = pack(255, 5 + m / 3, 8 + m / 3, 12 + m / 2); continue; }   // never seen: opaque, faintly mottled
-                if (v >= 1.0f) { o = 0; continue; }                                               // in sight: clear
-                if (v < 0.5f) {   // the edge of the unknown: from opaque to the veil
-                    float k = v / 0.5f; k = k * k * (3 - 2 * k);
-                    o = pack(lerpf(255.0f, DIM, k), (int)lerpf(5, 14, k), (int)lerpf(8, 20, k), (int)lerpf(12, 30, k));
-                } else {          // the edge of sight: from the veil to clear
-                    float k = (v - 0.5f) / 0.5f; k = k * k * (3 - 2 * k);
-                    o = pack(lerpf(DIM, 0.0f, k), 14, 20, 30);
-                }
+                if (!pflat) v = clampf(v + (edgeN[grain(x,y)] * (1.0f / 255.0f) - 0.5f) * 0.34f, 0.0f, 1.0f);
+                const float explored = lerpf(lerpf(a00 > 0, a10 > 0, tx2), lerpf(a01 > 0, a11 > 0, tx2), ty2);
+                // The first explored texel adjoining an unknown tile is also
+                // opaque, so bilinear filtering cannot expose that tile.
+                const float drift = edgeN[grain(x,y)] / 255.f;
+                const float reveal = smooth((explored - 0.625f) / (0.35f + drift * .14f));
+                const float veilAlpha = DIM * (1.0f - smooth((v - 0.5f) * 2));
+                const Color bank = mix(cloud(mottle[grain(x,y)]), veil, reveal);
+                o = pack(lerpf(255.0f, veilAlpha, reveal), bank.r, bank.g, bank.b);
             }
         }
         if (!full && bx1 >= bx0) { SDL_Rect r = { bx0 * SS, ty0 * SS, (bx1 - bx0 + 1) * SS, (ty1 - ty0) * SS }; SDL_UpdateTexture(shroudTex, &r, &buf[(size_t)r.y * W2 + r.x], W2 * 4); }

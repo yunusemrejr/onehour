@@ -8,6 +8,7 @@
 enum GameState { GS_MENU = 0, GS_PLAYING, GS_GAMEOVER };
 
 struct MenuSettings {
+    bool signalRun = false;
     MapLayout layout = MAP_LAKESIDE;
     int home = -1;  // random, or index into Map::starts
     Faction playerFaction = F_CYBER;
@@ -97,6 +98,14 @@ struct Game {
     void atlasEvent(const SDL_Event& e);
     void renderAtlas();
     void renderStatus();
+    void drawFlightLine(int x, int y, int height);
+    Sprite horizon[F_COUNT], formation[F_COUNT];
+    int lastSite = -1, lastHolder = -1;
+    void updateSignal();
+    void drawSignalZone();
+    void drawSignalPanel(int x, int y);
+    void drawSignalMarkers(int x, int y, int size, bool preview = false);
+    bool signalEvent(const SDL_Event& e);
     static SDL_Rect queueSlot(int index);
     void renderBriefing();
     bool captureGallery(const char* dir);

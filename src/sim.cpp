@@ -16,6 +16,7 @@ void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const in
     for (int p = 0; p < MAX_PLAYERS; p++) { exFull[p].clear(); exChecked[p].clear(); }   // (the explored map starts over: so do its full blocks)
     ents.reserve(1024);
     time = 0; tick = 0; gameOver = false; winnerTeam = -1;
+    signal = {};
     rng = Rng(seed);
     resetFire(seed);
     for (auto& pair : ghosts) pair = {};
@@ -2336,7 +2337,7 @@ void Sim::fireWeapon(Entity& e, Entity& tgt, const Weapon& w, const Vec2* muzzle
 }
 
 void Sim::noteCombat(Entity& e, const Entity& opponent) {
-    if (!e.isUnit() || e.owner < 0 || !players[e.owner].isAI || e.ut().role != UR_COMBAT || e.ut().temp || e.combatSeen) return;
+    if (signal.enabled || !e.isUnit() || e.owner < 0 || !players[e.owner].isAI || e.ut().role != UR_COMBAT || e.ut().temp || e.combatSeen) return;
     e.combatSeen = true;
     int n = 0;
     forEachNear(e.pos, 12 * TILE, [&](Entity& foe) {
@@ -5279,6 +5280,9 @@ void Sim::step() {
     for (auto& e : ents) if (e.alive) e.prevPos = e.pos;
     for (auto& p : projs) p.prevPos = p.pos;
     rebuildGrid();
+    // Sample uncontested time at the tick boundary. Even the winning tick
+    // must finish movement, visibility and effects before the world freezes.
+    if (signal.enabled) updateSignal();
     if (tick % 2 == 0) updateDetection();
     // index loop: producing a unit can grow (reallocate) the entity array mid-iteration
     for (size_t i = 0; i < ents.size(); i++) {
@@ -5316,7 +5320,7 @@ void Sim::step() {
     if (tick % 4 == 0) { updateVision(); updateSight(); }
     if (tick % 10 == 0) updatePower();
     if (tick % 5 == 0) updateResearch();
-    if (tick % 20 == 0) checkVictory();
+    if (tick % 20 == 0 && !gameOver) checkVictory();
     if (tick % 10 == 5) updateDiscovery();
     if (tick % 10 == 3) updateDistricts();
     if (tick % 20 == 7) updateRiots();

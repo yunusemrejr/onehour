@@ -191,7 +191,7 @@ void Game::addMessage(const char* text, Color c) {
 // The human leaves a match before its end (restart, back to the menu, quit): the opponent models still learn what it showed (an early attack, an
 // air force, ...) and are kept. A match played out learns at its end instead (see Game::update).
 void leaveMatchLearning() {
-    if (g_brainPath.empty() || g_sim.gameOver || g_game.state != GS_PLAYING) return;
+    if (g_sim.signal.enabled || g_brainPath.empty() || g_sim.gameOver || g_game.state != GS_PLAYING) return;
     g_ai.left();
     if (!g_brain.save(g_brainPath.c_str())) fprintf(stderr, "Could not save AI learning.\n");
 }
@@ -215,21 +215,32 @@ void Game::startGame() {
     }
     for (int k = n; k < MAX_ARMIES; k++) g_colorSlot[k] = k;
     g_colorSlot[RIOT_PLAYER] = RIOT_PLAYER;
-    if (g_gfx.terrainEdited || g_gfx.bakedLayout != menu.layout) {
+    if (g_gfx.worldChunks.empty() || g_gfx.terrainEdited || g_gfx.bakedLayout != menu.layout) {
         if (g_gfx.ren) {
             renderBriefing();
             g_gfx.present();
         }
         g_map.generate(menu.layout);
-        g_gfx.rebakeTerrain();
+        g_gfx.rebakeTerrain([this](int rows, int total) {
+            if (!g_gfx.ren) return;
+            renderBriefing();
+            int left = SCREEN_W/2-180, top = SCREEN_H/2-212;
+            int line = rows*360/total;
+            g_gfx.fill(left,top+line,360,360-line,rgb(10,28,49,124));
+            g_gfx.fill(left,top+line,360,2,rgb(255,210,83));
+            g_gfx.present();
+        });
     }
     g_sim.init(n, fac, ai, diff, team, seed, menu.layout, menu.home);
+    if (menu.signalRun) g_sim.startSignal();
+    lastSite = lastHolder = -1;
     atlasOpen = hasBookmark = showHelp = dragging = midDrag = false;
     hqRecruitPage = relicPage = false;
     hqPageOwner = NOREF;
     cancelModes();
     lastClickEnt = NOREF;
     // A restarted match can reuse the previous generation number and wall clock.
+    g_gfx.shroudClear.clear();
     if (g_gfx.miniFog) { SDL_DestroyTexture(g_gfx.miniFog); g_gfx.miniFog = nullptr; }
     g_ai.init(seed);
     selection.clear(); pings.clear();
@@ -242,14 +253,20 @@ void Game::startGame() {
     cam = Vec2(clampf(b.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(b.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
     state = GS_PLAYING;
     initWeather();
-    addMessage("Skirmish started. Build a Supply Hub and power first.", hudText());
+    if (menu.signalRun)
+        addMessage("Hold the marked zone with ground troops. First team to 180 wins.", hudText());
+    else
+        addMessage(fac[0] == F_CYBER ? "Build a Supply Hub and power first." : "Build a Supply Depot and power first.", hudText());
     if (menu.hasAlly()) addMessage("Your ally (green) fights on your side, shares its vision and defends your base.", rgb(150, 235, 165));
 }
 
 // ------------------------------------------------------------ update
 void Game::update(float dt) {
     wallTime += dt;
-    if (state != GS_PLAYING) return;
+    if (state != GS_PLAYING) {
+        updateAmbience();
+        return;
+    }
     if (!paused && !menuOpen && !scienceOpen && !g_sim.gameOver) sciencePlayed += dt;
     checkScience();
     if (!menuOpen && !scienceOpen && !atlasOpen) scroll(dt);
@@ -273,13 +290,14 @@ void Game::update(float dt) {
     frameDt = (paused || menuOpen || g_sim.gameOver) ? 0.0f : dt * speed;
     spawnFromFx();
     updateParticles(frameDt);
-    processEvents();
-    cleanSelection();
     g_audio.setListener(cam, SCREEN_W, VIEW_H);
     updateAmbience();
+    processEvents();
+    cleanSelection();
+    if (g_sim.signal.enabled && !g_sim.gameOver) updateSignal();
     if (g_sim.gameOver && state == GS_PLAYING) {
         state = GS_GAMEOVER; gameOverAt = wallTime;
-        if (!g_brainPath.empty()) {
+        if (!g_sim.signal.enabled && !g_brainPath.empty()) {
             g_ai.finish(g_sim.winnerTeam);
             g_brain.games++;
             if (!g_brain.save(g_brainPath.c_str())) fprintf(stderr, "Could not save AI learning.\n");
@@ -625,6 +643,21 @@ void Game::bulkSpots(int type, int tx1, int ty1, std::vector<std::pair<int, int>
 // ------------------------------------------------------------ command buttons
 void Game::buildButtons() {
     buildButtonsRaw();
+    // Basic unit orders get larger targets. Keep the production and special
+    // menus in their familiar grids, including their cooldown/cost lines.
+    if (!buttons.empty() && buttons.size() <= 4 &&
+        std::all_of(buttons.begin(), buttons.end(), [](const Button& b) {
+            return b.kind == BK_ATTACKMOVE || b.kind == BK_FORCE || b.kind == BK_AREA || b.kind == BK_STOP;
+        })) {
+        for (int i=0; i<int(buttons.size()); ++i) {
+            auto& b=buttons[i];
+            b.x=GRID_X+(i%2)*239;
+            b.y=GRID_Y+(i/2)*60;
+            b.w=235;
+            b.h=56;
+        }
+        return;
+    }
     // five rows do not fit at full height, and six (a dozer's 18 structures: the Bastion Wall, the Waymaker and the Command structure are the sixth row)
     // only fit as dense buttons with a 2 px gap: the bar is 124 px tall. (Six compact rows ran off the bottom of the screen and hid that last row.)
     if ((int)buttons.size() > 18) {   // a dozer's 19 structures (the Healing Antenna joined them): four columns in the same width, five compact rows
@@ -1203,7 +1236,17 @@ void Game::handleEvent(const SDL_Event& e) {
     if (e.type == SDL_MOUSEMOTION) { mouseX = e.motion.x; mouseY = e.motion.y; }
     if (e.type == SDL_WINDOWEVENT) { if (e.window.event == SDL_WINDOWEVENT_LEAVE) mouseInWindow = false; if (e.window.event == SDL_WINDOWEVENT_ENTER) mouseInWindow = true; }
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F12) { if (!screenshot("onehour_screenshot.bmp")) addMessage("Could not save screenshot", hudText()); return; }
-    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F2) { g_audio.setMuted(!g_audio.isMuted()); }
+    if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_F2 || e.key.keysym.sym == SDLK_F8)) {
+        if (!e.key.repeat) {
+            bool music = e.key.keysym.sym == SDLK_F8;
+            if (music) g_audio.setMusic(!g_audio.musicEnabled());
+            else g_audio.setMuted(!g_audio.isMuted());
+            if (state == GS_PLAYING)
+                addMessage(music ? (g_audio.musicEnabled() ? "Music on" : "Music off") :
+                                   (g_audio.isMuted() ? "Sound off" : "Sound on"), hudText());
+        }
+        return;
+    }
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F11) {
         u32 fl = SDL_GetWindowFlags(g_gfx.win);
         SDL_SetWindowFullscreen(g_gfx.win, (fl & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
@@ -1237,9 +1280,16 @@ int queueAt(int x, int y, int count) {
     return -1;
 }
 }
+namespace {
+SDL_Rect overviewButton(int i) {
+    int w = (INFO_W - 34) / 2;
+    return {INFO_X + 14 + i * (w+6), VIEW_H + 69, w, 40};
+}
+}
 void Game::gameEvent(const SDL_Event& e) {
     if (scienceOpen) { scienceEvent(e); return; }
     if (menuOpen) { pauseMenuEvent(e); return; }
+    if (g_sim.signal.enabled && signalEvent(e)) return;
     if (!atlasOpen && e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
         mouseX >= SCREEN_W - 84 && mouseX < SCREEN_W - 8 && mouseY >= 4 && mouseY < 27) {
         SDL_Event key{}; key.type = SDL_KEYDOWN; key.key.keysym.sym = SDLK_F3;
@@ -1249,6 +1299,18 @@ void Game::gameEvent(const SDL_Event& e) {
     if (atlasOpen || (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_F3 || e.key.keysym.sym == SDLK_F4))) {
         atlasEvent(e);
         return;
+    }
+    if (selection.empty() && !showHelp && e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
+        SDL_Point point{mouseX, mouseY};
+        for (int i=0; i<2; ++i) {
+            SDL_Rect button = overviewButton(i);
+            if (!SDL_PointInRect(&point,&button)) continue;
+            SDL_Event key{};
+            key.type = SDL_KEYDOWN;
+            key.key.keysym.sym = i ? SDLK_F6 : SDLK_F5;
+            gameEvent(key);
+            return;
+        }
     }
     Vec2 w = screenToWorld(mouseX, mouseY);
     bool overHud = mouseY >= VIEW_H;
@@ -1432,11 +1494,17 @@ void Game::drawShroud() {
         if (left < 10.0f && ((int)(wallTime * 3.0f) & 1)) { Color fc{ac.r, ac.g, ac.b, 150}; g.fill(0, 0, SCREEN_W, 2, fc); g.fill(0, VIEW_H - 2, SCREEN_W, 2, fc); g.fill(0, 0, 2, VIEW_H, fc); g.fill(SCREEN_W - 2, 0, 2, VIEW_H, fc); }
         return;
     }
+    if (!g.shroudTex) {
+        // A renderer with no room for the mask must not show hidden ground.
+        g.fill(0, 0, SCREEN_W, VIEW_H, rgb(18,35,54));
+        g.text(20, VIEW_H/2, "Fog texture unavailable. Restart the game in software mode.", hudText());
+        return;
+    }
     // the fog of war in three levels per tile: never seen, remembered (explored, nobody there now), in sight. The mask is rebuilt (only where it
     // changed) when the sight was refreshed, at most about 8 times a second: the cloudy edge costs a few ms
     static u32 lastGen = ~0u; static int lastPlayer = -1;
     static float nextShroud = 0, lastSimTime = 1e30f;
-    const bool newMatch = g_sim.time < lastSimTime;   // (the clock ran back: another match on the same map)
+    const bool newMatch = g.shroudClear.empty() || g_sim.time < lastSimTime;   // (the clock ran back: another match on the same map)
     lastSimTime = g_sim.time;
     if ((g_sim.sightGen != lastGen && wallTime >= nextShroud) || lastPlayer != g_sim.humanPlayer || newMatch) {
         const std::vector<u8>& ex = g_sim.players[g_sim.humanPlayer].explored;
@@ -2800,6 +2868,7 @@ void Game::renderWorld() {
     drawAirlifts(); rp.mark("airlifts");
     g.flushBloom();
     if (!(skipL & 64)) drawShroud();
+    if (g_sim.signal.enabled) drawSignalZone();
     drawSonar();
     const int human = g_sim.humanPlayer, humanTeam = g_sim.players[human].team;
     for (int p = 0; p < g_sim.numPlayers; p++) {
@@ -2945,6 +3014,13 @@ void Game::drawMinimap(int x, int y, int size) {
         }
         if (!g_sim.shownToHuman(e)) continue;
         if (e.carrier.valid() || !g_sim.visibleTo(e, g_sim.humanPlayer)) continue;
+        // Town frames already describe these blocks at chart scale. Keep
+        // claimed buildings and points of interest distinct from empty lots.
+        if (large && e.owner < 0 && e.isBuilding() &&
+            (e.bt().role == BR_CIVIC || e.bt().role == BR_STRONGHOLD || wallRole(e.bt().role))) {
+            g.fill(x + int(tx * sc) - 1, y + int(ty * sc) - 1, 2, 2, rgb(67, 61, 53, 166));
+            continue;
+        }
         Color c = e.owner < 0 ? rgb(198, 190, 170) : playerColor(e.owner);
         int s = e.isBuilding() ? std::max(2, (int)(e.bt().w * sc)) : 2;
         if (phantomType(e.type) && e.owner == g_sim.humanPlayer) {   // your Phantom Jeep: a bigger blip flashing between your colour and white
@@ -3001,6 +3077,7 @@ void Game::drawMinimap(int x, int y, int size) {
     }
     g.box((int)(x + cam.x / WORLD_W * size), (int)(y + cam.y / WORLD_H * size), (int)(SCREEN_W / (float)WORLD_W * size), (int)(VIEW_H / (float)WORLD_H * size), rgb(255, 255, 255, 220));
     const int team = g_sim.players[g_sim.humanPlayer].team;
+    if (g_sim.signal.enabled) drawSignalMarkers(x, y, size);
     const bool blink = ((int)(wallTime * 4) & 1) == 0;
     for (int p = 0; p < g_sim.numPlayers; p++) {
         const auto& s = g_sim.ghosts[p].sighting;
@@ -3028,6 +3105,7 @@ void Game::renderHud() {
     }
     char buf[128];
     renderStatus();
+    if (g_sim.signal.enabled && !atlasOpen) drawSignalPanel(SCREEN_W - 276, 40);
     // messages
     for (size_t i = 0; i < messages.size(); i++) {
         float age = wallTime - messages[i].time;
@@ -3296,14 +3374,51 @@ void Game::renderHud() {
     } else if (selection.size() > 1) {
         snprintf(buf, sizeof buf, "%d units selected", (int)selection.size());
         g.text(INFO_X + 10, hy + 14, buf, rgb(255, 255, 255), 2);
-        // sixteen cells to a row, two rows: the cells shrink to fit the panel (the command grid takes its right-hand side at 1024 px)
-        const int pitch = std::min(32, (INFO_W - 10) / 16), cell = pitch - 2;
+        // Keep two rows available for large selections. A smaller formation
+        // gets readable portraits and the number eligible to score.
+        int columns = clampi((int(selection.size())+1)/2, 1, 16);
+        const int pitch = std::min(38, (INFO_W - 14) / columns), cell = pitch - 4;
+        const int summary = 24 + pitch * columns, room = INFO_W - summary - 14;
+        if (room >= 160 || g_sim.signal.enabled) {
+            int eligible = 0, hurt = 0, moving = 0, inside = 0;
+            float health = 0, capacity = 0;
+            const SignalRun& run = g_sim.signal;
+            for (Ref r : selection) {
+                const Entity* u = g_sim.get(r);
+                if (!u || !u->isUnit()) continue;
+                health += u->hp;
+                capacity += u->maxHp;
+                hurt += u->hp < u->maxHp;
+                moving += u->order == O_MOVE || u->order == O_ATTACKMOVE;
+                if (run.enabled && g_sim.signalFighter(*u)) {
+                    ++eligible;
+                    inside += dist2(u->pos, run.sites[run.active]) <= SIGNAL_RADIUS * SIGNAL_RADIUS;
+                }
+            }
+            if (run.enabled) {
+                snprintf(buf, sizeof buf, "%d can hold the zone", eligible);
+                g.text(INFO_X + INFO_W - 12 - g.textW(buf), hy + 18, buf, eligible ? accent : hudDim(), 1, false);
+            }
+            if (room >= 160 && capacity > 0) {
+                int left = INFO_X + summary, width = std::min(280, room);
+                snprintf(buf, sizeof buf, "Health  %d%%", int(std::round(100 * health / capacity)));
+                g.text(left, hy + 42, buf, hudText(), 2, false);
+                hpBar(g, left, hy + 64, width, health / capacity);
+                snprintf(buf, sizeof buf, "%d damaged   %d moving", hurt, moving);
+                g.text(left, hy + 79, buf, hudText(), 1, false);
+                if (run.enabled) {
+                    snprintf(buf, sizeof buf, "In zone   %d / %d", inside, eligible);
+                    g.text(left, hy + 99, buf, accent, room >= g.textW(buf, 2) ? 2 : 1, false);
+                } else
+                    g.text(left, hy + 99, "F3   Field orders", accent, 1, false);
+            }
+        }
         int i = 0;
         for (auto r : selection) {
             Entity* e = g_sim.get(r);
             if (!e || !e->isUnit()) continue;
             if (i >= 32) break;
-            int sx = INFO_X + 10 + (i % 16) * pitch, sy = hy + 40 + (i / 16) * 40;
+            int sx = INFO_X + 10 + (i % columns) * pitch, sy = hy + 40 + (i / columns) * 40;
             g.bevelPanel(sx, sy, cell, cell, shade(base, 0.55f), false);
             g.draw(g.unitBody[e->type][slotOf(e->owner)], sx + cell * 0.5f, sy + cell * 0.5f, 0, (0.85f / std::max(1.0f, artScale(e->type) * 0.95f)) * cell / 30.0f);   // (ships, jets and lifters are big sprites: they shrink to fit the cell)
             hpBar(g, sx, sy + cell + 2, cell, e->hp / e->maxHp);
@@ -3319,14 +3434,29 @@ void Game::renderHud() {
         g.text(INFO_X+14, hy+18, "Army overview", hudText(), 2, false);
         snprintf(buf, sizeof buf, "%d %s   $%d gathered   $%d passive", units, units == 1 ? "unit" : "units", pl.harvested, pl.mined);
         g.text(INFO_X+14, hy+46, buf, hudDim(), 1, false);
-        snprintf(buf, sizeof buf, "F5   Idle builders      %d", idle);
-        g.text(INFO_X+14, hy+76, buf, idle ? accent : hudDim(), 1, false);
-        snprintf(buf, sizeof buf, "F6   Active queues      %d", busy);
-        g.text(INFO_X+14, hy+99, buf, busy ? accent : hudDim(), 1, false);
-        g.text(GRID_X+8, hy+18, "Orders", hudText(), 2, false);
-        g.text(GRID_X+8, hy+46, "Click or drag to select. Right-click to give an order.", hudText(), 1, false);
-        g.text(GRID_X+8, hy+68, "Tab  Army in view     Home  Base     Space  Pause", hudDim(), 1, false);
-        g.text(GRID_X+8, hy+99, "F1  Controls    F3  Field map    F4  Bookmark", accent, 1, false);
+        for (int i=0; i<2; ++i) {
+            auto r = overviewButton(i);
+            int count = i ? busy : idle;
+            SDL_Point pointer{mouseX,mouseY};
+            const bool hovered = mouseInWindow && SDL_PointInRect(&pointer,&r);
+            g.fill(r.x,r.y,r.w,r.h,shade(base,hovered ? 1.75f : 1.28f));
+            g.text(r.x+9,r.y+12,i ? "F6" : "F5",count ? accent : hudDim(),2,false);
+            const char* name = i ? "Queues" : "Idle builders";
+            int scale = r.w >= 255 ? 2 : 1;
+            g.text(r.x+43,r.y+20-4*scale,name,hudText(),scale,false);
+            snprintf(buf,sizeof buf,"%d",count);
+            g.text(r.x+r.w-10-g.textW(buf,2),r.y+12,buf,count ? hudText() : hudDim(),2,false);
+        }
+        g.text(GRID_X+8,hy+18, g_sim.signal.enabled ? "Signal Run" : "Orders",hudText(),2,false);
+        if (g_sim.signal.enabled) {
+            g.text(GRID_X+8,hy+46,"Hold with ground combat units.",hudText(),2,false);
+            g.text(GRID_X+8,hy+68,"Rival troops in the ring stop both teams scoring.",hudDim(),1,false);
+            g.text(GRID_X+8,hy+99,"F7  Active zone    Shift + F7  Next    F3  Field map",accent,1,false);
+        } else {
+            g.text(GRID_X+8,hy+46,"Select units, then right-click to move.",hudText(),2,false);
+            g.text(GRID_X+8,hy+68,"Tab  Army in view     Home  Base     Space  Pause",hudDim(),1,false);
+            g.text(GRID_X+8,hy+99,"F1  Controls    F3  Field map    F4  Bookmark",accent,1,false);
+        }
     }
     if (!selection.empty()) SDL_RenderSetClipRect(g.ren, nullptr);
     // command grid
@@ -3340,6 +3470,13 @@ void Game::renderHud() {
         Color bc = b.enabled ? (hover ? shade(base, 1.5f) : shade(base, 1.15f)) : shade(base, 0.7f);
         g.fill(b.x, b.y, b.w, b.h, bc);
         if (hover) g.box(b.x, b.y, b.w, b.h, b.enabled ? accent : hudDim());
+        if (b.h == 56) {
+            iconDraw(g, buttonIcon(b.kind,b.id,b.label,pl.faction),b.x+25,b.y+28,34,b.enabled);
+            g.text(b.x+49,b.y+21,b.label,hudText(),2,false);
+            if (const char* hk=kindHotkey(b.kind,b.id))
+                g.text(b.x+b.w-23,b.y+21,hk,accent,2,false);
+            continue;
+        }
         // the icon square at the left (a thumbnail for structure and unit buttons); the text starts to its right
         const int is = b.h - 4, tx = b.x + is + 5, bx = tx + 31;
         const float icx = b.x + 2 + is * 0.5f, icy = b.y + 2 + is * 0.5f;
@@ -3428,7 +3565,9 @@ void Game::renderHud() {
             "Stealth                    snipers show only to an enemy spy drone; underground bunkers are plainly visible",
             "Lake                       Y: Naval Yard on the shore (ships sail on water only); Q: anti-nuke defence (laser 18%, missiles 30%; overlapping cover helps)",
             "Jeep                       right-click it with soldiers: seven seats, they shoot from inside; drops carry loaded jeeps; N: Guard Drones upgrade",
-            "Space pause    + / - speed    F2 mute    F11 fullscreen    F12 screenshot    Esc menu",
+            "Field map                  With units selected, M or Shift + click moves them. A issues an attack-move.",
+            "Signal Run                 F7  Jump to the active zone     Shift + F7  Preview the next zone",
+            "Space pause    + / - speed    F2 mute    F8 music    F11 fullscreen    F12 screenshot    Esc menu",
             "",
             "Supplies: haulers carry $300 per trip to a Supply Hub/Depot.",
             "Power: keep production above consumption or turrets and factories slow down.",

@@ -20,12 +20,12 @@ const float DAY_LEN = 720.0f;   // seconds in one full day cycle
 struct Key { float p; float r, g, b; };
 const Key KEYS[] = {
     { 0.00f, 0.52f, 0.58f, 0.80f },   // the end of the night
-    { 0.05f, 0.96f, 0.78f, 0.74f },   // dawn: a pink sky
-    { 0.12f, 1.00f, 0.94f, 0.86f },   // morning sun
+    { 0.05f, 0.96f, 0.81f, 0.81f },   // dawn: pink sky and cool shadows
+    { 0.12f, 1.00f, 0.95f, 0.91f },   // morning sun
     { 0.20f, 1.00f, 1.00f, 1.00f },   // day
     { 0.48f, 1.00f, 1.00f, 1.00f },
-    { 0.55f, 1.00f, 0.77f, 0.56f },   // sunset
-    { 0.60f, 0.74f, 0.62f, 0.74f },   // dusk
+    { 0.55f, 1.00f, 0.83f, 0.69f },   // sunset
+    { 0.60f, 0.73f, 0.67f, 0.79f },   // dusk
     { 0.67f, 0.50f, 0.56f, 0.78f },   // night
     { 0.82f, 0.44f, 0.50f, 0.74f },   // the dead of night
     { 1.00f, 0.52f, 0.58f, 0.80f },
@@ -669,29 +669,55 @@ void Game::drawWeatherTint() {
 
 void Game::drawRain() {
     Gfx& g = g_gfx;
-    float w = weather.rain;
+    const float w = weather.rain;
     if (w > 0.02f) {
         const float st = stormLevel();
-        int n = (int)((280 + 220 * st) * w * (detail >= 2 ? 1.0f : 0.6f));
-        float t = wallTime;
+        const int n = static_cast<int>((210 + 270 * st) * w * (detail >= 2 ? 1.0f : 0.55f));
+        const float t = wallTime;
         const float gust = 1.0f + 0.35f * st * std::sin(t * 0.7f) * std::sin(t * 1.9f + 1.0f);
-        const float fall = 900.0f + 250.0f * st, wind = (120.0f + 420.0f * st) * gust * std::cos(weather.wind) / std::max(0.35f, std::abs(std::cos(weather.wind)));   // px/s down and across the screen
-        Color c = rgb(196, 210, 226, (int)(70 + 70 * w));
+        const float slope = (0.12f + 0.43f * st) * gust * std::cos(weather.wind);
+        const float spanW = SCREEN_W + 220.0f, spanH = VIEW_H + 120.0f;
+        auto wrap = [](float a, float span) { return a - std::floor(a / span) * span; };
+        const Color near = rgb(199, 219, 239, 55 + 63 * w), far = rgb(157, 187, 215, 27 + 37 * w);
         for (int i = 0; i < n; i++) {
-            float sx = hashf(i * 2654435761u + 11u), sy = hashf(i * 2246822519u + 7u), sp = 0.75f + 0.5f * hashf(i * 3266489917u + 3u);
-            float x = std::fmod(sx * (SCREEN_W + 200) + t * wind * sp - cam.x * 0.25f, (float)(SCREEN_W + 200)) - 100;
-            float y = std::fmod(sy * (VIEW_H + 120) + t * fall * sp - cam.y * 0.25f, (float)(VIEW_H + 120)) - 60;
-            if (x < -100) x += SCREEN_W + 200;
-            if (y < -60) y += VIEW_H + 120;
-            float len = (12.0f + 10.0f * st) * sp;
-            g.line(x, y, x - wind / fall * len, y - len, c);
+            const bool close = i % 4 == 0;
+            const float sx = hashf(i * 2654435761u + 11u), sy = hashf(i * 2246822519u + 7u);
+            const float sp = 0.82f + 0.36f * hashf(i * 3266489917u + 3u);
+            const float parallax = close ? 0.15f : 0.55f;
+            const float fall = close ? 1160.0f : 740.0f;
+            const float y = wrap(sy * spanH + t * fall * sp - cam.y * parallax, spanH);
+            const float x = wrap(sx * spanW + y * slope - cam.x * parallax, spanW) - 110.0f;
+            const float len = (close ? 20.0f + 12.0f * st : 8.0f + 6.0f * st) * sp;
+            g.line(x, y - 60, x - slope * len, y - 60 - len, close ? near : far);
         }
-        // splashes: rings that flash on the ground where drops land, a fresh set every tenth of a second
-        int slot = (int)(t * 10.0f), m = (int)(40 * w);
-        for (int i = 0; i < m; i++) {
-            u32 hsh = (u32)slot * 9973u + (u32)i * 7919u;
-            float x = hashf(hsh) * SCREEN_W, y = hashf(hsh + 1u) * VIEW_H, a = 1.0f - std::fmod(t * 10.0f, 1.0f);
-            g.drawSized(g.fxs.ring, x, y, 5.0f + 6.0f * (1 - a), 2.5f + 3.0f * (1 - a), 0, rgb(220, 232, 244), (u8)(80 * a * w));   // (a ripple that widens as it fades)
+        // Each splash keeps its world position while the camera moves.
+        // Stagger the impact clocks, and let the surface decide how it reads.
+        const int cell = detail >= 2 ? 112 : 160;
+        const int x0 = static_cast<int>(cam.x) / cell, y0 = static_cast<int>(cam.y) / cell;
+        const int x1 = static_cast<int>(cam.x + SCREEN_W) / cell, y1 = static_cast<int>(cam.y + VIEW_H) / cell;
+        const bool scanned = g_sim.revealed(g_sim.humanPlayer);
+        for (int cy = y0; cy <= y1; ++cy) for (int cx = x0; cx <= x1; ++cx) {
+            const u32 seed = static_cast<u32>(cx) * 2654435761u ^ static_cast<u32>(cy) * 2246822519u;
+            const float phase = t * 2.9f + hashf(seed + 2941u);
+            const int cycle = static_cast<int>(phase);
+            const float age = phase - cycle;
+            const u32 h = seed + static_cast<u32>(cycle) * 103231u;
+            if (hashf(h + 991u) > w || age > 0.86f) continue;
+            const Vec2 at{cell * (cx + hashf(h + 1u)), cell * (cy + hashf(h + 2u))};
+            const int tx = tileOf(at.x), ty = tileOf(at.y);
+            if (!inMap(tx, ty) || (!scanned && (g_sim.inSight.empty() || !g_sim.inSight[ty * MAP_W + tx]))) continue;
+            const Vec2 p = worldToScreen(at);
+            if (p.x < 0 || p.x >= SCREEN_W || p.y < 0 || p.y >= VIEW_H) continue;
+            const int tile = ty * MAP_W + tx;
+            const u8 surface = g_map.bridge[tile] ? static_cast<u8>(T_ROAD) : g_map.tile(tx, ty);
+            const float a = (1.0f - age) * std::min(1.0f, age * 12.0f) * w;
+            if (surface == T_WATER || surface == T_ROAD) {
+                const bool water = surface == T_WATER;
+                const float d = (water ? 6.0f + 22.0f * age : 3.0f + 12.0f * age);
+                g.drawSized(g.fxs.ring, p.x, p.y, d, d * 0.63f, 0, rgb(204, 224, 240), static_cast<u8>((water ? 123 : 88) * a));
+            } else if (surface != T_TREE && age < 0.21f) {
+                g.line(p.x - 1, p.y, p.x + 1, p.y - (1.2f + age * 9), rgb(202, 225, 225, 73 * a));
+            }
         }
     }
     drawLightning();

@@ -3,7 +3,8 @@
 #include "ui.h"
 #include <memory>
 
-// Setup table: your army, an optional ally, up to three enemy armies (each with its own army and difficulty), the enemy alliance, start.
+// Setup table: your army, an optional ally, up to three enemy armies (each with its own army and difficulty), the enemy
+// alliance, start.
 enum { MR_YOU = 0, MR_ALLY, MR_E1, MR_E2, MR_E3, MR_TEAMS, MR_START, MR_ROWS };
 
 // the ally and every enemy take one of four seats: an ally leaves three for enemies, so the third enemy needs a free seat
@@ -50,7 +51,8 @@ namespace {
 const Color ink = rgb(18, 35, 54), chartBlue = rgb(27, 51, 73), rule = rgb(68, 93, 113);
 const Color paper = rgb(241, 237, 214), brass = rgb(255, 208, 84), mist = rgb(173, 196, 207);
 const char* const names[] = {"Lakeside", "Crossroads", "Timberline"};
-const char* const notes[] = {"One canal, eight bridges and four lakeside towns.", "Wide linking roads lead to richer contested supplies.",
+const char* const notes[] = {"One canal, eight bridges and four lakeside towns.",
+                             "Wide linking roads lead to richer contested supplies.",
                              "Logging tracks cut through dense woods to larger caches."};
 const char* const corners[] = {"Random", "Northwest", "Northeast", "Southwest", "Southeast"};
 const char* const levels[] = {"Easy", "Normal", "Hard", "Brutal"};
@@ -65,7 +67,7 @@ struct Desk {
     int size = std::min({SCREEN_H - 184, SCREEN_W - 568, 720});
     int x = (SCREEN_W - size - 524) / 2, y = (SCREEN_H - size - 184) / 2;
     int rx = x + size + 32, top = y + 92, rh = std::min(52, 38 + (size - 456) / 9);
-    int rows = top + size - 6 * rh - 46;
+    int rows = top + size - 6 * rh - 54;
     Rect chart = {x, top, size, size};
     Rect choice(int row, int col) const {
         if (row == MR_START) return {rx + 126, top + size + 14, 366, 48};
@@ -73,6 +75,7 @@ struct Desk {
     }
     Rect quit = {rx, top + size + 14, 110, 48};
     Rect variant = {x, top - 46, size, 38};
+    Rect mode(int i) const { return {x + i * (size / 2 + 2), y + 6, size / 2 - 2, 34}; }
     Rect home = {x, top + size + 14, size, 48};
 };
 void arrows(Rect r, Color c) {
@@ -112,9 +115,7 @@ void grid(Rect a) {
     }
     g.box(a.x - 1, a.y - 1, a.w + 2, a.h + 2, rule);
 }
-Vec2 point(Rect a, float tx, float ty) {
-    return {a.x + (tx + 0.5f) * a.w / MAP_W, a.y + (ty + 0.5f) * a.h / MAP_H};
-}
+Vec2 point(Rect a, float tx, float ty) { return {a.x + (tx + 0.5f) * a.w / MAP_W, a.y + (ty + 0.5f) * a.h / MAP_H}; }
 int hoverHome(const Gfx::Chart& chart, Rect a, int x, int y) {
     for (int i = 0; i < 4; i++) {
         auto s = chart.starts[i];
@@ -200,6 +201,9 @@ void Game::menuEvent(const SDL_Event& e) {
         else if (k >= SDLK_1 && k <= SDLK_4) {
             menu.home = k - SDLK_1;
             g_audio.play(SND_CLICK, Vec2(), true);
+        } else if (k == SDLK_s && !e.key.repeat) {
+            menu.signalRun = !menu.signalRun;
+            g_audio.play(SND_CLICK, Vec2(), true);
         } else if (k == SDLK_m)
             terrain(e.key.keysym.mod & KMOD_SHIFT ? -1 : 1);
         else if (k == SDLK_h)
@@ -217,6 +221,12 @@ void Game::menuEvent(const SDL_Event& e) {
         quitRequested = true;
         return;
     }
+    for (int i = 0; i < 2; i++)
+        if (d.mode(i).hit(x, y)) {
+            menu.signalRun = i != 0;
+            g_audio.play(SND_CLICK, Vec2(), true);
+            return;
+        }
     if (d.variant.hit(x, y)) {
         terrain(x < d.x + d.size / 2 ? -1 : 1);
         return;
@@ -262,10 +272,13 @@ void Game::renderMenu() {
     };
     // The western half of the desk is a map, including its own north index,
     // legend and controls. The eastern half stays fixed as the terrain changes.
-    g.text(d.x, d.y + 21, "SKIRMISH   /   BATTLEFIELD", mist, 1, false);
     char buf[96];
-    snprintf(buf, sizeof buf, "M   %02d / %02d", menu.layout + 1, MAP_LAYOUT_COUNT);
-    g.text(d.x + d.size - g.textW(buf), d.y + 21, buf, brass, 1, false);
+    for (int i = 0; i < 2; i++) {
+        Rect r = d.mode(i);
+        bool chosen = int(menu.signalRun) == i;
+        flat(r, chosen ? paper : hover(r) ? rule : chartBlue);
+        label(r.x + r.w / 2, r.y + 17, i ? "Signal Run" : "Skirmish", chosen ? ink : mist, 2);
+    }
     selector(d.variant, names[menu.layout], false);
     g.drawRect(chart.terrain, a.x, a.y, a.w, a.h);
     grid(a);
@@ -280,6 +293,7 @@ void Game::renderMenu() {
         g.fill(p.x - 3, p.y - 1, 7, 3, paper);
         g.fill(p.x - 1, p.y - 3, 3, 7, paper);
     }
+    if (menu.signalRun) drawSignalMarkers(a.x, a.y, a.w, true);
     int over = hoverHome(chart, a, mouseX, mouseY);
     for (int i = 0; i < 4; i++) {
         auto s = chart.starts[i];
@@ -305,38 +319,39 @@ void Game::renderMenu() {
     selector(d.home, buf, false);
 
     int x = d.rx, top = d.top, w = 492;
-    g.wordmark(x, d.y + 18);
-    g.text(x + 2, d.y + 68, "SKIRMISH   /   ARMY SETUP", mist, 1, false);
-    int hq = firstBuildOf(menu.playerFaction) + BR_HQ;
-    const auto& model = g.building[hq];
-    float side = std::min(210, d.rows - d.y - 26);
-    float scale = side / (std::max(model.w, model.h) * model.dscale);
-    Vec2 at(x + w - side * 0.49f, d.y + side * 0.5f + 7);
-    at = at + Vec2(model.ox - model.w * 0.5f, model.oy - model.h * 0.5f) * (scale * model.dscale);
-    g.draw(model, at.x, at.y, 0, scale);
-    g.draw(g.buildingTeam[hq], at.x, at.y, 0, scale, PLAYER_COLOR[0]);
-    g.text(x, top + 12, FACTION_NAME[menu.playerFaction], paper, 2, false);
-    g.text(x, top + 44, menu.playerFaction == F_CYBER ? "Orbital Scan  /  Airlift Drop" : "Recon Flight  /  Paradrop", mist, 1, false);
-    g.text(x, top + 63, menu.playerFaction == F_CYBER ? "Ion Lancers and Specter Jets" : "Grenadiers and Talon Jets", mist, 1, false);
-    // On taller displays, show the actual models from this faction's roster.
-    // These are examples, separate from the units a new match starts with.
-    if (d.rows - top >= 306) {
+    int available = d.rows - d.y - 40;
+    bool roster = available >= 301;
+    int sceneH = std::min(243, available - (roster ? 119 : 44));
+    drawFlightLine(x, d.y + 6, sceneH);
+    int capY = d.rows - (roster ? 144 : 68);
+    const bool cyber = menu.playerFaction == F_CYBER;
+    g.text(x + 6, capY, cyber ? "Orbital Scan   /   Airlift Drop" : "Recon Flight   /   Paradrop", paper, 1, false);
+    g.text(x + 6, capY + 16, cyber ? "Ion Lancers and Specter Jets" : "Grenadiers and Talon Jets", mist, 1, false);
+    snprintf(buf, sizeof buf, "F2  Sound %s     F8  Music %s", g_audio.isMuted() ? "off" : "on",
+             g_audio.musicEnabled() ? "on" : "off");
+    g.text(x + w - 6 - g.textW(buf), capY, buf, mist, 1, false);
+    snprintf(buf, sizeof buf, "%zu supplies   %zu towns   %d armies", chart.supplies.size(), chart.districts.size(),
+             1 + menu.hasAlly() + menu.enemyCount());
+    g.text(x + w - 6 - g.textW(buf), capY + 16, buf, brass, 1, false);
+    if (roster) {
         const int types[2][4] = {{U_C_DOZER, U_C_HARV, U_C_TANK, U_C_JET}, {U_K_DOZER, U_K_HARV, U_K_TANK, U_K_JET}};
-        int cy = (top + 132 + d.rows - 86) / 2;
-        g.fill(x, cy - 56, w, 1, rule);
+        int cy = d.rows - 72;
+        int hq = firstBuildOf(menu.playerFaction) + BR_HQ;
+        const Sprite& model = g.building[hq];
+        float scale = 54.f / (std::max(model.w, model.h) * model.dscale);
+        Vec2 at(x + 46, cy - 4);
+        at += Vec2(model.ox - model.w * .5f, model.oy - model.h * .5f) * (scale * model.dscale);
+        g.draw(model, at.x, at.y, 0, scale);
+        g.draw(g.buildingTeam[hq], at.x, at.y, 0, scale, PLAYER_COLOR[0]);
+        label(x + 46, cy + 29, BUILDS[hq].name, paper);
         for (int i = 0; i < 4; ++i) {
-            int t = types[menu.playerFaction][i], cx = x + 61 + i * 123;
+            int t = types[menu.playerFaction][i], cx = x + 146 + i * 99;
             const Sprite& body = g.unitBody[t][0];
-            float zoom = std::min(2.85f, 76.f / std::max(1.f, std::max(body.w, body.h) * body.dscale));
-            g.draw(body, cx, cy - 7, -0.55f, zoom);
-            g.draw(g.unitTurret[t][0], cx, cy - 7, -0.55f, zoom);
-            label(cx, cy + 39, UNITS[t].name, paper);
+            float zoom = std::min(1.9f, 49.f / std::max(1.f, std::max(body.w, body.h) * body.dscale));
+            g.draw(body, cx, cy - 6, -0.55f, zoom);
+            g.draw(g.unitTurret[t][0], cx, cy - 6, -0.55f, zoom);
+            label(cx, cy + 29, UNITS[t].name, paper);
         }
-    }
-    if (d.rows - top > 215) {
-        snprintf(buf, sizeof buf, "%zu supplies    %zu towns    %d armies", chart.supplies.size(), chart.districts.size(),
-                 1 + menu.hasAlly() + menu.enemyCount());
-        g.text(x, d.rows - 62, buf, brass, 1, false);
     }
     g.fill(x, d.rows - 31, w, 1, rule);
     g.text(x, d.rows - 19, "SEAT", mist, 1, false);
@@ -365,19 +380,24 @@ void Game::renderMenu() {
                                             : armies[menu.enemyFaction[i - MR_E1]];
         selector(r, value, menu.cursor == i && menu.col == 0);
         if (hasDiff)
-            selector(d.choice(i, 1), levels[i == MR_ALLY ? menu.allyDiff : menu.enemyDiff[i - MR_E1]], menu.cursor == i && menu.col == 1);
+            selector(d.choice(i, 1), levels[i == MR_ALLY ? menu.allyDiff : menu.enemyDiff[i - MR_E1]],
+                     menu.cursor == i && menu.col == 1);
         else if (i == MR_YOU)
             label(x + 405, cy, "Human", mist);
     }
-    g.fill(x, top + d.size - 37, w, 1, rule);
-    g.text(x, top + d.size - 21, notes[menu.layout], paper, 1, false);
+    g.fill(x, top + d.size - 46, w, 1, rule);
+    if (menu.signalRun) {
+        g.text(x, top + d.size - 40, "Hold with ground troops. 180 wins.", brass, 2, false);
+        g.text(x, top + d.size - 18, "1 point/sec. Zone shifts every 90s.", paper, 2, false);
+    } else
+        g.text(x, top + d.size - 21, notes[menu.layout], paper, 1, false);
     flat(d.quit, hover(d.quit) ? rule : chartBlue);
     label(d.quit.x + 55, d.quit.y + 24, "Quit", mist, 2);
     Rect start = d.choice(MR_START, 0);
     flat(start, hover(start) || menu.cursor == MR_START ? paper : brass);
-    label(start.x + start.w / 2, start.y + 24, "Start skirmish", ink, 2);
-    g.text(d.x, d.home.y + 61, "M  Map     H  Home     Click a base to pin it", mist, 1, false);
-    g.text(x, d.home.y + 61, "Arrows  Choose     Tab  Difficulty     Enter  Start     Esc  Quit", mist, 1, false);
+    label(start.x + start.w / 2, start.y + 24, menu.signalRun ? "Start Signal Run" : "Start skirmish", ink, 2);
+    g.text(d.x, d.home.y + 59, "S  Mode     M  Map     H  Home", mist, 2, false);
+    g.text(x, d.home.y + 59, "Arrows  Choose   Tab  Level   Esc  Quit", mist, 2, false);
 }
 
 namespace {
@@ -396,12 +416,54 @@ void sector(char* dst, Vec2 p) {
 void Game::jumpTo(Vec2 world) {
     cam = {clampf(world.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(world.y - VIEW_H / 2, 0, WORLD_H - VIEW_H)};
 }
+namespace {
+// The active selection can change while the map is open. Only a live,
+// player-owned formation can receive a field order.
+const Entity* leadUnit(const Game& game) {
+    for (Ref r : game.selection) {
+        const Entity* e = g_sim.get(r);
+        if (e && e->owner == g_sim.humanPlayer && e->isUnit() && !e->carrier.valid() && !e->ut().temp) return e;
+    }
+    return nullptr;
+}
+void drawRoute(Rect a, const Entity& e) {
+    auto& g = g_gfx;
+    auto project = [&](Vec2 v) { return Vec2(a.x + v.x * a.w / WORLD_W, a.y + v.y * a.h / WORLD_H); };
+    Vec2 at = project(e.pos);
+    g.circle(at.x, at.y, 7, paper);
+    if (e.order != O_MOVE && e.order != O_ATTACKMOVE) return;
+    const Color c = e.order == O_MOVE ? paper : brass;
+    auto leg = [&](Vec2 p) {
+        Vec2 b = project(p);
+        g.line(at.x, at.y + 1, b.x, b.y + 1, ink);
+        g.line(at.x, at.y, b.x, b.y, c);
+        at = b;
+    };
+    if (e.isAir())
+        leg(e.target);
+    else {
+        if (e.pathIdx >= e.path.size()) return;
+        for (size_t i = e.pathIdx; i < e.path.size(); ++i)
+            leg(e.path[i]);
+    }
+    g.box(int(at.x) - 4, int(at.y) - 4, 9, 9, c);
+}
+} // namespace
 void Game::atlasEvent(const SDL_Event& e) {
     Field f;
     auto jump = [&](Vec2 p) {
         jumpTo(p);
         atlasOpen = false;
         g_audio.play(SND_CLICK, Vec2(), true);
+    };
+    auto order = [&](bool advance) {
+        if (!leadUnit(*this)) {
+            g_audio.play(SND_CANT, {}, true);
+            return;
+        }
+        cancelModes();
+        g_sim.cmdMove(selection, atlasCursor, advance);
+        g_audio.play(SND_ORDER, {}, true, .65f);
     };
     auto mark = [&]() {
         bookmark = atlasCursor;
@@ -432,6 +494,8 @@ void Game::atlasEvent(const SDL_Event& e) {
             paused = !paused;
         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
             jump(atlasCursor);
+        else if ((k == SDLK_m || k == SDLK_a) && !e.key.repeat)
+            order(k == SDLK_a);
         else if (k == SDLK_b && !e.key.repeat)
             mark();
         else if (k == SDLK_DELETE)
@@ -450,7 +514,12 @@ void Game::atlasEvent(const SDL_Event& e) {
     }
     atlasCursor = {float(x - f.x) * WORLD_W / f.size, float(y - f.y) * WORLD_H / f.size};
     if (e.type == SDL_MOUSEBUTTONDOWN) {
-        if (e.button.button == SDL_BUTTON_LEFT) jump(atlasCursor);
+        if (e.button.button == SDL_BUTTON_LEFT) {
+            if (SDL_GetModState() & KMOD_SHIFT)
+                order(false);
+            else
+                jump(atlasCursor);
+        }
         if (e.button.button == SDL_BUTTON_RIGHT) mark();
     }
 }
@@ -464,6 +533,8 @@ void Game::renderAtlas() {
     g.fill(f.x - 18, y - 18, f.size + 348, f.size + 36, ink);
     drawMinimap(f.x, y, f.size);
     grid(f.map);
+    const Entity* lead = leadUnit(*this);
+    if (lead) drawRoute(f.map, *lead);
     int px = f.x + int(atlasCursor.x * f.size / WORLD_W), py = y + int(atlasCursor.y * f.size / WORLD_H);
     g.fill(f.x, py, f.size, 1, rgb(255, 228, 155, 110));
     g.fill(px, y, 1, f.size, rgb(255, 228, 155, 110));
@@ -477,14 +548,20 @@ void Game::renderAtlas() {
     bool reveal = g_sim.revealed(g_sim.humanPlayer);
     bool known = reveal || pl.explored[ty * MAP_W + tx];
     snprintf(buf, sizeof buf, "%s   %03d, %03d", cell, tx, ty);
-    g.text(x, y + 94, buf, paper, 2, false);
     bool visible = reveal || (!g_sim.inSight.empty() && g_sim.inSight[ty * MAP_W + tx]);
-    g.text(x, y + 122, visible ? "In sight" : known ? "Explored" : "Unexplored", mist, 1, false);
-    g.text(x, y + 164, "HOME", mist, 1, false);
-    g.text(x + 100, y + 164, corners[pl.startIdx + 1], paper, 1, false);
+    if (g_sim.signal.enabled) {
+        g.text(x, y + 167, buf, paper, 1, false);
+        g.text(x + 150, y + 167, visible ? "In sight" : known ? "Explored" : "Unexplored", mist, 1, false);
+    } else {
+        g.text(x, y + 94, buf, paper, 2, false);
+        g.text(x, y + 122, visible ? "In sight" : known ? "Explored" : "Unexplored", mist, 1, false);
+        g.text(x, y + 164, "HOME", mist, 1, false);
+        g.text(x + 100, y + 164, corners[pl.startIdx + 1], paper, 1, false);
+    }
     int seen = std::count(pl.explored.begin(), pl.explored.end(), u8(1));
     snprintf(buf, sizeof buf, "%.1f%%", 100.f * seen / pl.explored.size());
     g.text(x, y + 188, "EXPLORED", mist, 1, false);
+    if (reveal) g.text(x+150, y+188, "Full scan active", brass, 1, false);
     g.text(x + 100, y + 188, buf, paper, 1, false);
     g.fill(x, y + 209, 282, 4, rule);
     g.fill(x, y + 209, int(282.f * seen / pl.explored.size()), 4, brass);
@@ -513,10 +590,19 @@ void Game::renderAtlas() {
         snprintf(buf, sizeof buf, "Right-click or B to bookmark");
     g.text(x, bottom - 148, buf, brass, 1, false);
     g.text(x, bottom - 116, "Click or Enter     Jump to sector", paper, 1, false);
-    g.text(x, bottom - 94, "Arrows             Move cursor", paper, 1, false);
-    g.text(x, bottom - 72, "Shift + arrows     Move one tile", paper, 1, false);
+    if (lead) {
+        g.text(x, bottom - 94, "M or Shift + click     Move selection", brass, 1, false);
+        g.text(x, bottom - 72, "A                      Attack-move", brass, 1, false);
+    } else {
+        g.text(x, bottom - 94, "Arrows             Move cursor", paper, 1, false);
+        g.text(x, bottom - 72, "Shift + arrows     Move one tile", paper, 1, false);
+    }
     g.text(x, bottom - 50, "Space              Pause / resume", paper, 1, false);
     g.text(x, bottom - 16, "F3 or Esc          Close map", mist, 1, false);
+    if (g_sim.signal.enabled) {
+        drawSignalPanel(x, y + 88);
+        g.text(x, bottom - 32, "F7  Active zone     Shift + F7  Next", brass, 1, false);
+    }
 }
 
 void Game::renderBriefing() {
@@ -524,8 +610,13 @@ void Game::renderBriefing() {
     g.beginFrame(ink);
     int cx = SCREEN_W / 2, cy = SCREEN_H / 2;
     g.drawRect(g.chart(menu.layout).terrain, cx - 180, cy - 212, 360, 360);
+    grid({cx - 180, cy - 212, 360, 360});
+    if (menu.signalRun) drawSignalMarkers(cx - 180, cy - 212, 360, true);
+    label(cx, cy - 251, menu.signalRun ? "SIGNAL RUN" : "SKIRMISH", brass, 2);
     label(cx, cy + 196, names[menu.layout], paper, 3);
     label(cx, cy + 238, "Preparing terrain...", brass);
+    if (menu.signalRun)
+        label(cx,cy+266,"Hold the zone alone. It moves clockwise every 90 seconds.",paper);
 }
 
 void Game::renderStatus() {
@@ -564,8 +655,8 @@ void Game::renderStatus() {
         g.draw(g.flag[slotOf(i)], x, 9, 0, 0.88f, alive ? paper : rule);
         if (!alive) g.line(x, 9, x + 20, 22, paper);
     }
-    snprintf(buf, sizeof buf, "%s%s  %s%.2gx", FACTION_NAME[pl.faction], g_audio.isMuted() ? "  Mute" : "", paused ? "Paused  " : "",
-             speed);
+    snprintf(buf, sizeof buf, "%s%s  %s%.2gx", FACTION_NAME[pl.faction], g_audio.isMuted() ? "  Mute" : "",
+             paused ? "Paused  " : "", speed);
     if (SCREEN_W - 99 - g.textW(buf) < ax + 25 * g_sim.numPlayers)
         snprintf(buf, sizeof buf, "%s%s%.2gx", g_audio.isMuted() ? "Mute  " : "", paused ? "Paused  " : "", speed);
     g.text(SCREEN_W - 99 - g.textW(buf), 12, buf, mist, 1, false);
@@ -574,8 +665,9 @@ void Game::renderStatus() {
     if (g_sim.revealed(g_sim.humanPlayer)) {
         snprintf(buf, sizeof buf, "%s  %ds", SCANS[pl.faction].name, int(std::ceil(pl.revealUntil - g_sim.time)));
         int tw = g.textW(buf);
-        g.fill(SCREEN_W - tw - 23, 36, tw + 15, 19, ink);
-        g.text(SCREEN_W - tw - 15, 42, buf, brass, 1, false);
+        int y = g_sim.signal.enabled ? 114 : 36;
+        g.fill(SCREEN_W - tw - 23, y, tw + 15, 19, ink);
+        g.text(SCREEN_W - tw - 15, y + 6, buf, brass, 1, false);
     }
 }
 
@@ -591,6 +683,23 @@ void Game::renderGameOver() {
     int secs = int(g_sim.time);
     snprintf(buf, sizeof buf, "%s    %02d:%02d", names[g_map.layout], secs / 60, secs % 60);
     g.text(x + 868 - g.textW(buf, 2), y + 22, buf, paper, 2, false);
+    if (g_sim.signal.enabled) {
+        const int winner = g_sim.winnerTeam;
+        bool byScore = winner >= 0 && winner < MAX_PLAYERS && g_sim.signal.score[winner] >= SIGNAL_GOAL;
+        snprintf(buf, sizeof buf, "Signal Run    /    %s", byScore ? "Score limit reached" : "Elimination");
+        g.text(x, y + 55, buf, paper, 1, false);
+        int col = x + 455;
+        for (int i = 0; i < g_sim.numPlayers; ++i) {
+            int team = g_sim.players[i].team;
+            bool first = true;
+            for (int j = 0; j < i; ++j)
+                if (g_sim.players[j].team == team) first = false;
+            if (!first) continue;
+            snprintf(buf, sizeof buf, "Team %d  %d", team + 1, g_sim.signal.score[team]);
+            g.text(col, y + 55, buf, playerColor(i), 1, false);
+            col += 106;
+        }
+    }
     g.fill(x, y + 70, 868, 1, rule);
     const char* cols[] = {"BUILT", "LOST", "KILLS", "BLDGS RAZED", "INCOME"};
     g.text(x, y + 92, "ARMY   /   OPENING", mist, 1, false);
@@ -604,8 +713,8 @@ void Game::renderGameOver() {
         g.text(x + 48, top + 9, FACTION_NAME[pl.faction], paper, 2, false);
         const auto& ai = g_ai.ais[p];
         if (pl.isAI)
-            snprintf(buf, sizeof buf, "%s   %s   %s", pl.team == g_sim.players[vp].team ? "Ally" : "Enemy", levels[pl.difficulty],
-                     DOCTRINE_NAME[ai.doctrine]);
+            snprintf(buf, sizeof buf, "%s   %s   %s", pl.team == g_sim.players[vp].team ? "Ally" : "Enemy",
+                     levels[pl.difficulty], DOCTRINE_NAME[ai.doctrine]);
         else
             snprintf(buf, sizeof buf, "You   %s", corners[pl.startIdx + 1]);
         g.text(x + 48, top + 33, buf, mist, 1, false);

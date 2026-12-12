@@ -576,11 +576,22 @@ void Game::drawGroundFx() {
                 }
                 if (frameDt > 0 && fxRng.f() < 1.4f * frameDt && f.t < 14.0f) emitP(f.a.x + fxRng.f(-0.35f, 0.35f) * w * TILE, f.a.y + fxRng.f(-0.35f, 0.35f) * h * TILE, fxRng.f(-4, 4), fxRng.f(-22, -12), fxRng.f(1.8f, 3.0f), 6, 16, rgb(70, 66, 62), PK_SMOKE, (u8)fxRng.range(0, 3), 0, 0.5f, fxRng.f(0, 6), 0.2f);
             }
-        } else if (f.type == FX_EXPLODE) {   // a mid-size blast: a low ring of dust rolls out along the ground (a nuke's surge is drawn with its fireball)
-            if (f.t < 0 || k > 0.8f || f.size < 50 || f.size >= 160 || f.vel.y < -0.5f || skirts >= skirtMax || !onScreen(f.a.x, f.a.y, f.size * 1.2f) || wetAt(f.a)) continue;
-            Vec2 a = worldToScreen(f.a);
-            const float Rk = f.size * (0.5f + 1.1f * std::sqrt(k));   // races out fast, then slows as the dust settles
-            g.drawSized(g.fxs.skirt[(int)std::fabs(f.a.x) & 1], a.x, a.y, Rk * 2.1f, Rk * 1.05f, 0, rgb(255, 255, 255), (u8)(200 * clampf((0.8f - k) * 3.0f, 0, 1)));
+        } else if (f.type == FX_EXPLODE) {
+            // Spend one draw from the existing blast budget on kicked-up
+            // material. Water carries a pale rippled wake, wet earth throws
+            // a shorter, darker skirt.
+            if (f.t < 0 || k > 0.8f || f.size < 50 || f.size >= 160 || f.vel.y < -0.5f || skirts >= skirtMax || !onScreen(f.a.x, f.a.y, f.size * 1.6f)) continue;
+            const Vec2 a = worldToScreen(f.a);
+            const float size = f.size * (0.5f + 1.1f * std::sqrt(k));
+            const int variant = (int)std::fabs(f.a.x) & 1;
+            const float fade = clampf((0.8f - k) * 3.0f, 0, 1);
+            if (wetAt(f.a)) {
+                g.drawSized(g.fxs.foam[variant], a.x, a.y, size * 2.1f, size * 1.38f, 0, rgb(194, 218, 222), (u8)(158 * fade));
+            } else {
+                const float rain = weather.rain;
+                const Color tint = mix(rgb(238, 240, 226), rgb(164, 156, 146), rain);
+                g.drawSized(g.fxs.skirt[variant], a.x, a.y, size * (2.1f - 0.48f * rain), size * (1.05f - 0.28f * rain), 0, tint, (u8)(200 * fade));
+            }
             skirts++;
         } else if (f.type == FX_WRECK && f.vel.y > 1.5f) {   // a ship going down: the hull settles, tilts and fades into a spreading oil slick and foam
             if (!onScreen(f.a.x, f.a.y, 90)) continue;
@@ -677,7 +688,12 @@ void Game::drawFx() {
         if (f.t < 0 || f.type == FX_RUBBLE || f.type == FX_WRECK) continue;
         float k = f.t / f.life;
         Vec2 a = worldToScreen(f.a), b = worldToScreen(f.b);
-        if ((f.type == FX_BEAM || f.type == FX_RAIL || f.type == FX_ARC || f.type == FX_MUSHROOM || f.type == FX_FALLOUT) ? false : (a.x < -80 || a.y < -80 || a.x > SCREEN_W + 80 || a.y > VIEW_H + 80)) continue;
+        if (f.type == FX_BEAM || f.type == FX_RAIL || f.type == FX_ARC) {
+            const float margin = 96;
+            if (std::max(a.x, b.x) < -margin || std::min(a.x, b.x) > SCREEN_W + margin ||
+                std::max(a.y, b.y) < -margin || std::min(a.y, b.y) > VIEW_H + margin) continue;
+        } else if (f.type != FX_MUSHROOM && f.type != FX_FALLOUT &&
+                   (a.x < -80 || a.y < -80 || a.x > SCREEN_W + 80 || a.y > VIEW_H + 80)) continue;
         switch (f.type) {
         case FX_BEAM: {   // textured bolt: a soft halo, a glow, a bright core and a hot white filament; the power crackles and a packet of light runs along it
             float len = hyp(b.x - a.x, b.y - a.y); if (len < 1) break;
@@ -762,12 +778,13 @@ void Game::drawFx() {
         }
         case FX_SMOKE: {
             int v = (int)(std::fabs(f.a.x * 3.1f + f.a.y * 1.7f)) & 3;
-            float rad = f.size * (0.6f + k) * 1.15f, al = f.color.a / 255.0f * 0.9f;
+            const float rad = f.size * (0.6f + k) * 1.15f;
             float fade = std::min(1.0f, f.t * 6.0f) * (1 - k);
             if (fade < (3 - detail) * 0.12f) break;   // (lower detail: the faintest smoke goes first)
-            if (255 * 0.55f * fade < std::max(3.0f, smokeCut)) break;   // (past the smoke budget)
+            const float alpha = f.color.a * 0.55f * fade * (f.color.r < 120 ? 1.15f : 1.0f);
+            if (alpha < std::max(3.0f, smokeCut)) break;   // (past the smoke budget)
             smokeFill += 4.0f * rad * rad;
-            g.drawSized(g.fxs.smoke[v], a.x, a.y, rad * 2, rad * 2, f.t * 0.3f + (float)v, Color{f.color.r, f.color.g, f.color.b, 255}, (u8)(255 * clampf(0.55f * fade * (f.color.r < 120 ? 1.15f : 1.0f), 0, 1) * (al > 0 ? 1 : 1)));
+            g.drawSized(g.fxs.smoke[v], a.x, a.y, rad * 2, rad * 2, f.t * 0.3f + (float)v, rgb(f.color.r, f.color.g, f.color.b), (u8)alpha);
             break;
         }
         case FX_SPARK: {   // a hot spot with three quick streaks flung out in their own directions (a hash of the spot: they do not all point one way)

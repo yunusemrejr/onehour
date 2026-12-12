@@ -4,6 +4,7 @@ A compact, low-resource skirmish RTS in the spirit of Command & Conquer: General
 Choose a battlefield, a home base and one of two armies. Play solo or share vision with an AI ally against up to three computer opponents, with four seats in all. Each commander has its own difficulty.
 
     ./run.sh              # builds (first run only) and starts the game
+    ./run.sh --signal --map crossroads   # open setup with Signal Run selected
     ./run.sh --scale 2    # force a UI scale (default: automatic)
     ./run.sh --size 1600x900   # initial window size
     ./run.sh --software   # software renderer instead of the GPU
@@ -12,6 +13,18 @@ Requirements: g++, make, and the SDL2 runtime (`libsdl2-2.0-0`). SDL2 headers ar
 under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of the box.
 
 ![The One Hour skirmish desk showing a selectable home base and the Clanker roster on Crossroads](docs/skirmish.png)
+
+## Signal Run
+
+Press **S** in setup to switch between classic Skirmish and Signal Run. There are four radio sites around the lake. You have 90 seconds to reach the first one. The active zone then moves clockwise every 90 seconds. Send a few units ahead or take the last seconds at the current site.
+
+Hold the circle with ground combat units to earn **one point per second** for your team. Allies share the clock. An enemy in the circle stops scoring for both sides. Stealth units, aircraft, ships, temporary units and passengers cannot hold it. The first team to **180** wins. Eliminating every rival still wins the match.
+
+**F7** jumps to the active site. **Shift + F7** previews the next one. You can also click the site names in the scoreboard. The field map shows both sites even in unexplored territory. The rings tell you who controls the zone while fog still hides individual units.
+
+![A Cyber squad holding the northern Signal Run zone at Lakeview](docs/signal-run.png)
+
+The music builds as fighting enters view or your base comes under attack. Radio tones announce a rotation, a capture or a dispute. **F8** toggles the music independently. **F2** mutes all sound.
 
 ## Choose your ground
 
@@ -28,7 +41,7 @@ Press **M** to cycle layouts and **H** to cycle home bases. Hold **Shift** to go
     ./run.sh --map crossroads --home ne --faction k
     ./run.sh --map timberline --home random
 
-![The field map with a bookmarked base, exploration progress and town sectors](docs/field-map.png)
+![A paused field map with a route from the northern site toward the next zone](docs/field-map.png)
 
 ## Find your way back
 
@@ -37,6 +50,7 @@ Press **M** to cycle layouts and **H** to cycle home bases. Hold **Shift** to go
 | **F3** or **Map** | Open the field map. The match keeps running. Press **Space** to pause or resume. |
 | **Click** or **Enter** | Move the camera to a sector. The arrow keys move the cursor eight tiles, or one tile with **Shift**. |
 | **Right-click** or **B** on the map | Mark a position. **F4** returns to it. **Delete** clears the mark while the map is open. |
+| **M** or **Shift + click** on the field map | Move the selection to the cursor. **A** orders an attack-move. You can give orders while paused and inspect the lead unit’s route. |
 | **Home** | Return to your base. |
 | **F5** / **F6** | Cycle through idle builders or buildings with active production queues. |
 | **F1** / **Esc** | Show controls or close the current view. **Esc** during play opens match settings. |
@@ -45,9 +59,13 @@ Clear your selection to check unit count, idle builders, active queues and total
 
 ## What the commanders learn
 
+Signal Run uses the existing commander profiles and keeps its match results out of classic training.
+
 Each unit type learns how much value it tends to deliver against the mix of opponents it encounters. A discounted ridge regression gives recent observations more weight. The commander relies less on a prediction when it has seen few similar lineups, and compares options it can afford to produce. A canceled order or an order refunded when a building changes hands or falls no longer counts as production spending.
 
 The game reads brain files from versions 2 through 25. Older unit weights become the starting estimates for the new model. Version 25 also records the evidence behind each estimate. A file the loader rejects is left in place. Use `ONEHOUR_BRAIN` to try a separate history.
+
+Run `./run.sh --signaltest` to check capture rules, rotation, AI participation and training isolation. `--signal --selftest 600` plays up to ten simulated minutes. `--soundcheck` checks the music loop, stereo mix, radio and mute.
 
 Run `./run.sh --maptest` for routes, resources, starting corners and refunds. `--learnupdatetest` checks migration, opponent profiles and held-out synthetic predictions. `--inputtest` exercises SDL controls with sampled rendering during long waits. `--uitest` renders every frame. `--gallery build/gallery` saves a set of developer screenshots, including simulated result screens.
 
@@ -887,7 +905,7 @@ shielding, the scrubbing and the silver cloud's heavier dose.
 | Cargo ship selected | right-click it with units selected (beside a beach) to load them; `U` lands everyone on the nearest beach, `D` then a click sails to a beach and lands them there |
 | Structure selected | train units (hotkeys shown), Del sells |
 | X | strike power (from the tech structure, or the Command Core/Post once it exists); V map scan, R Advanced Program, P paradrop, I Air Strike, L Fleet Call, B Nuclear Bomber, D aid drop, U / G / E / N / H / A structure upgrades (N: Guard Drones, H: Hyper Protection, A: Anti-Rocket) with a tech structure selected |
-| Space | pause, + / - game speed (x0.5 to x4), F1 help, F2 mute, F11 fullscreen, F12 screenshot |
+| Space | pause, + / - game speed (x0.5 to x4), F1 help, F2 mute, F8 music, F11 fullscreen, F12 screenshot |
 | Esc | cancels a pending order, otherwise opens the pause menu: resume, game speed slider, sound, frame rate (Balanced / Full / Power saver), help, restart, surrender, quit to menu / desktop |
 | K | with a Nuke Ramp selected: pick a target for a tactical nuke |
 
@@ -980,18 +998,17 @@ Version 25 reads legacy files back to version 2. Saves write and flush a tempora
 
 ## Engineering notes
 
-- C++17, SDL2 only. Every sprite, the terrain, the font and every sound effect are generated at startup; there are no asset files.
+- C++17, SDL2 only. The game generates its sprites, font, terrain, instruments and sound effects locally. Setup uses a tile chart so you can choose a map before the game paints the full battlefield.
 - **Painter** (`src/paint.h`): shapes are signed distance fields with anti-aliased coverage and a bevel lit from the north-west, drawn on 2x
   supersampled canvases. Units (`src/art.cpp`) have walk / track frames, turrets, spinning rotors and burning wrecks; structures
   (`src/artb.cpp`) are raised 3/4-view blocks with south walls, roof props, windows, soft cast shadows, a construction-site sprite and a ruin
   sprite, painted once per type and shared by every owner (the owner's colour comes from a white team mask tinted at draw time, plus the flag).
-- **Terrain** (`src/terrain.cpp`): the whole 104x104 map is baked once into one 3328x3328 texture on worker threads: smoothed class coverage with
+- **Terrain** (`src/terrain.cpp`): worker threads paint the 384×384 tiles in horizontal bands with smoothed class coverage with
   noise-displaced borders, procedural grass / dirt / sand / asphalt / rock / water shading (meadow-scale sun-bleached and lush drifts, a three-stop
   lake-depth ramp with sand bars, weed beds and a sun-glitter path, scree aprons at cliff feet), a height field that lights cliffs and lake banks and
   casts soft shadows from rocks and tree canopies, foam and wet sand on the shore, painted road markings with worn edge lines, depot pads under the
   supply piles, old craters, individually drawn trees, boulders, flowers, pebbles and reeds, finished with a split-tone grade (warm highlights, cool
-  shadows) so the whole map sits in one sunlight. The minimap is a downsample of the same texture. The baked world (10240 px square on the
-  320 map) is kept in CPU memory as dithered RGB565 in 1024 px chunks, and only the chunks drawn lately hold a texture (at most 24, the least
+  shadows) so the whole map sits in one sunlight. The chart and minimap share the generated map. The 12,288 px square world is kept in CPU memory as dithered RGB565 in 1024 px chunks, and only the chunks drawn lately hold a texture (at most 24, the least
   recently drawn one is freed first; RGB565 on a GPU, expanded to 32-bit for the software renderer, which has no fast 565 blit). Unit and structure sprites are cropped to their painted area for the same reason. Water caustics draw from map-generated lists of aligned
   4x4 interior-water blocks plus leftover shore tiles, so a screen full of lake costs dozens of draws instead of hundreds; the shroud's mottling
   noise is baked into lookup tables once. Vehicles bob on their suspension, ships roll and heave slowly, helicopters sway in the hover, infantry
@@ -999,12 +1016,11 @@ Version 25 reads legacy files back to version 2. Saves write and flush a tempora
 - **Effects** (`src/fx.cpp`): fireball frames, flame tongues, smoke and dust puffs, muzzle stars, beams, shock rings and scorch decals are baked
   sprites; a capped (900) render-side particle system adds debris, sparks, smoke columns, vehicle dust, vapour trails and nuke mushroom clouds,
   spawned the first frame a simulation effect appears. It never touches the simulation and freezes with the game.
-- The simulation is untouched by any of it; the whole game still uses a few percent of one core: `./build/onehour --bench` renders 300 frames of
-  an eight-minute four-army battle with the CPU-only software renderer (about 11 ms a frame against 13 ms for the old 80x80 build measured
-  interleaved on the same machine, simulation at parity in `--selftest`; about 78 MB resident under the software renderer — the 32-bit world
-  texture — and less on a GPU, where the world is the 22 MB RGB565 version; startup, which includes baking a 69%-larger world, is two to three seconds).
-- The window is resizable (F11 fullscreen); the UI scale adapts and the HUD re-anchors. The whole terrain is
-  baked once into a single texture with domain-warped, noise-blended transitions; fog of war is a bilinear mask.
+- **Rendering and audio**. Deep-water blocks use one shading sample per 2×2 pixel group. The shoreline keeps full detail.
+  An instrument bank feeds a 64-bar stereo score with up to 28 voices. The SDL callback mixes the layers as pressure changes.
+- **Measurements**. `./run.sh --bench 300` renders a four-army match with the software renderer and reports median, p95, p99,
+  worst frame time, simulation cost and resident memory. Run `--gpubench 300` on a display to test the window renderer.
+- The window is resizable (F11 fullscreen). The UI scale adapts and the HUD re-anchors. Fog of war uses a bilinear mask.
 - Fixed 20 Hz simulation with interpolated 60 fps rendering.
 - **The lake pass** is spread over a few files so each stays readable: `src/sim2.cpp` (jeep crews, protector drones, ships' drive, anti-nuke engagement, the Hotline Strike fighters, shore sites), `src/ui2.cpp` (wakes, ship mounts, jeep seats, drones, docks, anti-nuke shots, the strike marker),
   `src/art2.h` with `art_jeep.cpp`, `art_ship.cpp` and `art_jet.cpp` (the new unit sprites: a jeep with seven seats at fixed seat positions the renderer puts helmets on, ship hulls with separate rotating mounts, the strike fighters), `src/artb_naval.cpp` (Naval Yards and anti-nuke structures) on the structure painter that moved to `src/bld.h`,

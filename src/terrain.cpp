@@ -91,37 +91,35 @@ inline float samp(const std::vector<float>& m, int w, int h, float fx, float fy)
 // Materials, not tints: each class is built from a small palette that belongs to the thing it is (a meadow's greens run from shaded clover to
 // sun-bleached seed heads; earth runs from damp plough to pale chalk; sand from dry dune crest to wet tide line), so the ground reads as a
 // material under one light rather than as noise. Values are the MATERIAL's own colour; the sun (and its grade) does the rest.
-const F3 GRASS_A = f3(74, 104, 46), GRASS_B = f3(96, 126, 54), GRASS2_A = f3(57, 89, 44), GRASS2_B = f3(84, 112, 48);
-const F3 DRY = f3(158, 148, 88);           // sun-cured grass: the pale straw of a hot meadow
-const F3 GRASS_LUSH = f3(96, 138, 50), GRASS_DEEP = f3(42, 70, 34);      // knots of longer grass: sunned, and shaded
-const F3 DIRT_A = f3(132, 96, 62), DIRT_B = f3(104, 74, 48), DIRT_DARK = f3(72, 48, 32), DIRT_PALE = f3(178, 142, 100);
-const F3 SAND_A = f3(226, 202, 146), SAND_B = f3(200, 172, 116), SAND_WET = f3(142, 126, 92);
-const F3 ASPHALT = f3(62, 64, 70), GRAVEL = f3(138, 128, 110);
-const F3 FOREST_A = f3(48, 62, 34), FOREST_B = f3(84, 66, 42), LEAF_LITTER = f3(146, 96, 44);
+const F3 GRASS_A = f3(73, 109, 63), GRASS_B = f3(97, 133, 74), GRASS2_A = f3(58, 95, 65), GRASS2_B = f3(79, 115, 72);
+const F3 DRY = f3(143, 134, 87), GRASS_DEEP = f3(46, 80, 57);
+const F3 DIRT_A = f3(137, 107, 78), DIRT_B = f3(113, 88, 66), DIRT_DARK = f3(78, 65, 55), DIRT_PALE = f3(177, 146, 109);
+const F3 SAND_A = f3(224, 206, 162), SAND_B = f3(186, 166, 125), SAND_WET = f3(134, 121, 92);
+const F3 ASPHALT = f3(65, 72, 77), GRAVEL = f3(126, 124, 113);
+const F3 FOREST_A = f3(48, 66, 48), FOREST_B = f3(76, 73, 53), LEAF_LITTER = f3(131, 104, 67);
 const F3 ROCK_A = f3(152, 144, 130), ROCK_B = f3(106, 103, 101), ROCK_OCHRE = f3(150, 116, 78), LICHEN = f3(130, 136, 98);
-const F3 MOSS = f3(74, 100, 46), SCREE = f3(160, 148, 126);
+const F3 MOSS = f3(73, 101, 64), SCREE = f3(157, 148, 132);
 const F3 WATER_SHALLOW = f3(84, 186, 172), WATER_MID = f3(26, 124, 162), WATER_DEEP = f3(10, 58, 108), WEED = f3(40, 108, 76);
 const F3 OCEAN_ABYSS = f3(8, 34, 74);   // the open sea far from any shore
 const float SEA_OPEN = 7.5f;            // tiles from land beyond which water is open sea: no sand bars, weed or caustics, only waves and depth
 
-// The grade every baked pixel goes through: an S-curve (deep, clean shadows; highlights that roll off), fuller colour, and a split tone that
-// leans the shadows to teal and the highlights to gold, so the whole map sits in one late-afternoon light.
+// Share cool skylight in shadow and warm light on high ground across materials.
 inline void gradeRGB(float& vr, float& vg, float& vb) {
     float lum0 = vr * 0.299f + vg * 0.587f + vb * 0.114f;
     float k = lum0 < 0.5f ? 0.55f + 0.9f * lum0 : 1.0f;   // (less crush in the shadows: materials keep their colour down there)
-    auto curve = [k](float v) { return v * (1.0f - 0.32f * k) + v * v * (3.0f - 2.0f * v) * (0.32f * k); };
+    auto curve = [k](float v) { return v + v * (1.0f - v) * (2.0f * v - 1.0f) * (0.20f * k); };
     vr = curve(vr); vg = curve(vg); vb = curve(vb);
     float lum = vr * 0.299f + vg * 0.587f + vb * 0.114f;
-    vr = lum + (vr - lum) * 1.06f; vg = lum + (vg - lum) * 1.06f; vb = lum + (vb - lum) * 1.06f;
+    vr = lum + (vr - lum) * 0.95f; vg = lum + (vg - lum) * 0.95f; vb = lum + (vb - lum) * 0.95f;
     float t = lum - 0.45f;
-    vr += t * 0.070f; vg += t * 0.012f; vb -= t * 0.090f;
+    vr += t * 0.046f; vg += t * 0.010f; vb -= t * 0.065f;
 }
 // Rolling ground: the land is not a table. A slow height wave is lit from the north-west, so meadows swell and dip (a pure function of the
 // pixel, shared by the bake and by repainted ground).
 inline float rollShade(float x, float y, const Noise& nz) {
-    float a = nz.v(x * 0.0125f + 91, y * 0.0125f + 37), b = nz.v((x + 5.0f) * 0.0125f + 91, (y + 6.0f) * 0.0125f + 37);
-    float c = nz.v(x * 0.041f + 13, y * 0.041f + 77), d = nz.v((x + 3.0f) * 0.041f + 13, (y + 3.5f) * 0.041f + 77);
-    return 1.0f + clampf((a - b) * 3.4f + (c - d) * 2.2f, -0.15f, 0.10f);
+    const float sx = 91 + x * 0.008f + y * 0.002f, sy = 37 + y * 0.006f;
+    const float rise = nz.v(sx, sy) - nz.v(sx + 0.13f, sy + 0.16f);
+    return 1.0f + clampf(rise * 1.15f, -0.16f, 0.14f);
 }
 // Open sea, far from land: what K_WATER below works out to there (depth 1: the bars, weed and caustics are gone), done with a third of the work
 F3 openSeaColor(float x, float y, const Noise& nz, float sea) {
@@ -163,54 +161,44 @@ inline F3 toned(F3 c, float k) { return mul3(c, k); }
 // Meadow grass: a field of clumps. The lit crown of a clump is the class's grass; its far side falls into shade; a few pale seed heads catch
 // the sun. Dryness (macro) bleaches the whole field towards straw and thins the clumps out.
 F3 grassMaterial(F3 lushA, F3 lushB, float x, float y, const Noise& nz, float macro, float n1, float n2, float n4) {
-    // --- field tone: the average of grass and the dark between it
-    F3 field = lerp3(lushA, lushB, n1);
-    // The high roads run through dry hay country. The logging tracks
-    // cross cooler meadows with silver-blue patches of new growth.
-    if (g_map.layout == MAP_CROSSROADS) field = lerp3(field, f3(164, 131, 64), 0.32f + 0.44f * n1);
-    if (g_map.layout == MAP_TIMBERLINE) field = lerp3(field, f3(62, 111, 89), 0.40f + 0.28f * n1);
-    // --- mid: drifts of cure (macro weather) and hollows of new growth
-    float drift = nz.v(x * 0.0045f + 21, y * 0.0045f + 6);
-    float dry = sstep(0.50f, 0.88f, drift) * (0.55f + 0.45f * macro);
-    field = lerp3(field, DRY, dry * 0.62f);
-    field = lerp3(field, GRASS_DEEP, sstep(0.42f, 0.10f, drift) * 0.35f);
-    // --- clumps: a rounded-cell pattern (~9 px) that gives every square its own tilt
-    float cx = x * 0.115f, cy = y * 0.115f;
-    float h0 = nz.v(cx, cy);
-    float hx = nz.v(cx + 0.6f, cy) - h0, hy = nz.v(cx, cy + 0.6f) - h0;   // (one-sided: two samples, not four)
-    float clump = sstep(0.40f, 0.78f, h0) * (1.0f - 0.72f * dry);   // cure thins the clumps out
-    float lit = facing(hx, hy);                                     // the clump's west shoulder
-    // the clump is a tuft: lit crowns on the tone of the field, a shadowed hollow east of each
-    field = mul3(field, 1.0f + 0.26f * lit * clump + 0.16f * clump);
-    field = mul3(field, 1.0f - 0.20f * clampf(hy, 0, 1) * clump);
-    // --- blades: two-pixel strokes, warm where they face the sun, cool in the shade
-    float blade = nz.v(x * 0.62f + 3, y * 0.26f + 8);
-    field = mul3(field, 0.90f + 0.20f * blade);
-    // --- seed heads: pale ticks on tall stems, sparse, denser where the field is curing
-    if (n4 > 0.955f - 0.035f * dry && n4 < 0.985f) field = lerp3(field, f3(196, 184, 120), 0.55f);
-    else if (n4 >= 0.985f) field = lerp3(field, f3(220, 214, 170), 0.4f);
-    // --- flowers as flecks in the field tone (the painted flower patches add the big ones on top)
-    if (n2 > 0.955f) field = lerp3(field, f3(226, 208, 96), 0.5f);
+    // The fine grain follows the field's rake. Each site reads as large sweeps
+    // first, then blades under the units when viewed at full scale.
+    const float drift = nz.v(21 + x * 0.0043f + y * 0.0013f, 6 + y * 0.0053f);
+    const float broad = clampf(0.75f * drift + 0.25f * macro, 0, 1);
+    F3 field = lerp3(lushA, lushB, broad);
+    if (g_map.layout == MAP_CROSSROADS) field = lerp3(field, f3(143, 123, 79), 0.30f + 0.32f * broad);
+    if (g_map.layout == MAP_TIMBERLINE) field = lerp3(field, f3(58, 100, 82), 0.35f + 0.24f * broad);
+    const float dry = sstep(0.48f, 0.86f, broad);
+    field = lerp3(field, DRY, dry * 0.60f);
+    field = lerp3(field, GRASS_DEEP, sstep(0.44f, 0.14f, broad) * 0.34f);
+
+    const float cx = x * 0.093f - y * 0.028f, cy = y * 0.070f + x * 0.014f;
+    const float h0 = nz.v(cx, cy), h1 = nz.v(cx + 0.53f, cy + 0.27f);
+    const float tufts = sstep(0.45f, 0.79f, h0) * (1.0f - 0.64f * dry);
+    const float blade = nz.v(x * 0.64f + y * 0.15f + 3, y * 0.24f + 8);
+    field = mul3(field, 0.89f + 0.11f * n1 + (0.085f + 0.30f * (h0 - h1)) * tufts + 0.065f * blade);
+    if (n4 > 0.973f - 0.024f * dry) field = lerp3(field, f3(192, 184, 137), 0.26f);
+    if (n2 > 0.982f && broad > 0.63f) field = lerp3(field, f3(219, 198, 133), 0.33f);
     return field;
 }
 // Bare earth: damp plough furrows, a dried crust on the crests, gravel and stone showing where the crust has broken.
 F3 dirtMaterial(float x, float y, const Noise& nz, float n1, float n2, float n3, float n4) {
     F3 col = lerp3(DIRT_A, DIRT_B, n1);
     // damp hollows (the low ground) and pale dried crests
-    float low = sstep(0.55f, 0.80f, nz.v(x * 0.06f + 33, y * 0.06f + 7));
-    col = lerp3(col, DIRT_DARK, low * 0.62f);
+    float low = sstep(0.55f, 0.80f, nz.v(x * 0.037f + 33, y * 0.026f + 7));
+    col = lerp3(col, DIRT_DARK, low * 0.40f);
     col = lerp3(col, DIRT_PALE, sstep(0.66f, 0.86f, n1) * 0.30f);   // (n1 is a 22 px field: the crests)
     // furrows: long slow ridges, so the earth reads as worked ground
-    float ridge = std::sin((x * 0.012f + y * 0.004f + n1 * 0.9f) * 24.0f);   // (the ridged plough, wavering with the field tone)
+    float ridge = std::sin(x * 0.25f + y * 0.065f + 1.8f * nz.v(x * 0.013f + 5, y * 0.012f + 11));
     float ry = nz.v(x * 0.09f, y * 0.09f + 40);
-    col = mul3(col, 0.93f + 0.09f * ridge * (0.4f + 0.6f * ry));
+    col = mul3(col, 0.97f + 0.045f * ridge * (0.4f + 0.6f * ry));
     // clods: a pebbled field, lit on the west
     float h0 = nz.v(x * 0.35f + 11, y * 0.35f + 3), hx = nz.v(x * 0.35f + 11.6f, y * 0.35f + 3) - h0, hy = nz.v(x * 0.35f + 11, y * 0.35f + 3.6f) - h0;
     col = mul3(col, 1.0f + 0.30f * facing(hx, hy) * sstep(0.42f, 0.72f, h0));
     col = mul3(col, 0.90f + 0.20f * n2);
     // crust cracks and gravel
     float crack = std::abs(nz.v(x * 0.055f + 90, y * 0.055f + 40) - 0.5f);
-    if (crack < 0.008f) col = mul3(col, 0.76f);
+    if (crack < 0.006f) col = mul3(col, 0.88f);
     if (n4 > 0.93f) col = lerp3(col, f3(150, 138, 120), 0.55f);            // pale stones
     else if (n3 > 0.93f) col = mul3(col, 0.86f);                            // dark grit
     // a little green in the damp hollows: grass creeping back
@@ -247,8 +235,8 @@ F3 classColor(int c, float x, float y, const Noise& nz, const Base& b, float mac
         col = mul3(col, 0.90f + 0.22f * agg);
         col = lerp3(col, f3(96, 96, 96), sstep(0.60f, 0.82f, nz.v(x * 0.05f + 27, y * 0.05f + 3)) * 0.16f);   // polished, worn patches
         float crack = std::abs(nz.v(x * 0.06f + 12, y * 0.06f + 77) - 0.5f);
-        if (crack < 0.005f) col = mul3(col, 0.62f);                                                       // hairline cracks with a lit lip
-        else if (crack < 0.009f) col = mul3(col, 1.10f);
+        if (crack < 0.004f) col = mul3(col, 0.80f);
+        else if (crack < 0.008f) col = mul3(col, 1.035f);
         float patch = sstep(0.66f, 0.74f, nz.v(x * 0.03f + 5, y * 0.03f + 61));
         col = lerp3(col, f3(74, 74, 78), patch * 0.26f);
         float tyre = std::abs(nz.v(x * 0.012f + y * 0.004f + 20, y * 0.012f) - 0.5f);   // faint wheel tracks
@@ -397,6 +385,16 @@ Canvas treeSprite(const char* name, int variant, float R, u32 seed) {
     if (!fn) return Canvas(8, 8);
     m3d::Model m;
     fn(m, variant + (int)(seed % 3));                 // (variant cycles the model's own random shapes)
+    // Give each tree a restrained crown palette before the 3D bake, preserving
+    // the shading and the contrast of the trunks, shadows and terrain below.
+    const bool autumn = std::strcmp(name, "tree.autumn") == 0;
+    const float tone = static_cast<float>((seed / 13u) % 5u) * 0.25f;
+    const Color leaves = autumn ? mix(rgb(112, 69, 50), rgb(179, 151, 84), tone)
+                                : mix(rgb(43, 88, 78), rgb(108, 123, 73), tone);
+    for (auto& crown : m.prims) if (crown.mat == m3d::FOLIAGE) {
+        crown.col = mix(crown.col, shade(leaves, 1.0f + (crown.col.g - 106) * 0.004f), autumn ? 0.63f : 0.46f);
+        crown.col2 = mix(crown.col2, shade(leaves, 0.68f), autumn ? 0.57f : 0.40f);
+    }
     return modelSprite(m, R);
 }
 
@@ -868,7 +866,7 @@ template <class B> void drawReeds(B& b, Rng& r, int tx, int ty) {
 }
 }  // namespace
 
-void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
+void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(const Canvas& band, int y0)>& emit) {
     // ONEHOUR_BAKETIME=1: where the bake's time goes (milliseconds per phase, summed over the bands)
     static const bool timing = getenv("ONEHOUR_BAKETIME") != nullptr;
     double tPh[12] = {}; u64 tMark = SDL_GetPerformanceCounter();
@@ -962,7 +960,12 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
                 t.kind = zone > 0.55f ? (u < 0.8f ? T_CONIFER : T_BROAD) : (u < 0.11f ? T_AUTUMN : T_BROAD);
                 if (!g_map.overgrownAt(tx, ty)) {
                     if (g_map.layout == MAP_TIMBERLINE) t.kind = u < 0.78f ? T_CONIFER : T_BROAD;
-                    if (g_map.layout == MAP_CROSSROADS && u < 0.57f) t.kind = T_AUTUMN;
+                    // Deciduous stands turn together in groups across the hills.
+                    if (g_map.layout == MAP_CROSSROADS) {
+                        const float aspect = nz.v(tx * 0.025f + ty * 0.015f + 9, ty * 0.044f + 68);
+                        const float autumn = 0.08f + 0.71f * sstep(0.27f, 0.69f, aspect);
+                        if (u < autumn) t.kind = T_AUTUMN;
+                    }
                 }
                 t.r = (t.kind == T_CONIFER ? r.f(13, 17) : r.f(14, 19));
                 t.seed = r.next();
@@ -1007,6 +1010,38 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
     // ================= the plan: every random pass is run once over the whole world, in the order it is painted, without painting
     auto tileAt = [&](float x, float y) { return g_map.tile(clampi(tileOf(x), 0, MAP_W - 1), clampi(tileOf(y), 0, MAP_H - 1)); };
     auto openGround = [&](float x, float y) { int t = tileAt(x, y); return t == T_GRASS || t == T_GRASS2 || t == T_DIRT || t == T_SAND; };
+    struct Lane { Vec2 from, to, ahead; float length, halfWidth; };
+    std::vector<Lane> lanes;
+    for (const auto& rs : g_map.roads) {
+        const Vec2 from{rs.x0 * TILE, rs.y0 * TILE}, to{rs.x1 * TILE, rs.y1 * TILE};
+        const float length = (to - from).len();
+        if (length > 1.0f) lanes.push_back({from, to, (to - from) * (1.0f / length), length, rs.halfW * TILE});
+    }
+    // A road's shoulder and centre markings stop at junctions. Only nearby,
+    // intersecting lanes can interrupt a marking.
+    std::vector<std::vector<size_t>> junctions(lanes.size());
+    for (size_t i = 0; i < lanes.size(); ++i) for (size_t j = i + 1; j < lanes.size(); ++j) {
+        const Lane& a = lanes[i]; const Lane& b = lanes[j];
+        if (std::abs(a.ahead.x * b.ahead.y - a.ahead.y * b.ahead.x) < 0.23f) continue;
+        const float pad = a.halfWidth + b.halfWidth + 8.0f;
+        if (std::max(a.from.x, a.to.x) + pad < std::min(b.from.x, b.to.x) ||
+            std::max(b.from.x, b.to.x) + pad < std::min(a.from.x, a.to.x) ||
+            std::max(a.from.y, a.to.y) + pad < std::min(b.from.y, b.to.y) ||
+            std::max(b.from.y, b.to.y) + pad < std::min(a.from.y, a.to.y)) continue;
+        junctions[i].push_back(j);
+        junctions[j].push_back(i);
+    }
+    auto crossingWidth = [&](size_t i, Vec2 p) {
+        float width = 0;
+        for (size_t j : junctions[i]) {
+            const Lane& lane = lanes[j];
+            const Vec2 delta = p - lane.from;
+            const float at = clampf(delta.x * lane.ahead.x + delta.y * lane.ahead.y, 0, lane.length);
+            const float reach = lane.halfWidth + 5.0f;
+            if (dist2(delta, lane.ahead * at) < reach * reach) width = std::max(width, lane.halfWidth);
+        }
+        return width;
+    };
     std::vector<DItem> items; items.reserve(1 << 16);
     auto item = [&](u8 kind, int a, float x, float y, float rr, const Rng& rs, int y0, int y1, const Canvas* sp = nullptr) { items.push_back(DItem{ kind, a, x, y, rr, rs, y0, y1, sp }); };
     auto marker = [&](u8 kind) { item(kind, 0, 0, 0, 0, Rng(1), 0, H, nullptr); };
@@ -1307,20 +1342,38 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
         auto hsamp = [&](float hx, float hy) { return samp(hband, HW, hbn, hx, hy - hb0); };
 
         // ---- per-pixel ground
-        parallelRows(bh, [&](int y0, int y1) {
-            for (int yl = y0; yl < y1; yl++) {
+        // Each worker owns whole row pairs. Where storage is half resolution,
+        // shade the ocean once at the centre of the stored texel. The land,
+        // transition to shallows, decorations and moving water stay full detail.
+        static_assert(TERRAIN_BAND % 2 == 0 && WORLD_H % 2 == 0);
+        auto oceanPixel = [&](float x, float y, float sea) {
+            F3 col = mul3(openSeaColor(x, y, nz, sea), 0.95f + 0.10f * nz.v(x * 0.006f + 3, y * 0.006f + 4));
+            float vr = col.r / 255.0f, vg = col.g / 255.0f, vb = col.b / 255.0f;
+            gradeRGB(vr, vg, vb);
+            return Canvas::pack(Color{ (u8)clampf(vr * 255.0f, 0, 255), (u8)clampf(vg * 255.0f, 0, 255), (u8)clampf(vb * 255.0f, 0, 255), 255 });
+        };
+        parallelRows(bh/2, [&](int y0, int y1) {
+            for (int yl = y0*2; yl < y1*2; yl++) {
                 const int y = oy + yl;
                 u32* row = &bandC.px[(size_t)yl * W];
                 for (int x = 0; x < W; x++) {
                     int tx = x >> 5, ty = y >> 5;
                     u8 bits = present[(size_t)ty * MAP_W + tx];
+                    if (!(x % TILE) && halfTiles[ty*MAP_W+tx] && seaD[ty*MAP_W+tx] >= SEA_OPEN+2) {
+                        if (!(y & 1)) {
+                            for (int i=x; i<x+TILE; i+=2) {
+                                float d = samp(seaD, MAP_W, MAP_H, (i+.5f)/TILE-.5f, (y+.5f)/TILE-.5f);
+                                row[i] = row[i+1] = row[W+i] = row[W+i+1] = oceanPixel(i+.5f,y+.5f,d);
+                            }
+                            if ((y & 7) == 4) std::fill_n(&g_waterCover[(y >> 3)*g_wcW+(x >> 3)], TILE/8, u8(255));
+                        }
+                        x += TILE-1;
+                        continue;
+                    }
                     float sea = bits == (1 << K_WATER) ? samp(seaD, MAP_W, MAP_H, x / (float)TILE - 0.5f, y / (float)TILE - 0.5f) : 0.0f;
-                    if (sea >= SEA_OPEN) {   // open sea: nothing else reaches it, no relief, and the shallows' detail has faded out (see groundColor)
+                    if (sea >= SEA_OPEN) {
                         if ((x & 7) == 4 && (y & 7) == 4) g_waterCover[(size_t)(y >> 3) * g_wcW + (x >> 3)] = 255;
-                        F3 col = mul3(openSeaColor((float)x, (float)y, nz, sea), 0.95f + 0.10f * nz.v(x * 0.006f + 3, y * 0.006f + 4));
-                        float vr = col.r / 255.0f, vg = col.g / 255.0f, vb = col.b / 255.0f;
-                        gradeRGB(vr, vg, vb);
-                        row[x] = Canvas::pack(Color{ (u8)clampf(vr * 255.0f, 0, 255), (u8)clampf(vg * 255.0f, 0, 255), (u8)clampf(vb * 255.0f, 0, 255), 255 });
+                        row[x] = oceanPixel(x,y,sea);
                         continue;
                     }
                     float wox, woy; warpAt((float)x, (float)y, wox, woy);
@@ -1473,23 +1526,33 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
                 }
                 break;
             }
-            case D_ROADC:   // road centre lines: dashes along every segment, only where the tile is still asphalt
-                for (const auto& rs : g_map.roads) {
-                    float x0 = rs.x0 * TILE, y0 = rs.y0 * TILE, x1 = rs.x1 * TILE, y1 = rs.y1 * TILE;
+            case D_ROADC:
+                for (size_t i = 0; i < lanes.size(); ++i) {
+                    const Lane& lane = lanes[i];
+                    const float x0 = lane.from.x, y0 = lane.from.y, y1 = lane.to.y;
                     if (std::max(y0, y1) + 4 < oy || std::min(y0, y1) - 4 >= oy + bh) continue;
-                    float len = hyp(x1 - x0, y1 - y0); if (len < 1) continue;
-                    float dx = (x1 - x0) / len, dy = (y1 - y0) / len;
-                    for (float s = 20; s < len - 20; s += 34) {
+                    const float dx = lane.ahead.x, dy = lane.ahead.y;
+                    for (float s = 20; s < lane.length - 20; s += 34) {
                         for (float u = 0; u < 15; u += 0.7f) {
                             float px = x0 + dx * (s + u), py = y0 + dy * (s + u);
                             if (py < oy - 4 || py >= oy + bh + 4) continue;
                             if (tileAt(px, py) != T_ROAD) continue;
                             // worn paint: a dull cream that greys and breaks up in patches where the traffic has ground it down
                             float wear = nz.v(px * 0.45f + 4, py * 0.45f + 19);
-                            if (g_map.layout == MAP_CROSSROADS && rs.halfW >= 3.0f) {
+                            const float crossing = crossingWidth(i, {px, py});
+                            if (crossing > 0) {
+                                // A wider through road keeps a dotted guide
+                                // through side junctions. The side roads yield.
+                                if (lane.halfWidth > crossing * 1.25f && u > 3 && u < 12 && wear > 0.24f) {
+                                    band.set((int)px, (int)py, rgb(205, 198, 178, 136));
+                                    band.set((int)(px - dy), (int)(py + dx), rgb(205, 198, 178, 108));
+                                }
+                                continue;
+                            }
+                            if (g_map.layout == MAP_CROSSROADS && lane.halfWidth >= 3.0f * TILE) {
                                 // Paired amber lines on the broad connectors.
                                 if (wear > 0.16f) for (int offset : {-5, -4, 4, 5})
-                                    band.set(int(px-dy*offset), int(py+dx*offset), rgb(253, 187, 60, int(110+140*wear)));
+                                    band.set(int(px - dy * offset), int(py + dx * offset), rgb(213, 172, 90, int(103 + 115 * wear)));
                                 continue;
                             }
                             if (wear < 0.2f) continue;
@@ -1499,19 +1562,19 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
                     }
                 }
                 break;
-            case D_ROADE:   // road edge lines: a pale worn line just inside each shoulder (skipped where repair patches and dirt have eaten it)
-                for (const auto& rs : g_map.roads) {
-                    float x0 = rs.x0 * TILE, y0 = rs.y0 * TILE, x1 = rs.x1 * TILE, y1 = rs.y1 * TILE;
-                    float off = rs.halfW * TILE * 0.62f;   // inside the asphalt core: coverage-blended tile borders already read as dirt
+            case D_ROADE:
+                for (size_t i = 0; i < lanes.size(); ++i) {
+                    const Lane& lane = lanes[i];
+                    const float x0 = lane.from.x, y0 = lane.from.y, y1 = lane.to.y;
+                    const float off = lane.halfWidth * 0.62f;
                     if (std::max(y0, y1) + off + 4 < oy || std::min(y0, y1) - off - 4 >= oy + bh) continue;
-                    float len = hyp(x1 - x0, y1 - y0); if (len < 1) continue;
-                    float dx = (x1 - x0) / len, dy = (y1 - y0) / len;
-                    for (float s = 6; s < len - 6; s += 1.4f) {
+                    const float dx = lane.ahead.x, dy = lane.ahead.y;
+                    for (float s = 6; s < lane.length - 6; s += 1.4f) {
                         if (nz.v(s * 0.05f + x0 * 0.01f, y0 * 0.01f) < 0.18f) continue;   // worn away in stretches
                         for (int sd = -1; sd <= 1; sd += 2) {
                             float px = x0 + dx * s - dy * off * sd, py = y0 + dy * s + dx * off * sd;
                             if (py < oy - 2 || py >= oy + bh + 2) continue;
-                            if (tileAt(px, py) != T_ROAD || g_map.bridge[clampi(tileOf(py), 0, MAP_H - 1) * MAP_W + clampi(tileOf(px), 0, MAP_W - 1)]) continue;
+                            if (tileAt(px, py) != T_ROAD || crossingWidth(i, {px, py}) > 0 || g_map.bridge[clampi(tileOf(py), 0, MAP_H - 1) * MAP_W + clampi(tileOf(px), 0, MAP_W - 1)]) continue;
                             band.set((int)px, (int)py, rgb(206, 204, 192, 110));
                         }
                     }

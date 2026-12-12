@@ -178,6 +178,10 @@ struct AiPlayer {
     Ref attackTarget;
     float nextOrderTime = 0;
     std::vector<Ref> wave;      // units committed to the current attack
+    std::vector<Ref> signalSquad;
+    float nextSignalOrder = 0;
+    int signalStageFor = -1;
+    bool onSignalDuty(Ref r) const { return std::find(signalSquad.begin(), signalSquad.end(), r) != signalSquad.end(); }
     bool reassessed = false;    // FEAT_REASSESS: the wave has had its look at the objective
     int failedWaves = 0; bool adapted = false;   // FEAT_ADAPT: waves thrown away so far, and whether the plan has changed
     Ref droppedTarget; float lastRetarget = -100;   // the objective last dropped for radiation, and when the wave was last sent to a new one
@@ -459,6 +463,7 @@ struct AiPlayer {
     bool findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, int& ty);
     bool findBunkerSpot(int buildType, int& tx, int& ty);
 private:
+    void signalOps(std::vector<Ref>& army, std::vector<Ref>& idleArmy, int& armyCount, float& armyValue, bool defendHome);
     bool tryBuild(int buildType, Vec2 preferNear, int maxRing = 22);
     int fortTry(int buildType, Vec2 want, int tol, Ref dozer = NOREF);   // F2_FORTIFY: a structure on the tile nearest to want (within tol tiles) that the usual rules allow: 1 ordered, 0 no dozer or money, 2 no such tile
     bool slotHeld(BuildRole role, Vec2 at, float tolTiles) const;   // F2_FORTIFY: one of ours (finished or not) of this role stands within tolTiles of at

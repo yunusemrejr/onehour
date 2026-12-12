@@ -6,6 +6,7 @@
 #include <SDL2/SDL.h>
 #include <unordered_map>
 #include <deque>
+#include <functional>
 
 struct Canvas {
     int w, h;
@@ -181,7 +182,8 @@ struct Gfx {
     void updateShroud(const std::vector<u8>& fog, bool force = false);   // fog per tile: 0 never seen, 1 remembered (explored, out of sight), 2 in sight; force: rebuild it all
     static constexpr int SHROUD_BLK = 8;   // tiles per side of a shroud block
     std::vector<u8> shroudClear;           // per block: 1 = every texel of it is clear (all in sight), so drawShroud leaves it out
-    void rebakeTerrain();           // a new match on a map whose baked ground was edited by the last one: bake it afresh
+    using BakeProgress = std::function<void(int rows, int total)>;
+    void rebakeTerrain(const BakeProgress& progress = {});           // a new match on a map whose baked ground was edited by the last one: bake it afresh
     // structures cleared trees / rocks (Map::cleared): repaint and re-upload just that part of the baked world. The footprints inside the view (tiles
     // vx0..vx1, vy0..vy1) are done at once; the others while the frame has budgetMs left, the rest on the next frames (a burst of structures - a
     // base raised between two frames, or a match fast-forwarded - is spread out instead of stalling one frame)
@@ -269,7 +271,7 @@ private:
     void buildUnits();
     void buildBuildings();
     void buildMisc();
-    void bakeTerrain();
+    void bakeTerrain(const BakeProgress& progress = {});
     void makeChunkTexture(WorldChunk& ch, u32 stamp);   // gives a chunk its SDL texture, first freeing the least recently drawn one if the cap is reached
     void uploadChunkRect(WorldChunk& ch, int x, int y, int w, int h);   // copies a rectangle of the chunk's RGB565 pixels into its texture (if it has one)
     bool openSeaBlock(int px0, int py0, int size) const;   // every tile of the square (world px) and round it lies well out at sea (no shore, decor or anything baked but deep water)

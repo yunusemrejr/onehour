@@ -218,11 +218,15 @@ struct ThinkProf {
 }
 
 void AiManager::update() {
+    if (g_sim.signal.enabled && g_sim.gameOver) return;
     updateTeamFocus();
     for (int p = 0; p < MAX_PLAYERS; p++) if (ais[p].player >= 0 && g_sim.players[p].alive) { ais[p].dodgeNukes(); ais[p].think(); }
 }
 // A finished match is the reward signal for the doctrine each commander opened with (a win counts 1, a loss a little for lasting long).
 void AiManager::finish(int winnerTeam) {
+    // The relay race favors different openings and combat. Preserve the
+    // elimination-mode models during a Signal Run.
+    if (g_sim.signal.enabled) return;
     for (auto& e : g_sim.ents) if (e.alive) g_sim.finishUnitExperience(e);
     for (auto& a : ais) if (a.player >= 0) {
         a.learnOutcomes();
@@ -248,6 +252,7 @@ void AiManager::left() {
 // what they saw (the biggest air force, the whole mix, the earliest attack, nuke and aircraft) into one lesson instead of three, which would
 // have made one match count as half the model's memory
 void AiManager::learnProfiles() {
+    if (g_sim.signal.enabled) return;
     struct Lesson { Brain* brain; int ctx; float airPeak, mix[3], firstHit, nukeAt, airAt; };
     std::vector<Lesson> lessons;
     auto earliest = [](float a, float b) { return a < 0 ? b : (b < 0 ? a : std::min(a, b)); };
@@ -933,7 +938,7 @@ float AiPlayer::assaultRatio(const std::vector<Ref>& attackers, Vec2 at, float r
 // reserve never produces a zero-efficiency label; quiet cleanup is censored.
 void AiPlayer::learnOutcomes() {
     auto& outcomes = g_sim.players[player].unitOutcomes;
-    for (const auto& o : outcomes) if (useBrain && o.type >= 0 && o.type < U_COUNT && UNITS[o.type].cost > 0) {
+    if (useBrain && !g_sim.signal.enabled) for (const auto& o : outcomes) if (o.type >= 0 && o.type < U_COUNT && UNITS[o.type].cost > 0) {
         float x[UNIT_F]; Brain::unitFeatures(o.mix[0], o.mix[1], o.mix[2], x);
         brain->learnUnit(o.type, x, o.value / UNITS[o.type].cost);
     }
@@ -945,6 +950,131 @@ void AiPlayer::beginWaveLearning() {
     if (++pl.waveSerial == 0) { ++pl.waveSerial; for (auto& e : g_sim.ents) if (e.owner == player) e.waveSerial = 0; }
     pl.waveCredit = 0;
     for (Ref r : wave) if (Entity* e = g_sim.get(r)) e->waveSerial = pl.waveSerial;
+}
+
+void AiPlayer::signalOps(std::vector<Ref>& army, std::vector<Ref>& idleArmy, int& armyCount, float& armyValue, bool defendHome) {
+    Sim& S = g_sim;
+    const SignalRun& run = S.signal;
+    const Player& pl = S.players[player];
+    auto removeLost = [&](Ref r) {
+        const Entity* e = S.get(r);
+        return !e || e->owner != player || e->order == O_ENTER || !S.signalFighter(*e);
+    };
+    signalSquad.erase(std::remove_if(signalSquad.begin(), signalSquad.end(), removeLost), signalSquad.end());
+    auto onGuardOrder = [](const Entity& e) {
+        return e.order == O_GUARDAREA || (e.order == O_ATTACK && e.postOrder == O_GUARDAREA);
+    };
+    auto release = [&](Ref r) {
+        if (onGuardOrder(*S.get(r))) S.cmdStop({r});
+    };
+    if (defendHome) {
+        for (Ref r : signalSquad) release(r);
+        signalSquad.clear();
+        signalStageFor = -1;
+        return;
+    }
+    if (S.time >= nextSignalOrder && !army.empty()) {
+        nextSignalOrder = S.time + 3.0f;
+        const Vec2 active = run.sites[run.active];
+        const bool mustContest = run.holder >= 0 && run.holder != pl.team &&
+                                 run.score[run.holder] + run.remaining >= SIGNAL_GOAL;
+        if (run.holder == pl.team || mustContest || signalStageFor != run.active) signalStageFor = -1;
+        if (!run.warming && !mustContest && run.holder != pl.team && run.remaining <= 24) {
+            // A detachment still far from the relay can get a head start on
+            // the next leg. A team holding its ground stays to earn the time.
+            bool near = false;
+            for (Ref r : signalSquad) if (dist2(S.get(r)->pos, active) < 400 * TILE * TILE) near = true;
+            if (!near) signalStageFor = run.active;
+        }
+        const int objective = signalStageFor == run.active ? (run.active + 1) % 4 : run.active;
+        const Vec2 center = run.sites[objective];
+        Vec2 post = center;
+        auto safe = [&](Vec2 p) {
+            return g_map.passable(tileOf(p.x), tileOf(p.y)) && !S.inFallout(p, 2 * TILE);
+        };
+        auto reachable = [&](Vec2 p) {
+            return std::any_of(army.begin(), army.end(), [&](Ref r) {
+                const Entity* e = S.get(r);
+                return e && S.signalFighter(*e) && g_map.sameGround(e->pos, p);
+            });
+        };
+        bool available = safe(post) && reachable(post);
+        if (!available) {
+            // The road may be blocked or contaminated. Look for a usable
+            // part of the capture circle before committing more troops.
+            float best = 9 * TILE * TILE + 1;
+            const int x = tileOf(center.x), y = tileOf(center.y);
+            for (int dy = -3; dy <= 3; dy++) for (int dx = -3; dx <= 3; dx++) {
+                const Vec2 p = tileCenter(x + dx, y + dy);
+                const float d2 = dist2(p, center);
+                if (d2 >= best || !safe(p) || !reachable(p)) continue;
+                best = d2;
+                post = p;
+                available = true;
+            }
+        }
+        const int cap = 4 + pl.difficulty * 3;
+        const int share = std::max(1, (int)army.size() / (pl.difficulty >= 2 ? 2 : 3));
+        const int want = std::min(cap, share + (mustContest ? 2 : 0));
+        auto arrival = [&](const Entity& e) { return dist(e.pos, post) / std::max(1.0f, e.ut().speed); };
+        signalSquad.erase(std::remove_if(signalSquad.begin(), signalSquad.end(), [&](Ref r) {
+            if (available && g_map.sameGround(S.get(r)->pos, post)) return false;
+            release(r);
+            return true;
+        }), signalSquad.end());
+        if ((int)signalSquad.size() > want) {
+            std::stable_sort(signalSquad.begin(), signalSquad.end(), [&](Ref a, Ref b) {
+                return arrival(*S.get(a)) < arrival(*S.get(b));
+            });
+            while ((int)signalSquad.size() > want) {
+                release(signalSquad.back());
+                signalSquad.pop_back();
+            }
+        }
+        if (available) {
+            std::vector<Ref> send;
+            for (Ref r : signalSquad) {
+                const Entity& e = *S.get(r);
+                if (!onGuardOrder(e) || dist2(e.zone, post) > 1.0f) send.push_back(r);
+            }
+            if ((int)signalSquad.size() < want) {
+                std::vector<std::pair<float, Ref>> candidates;
+                for (Ref r : army) {
+                    const Entity* e = S.get(r);
+                    if (!e || !S.signalFighter(*e) || e->order == O_ENTER || onSignalDuty(r) || inWing(r) ||
+                        (attacking && std::find(wave.begin(), wave.end(), r) != wave.end()) ||
+                        std::find(relicSquad.begin(), relicSquad.end(), r) != relicSquad.end() ||
+                        !g_map.sameGround(e->pos, post)) continue;
+                    candidates.emplace_back(arrival(*e), r);
+                }
+                const size_t take = std::min(candidates.size(), size_t(want) - signalSquad.size());
+                std::partial_sort(candidates.begin(), candidates.begin() + take, candidates.end(), [](const auto& a, const auto& b) {
+                    return a.first != b.first ? a.first < b.first : a.second.idx < b.second.idx;
+                });
+                for (size_t i = 0; i < take; i++) {
+                    signalSquad.push_back(candidates[i].second);
+                    send.push_back(candidates[i].second);
+                }
+            }
+            if (!send.empty()) {
+                const float radius = std::min(SIGNAL_RADIUS * 0.65f, SIGNAL_RADIUS - dist(post, center));
+                S.cmdGuardArea(send, post, radius);
+                if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] SIGNAL: %zu ordered to site %d\n", player, S.time, send.size(), objective);
+            }
+        }
+    }
+    // The normal offensive and defensive orders only see the free army.
+    // Production above still counts the detachment against its army cap.
+    auto it = std::remove_if(army.begin(), army.end(), [&](Ref r) {
+        if (!onSignalDuty(r)) return false;
+        if (const Entity* e = S.get(r)) {
+            armyCount--;
+            armyValue -= unitValue(*e);
+        }
+        return true;
+    });
+    army.erase(it, army.end());
+    idleArmy.erase(std::remove_if(idleArmy.begin(), idleArmy.end(), [&](Ref r) { return onSignalDuty(r); }), idleArmy.end());
 }
 
 // A few reserve infantry secure a nearby, reachable landmark. Do not pull a
@@ -975,6 +1105,7 @@ void AiPlayer::garrisonStrongholds() {
     for (auto& e : S.ents) {
         if ((int)pick.size() >= want) break;
         if (!e.alive || e.owner != player || !e.isUnit() || e.ut().kind != UK_INF || e.ut().role != UR_COMBAT || e.carrier.valid() || e.fall > 0 || isHellGuard(S.refOf(e))) continue;
+        if (onSignalDuty(S.refOf(e))) continue;
         if (e.order != O_IDLE && e.order != O_GUARDAREA && e.order != O_GUARDPOS) continue;
         if (dist(e.pos, best->pos) > (prizeType(best->type) ? 46 : 25) * TILE || !S.canBoard(e, *best)) continue;
         Vec2 entry = g_map.nearestFree(best->pos + (e.pos - best->pos).norm() * (best->radius() + TILE), 6);
@@ -1008,6 +1139,7 @@ void AiPlayer::prizeRush() {
     std::vector<std::pair<float, Entity*>> cand;
     for (auto& e : S.ents) {
         if (!e.alive || e.owner != player || !e.isUnit() || e.ut().kind != UK_INF || e.ut().role != UR_COMBAT || e.carrier.valid() || e.fall > 0 || isHellGuard(S.refOf(e))) continue;
+        if (onSignalDuty(S.refOf(e))) continue;
         if ((e.order != O_IDLE && e.order != O_GUARDAREA && e.order != O_GUARDPOS) || !S.canBoard(e, *best)) continue;
         cand.push_back({ dist(e.pos, best->pos), &e });
     }
@@ -1035,7 +1167,7 @@ void AiPlayer::endWave(float remainingValue) {
     float dealt = pl.waveCredit;
     float lost = std::max(0.0f, waveValue - remainingValue);
     bool success = dealt >= lost * 0.9f && dealt > 300;
-    if (useBrain) brain->learnWave(waveX, success);
+    if (useBrain && !g_sim.signal.enabled) brain->learnWave(waveX, success);
     if (aiDebug()) fprintf(stderr, "[ai%d t=%.0f] wave result: dealt %.0f lost %.0f -> %s\n", player, g_sim.time, dealt, lost, success ? "success" : "failure");
     // FEAT_ADAPT: an army that lost far more than it took has met defences its plan did not reckon with. An all-in opening (a rush, an air force
     // first) gives up after one such wave, any other plan after two: more defences, one more income structure, and waves only when they are bigger
@@ -1843,14 +1975,14 @@ void AiPlayer::think() {
         lastJeepLoad = S.time;
         for (auto jr : jeeps) {
             Entity* j = S.get(jr);
-            if (!j || j->unloading || dist(j->pos, j->prevPos) > 1.2f || j->fall > 0) continue;
+            if (!j || j->unloading || dist(j->pos, j->prevPos) > 1.2f || j->fall > 0 || onSignalDuty(jr)) continue;
             int entering = 0; for (auto& u : S.ents) if (u.alive && u.isUnit() && u.owner == player && u.order == O_ENTER && u.targetEnt == jr) entering++;
             int room = JEEP_SEATS - (int)j->passengers.size() - entering;
             if (room <= 0) continue;
             std::vector<std::pair<float, Ref>> cand;
             for (auto ir : idleArmy) {
                 Entity* u = S.get(ir);
-                if (!u || u->ut().kind != UK_INF || u->carrier.valid() || !S.canBoard(*u, *j) || dist(u->pos, j->pos) > 14.0f * TILE || !g_map.sameGround(u->pos, j->pos)) continue;
+                if (!u || u->ut().kind != UK_INF || u->carrier.valid() || onSignalDuty(ir) || !S.canBoard(*u, *j) || dist(u->pos, j->pos) > 14.0f * TILE || !g_map.sameGround(u->pos, j->pos)) continue;
                 bool rocket = u->weapon() >= 0 && (WEAPONS[u->weapon()].proj == PJ_ROCKET || (WEAPONS[u->weapon()].mult[AR_HEAVY] >= 1.0f && WEAPONS[u->weapon()].range > 5.5f));
                 cand.push_back({dist(u->pos, j->pos) - (rocket ? 3.0f * TILE : 0.0f), ir});
             }
@@ -2097,6 +2229,9 @@ void AiPlayer::think() {
     }
 
     prof.mark("air_strike");
+    if (S.signal.enabled)
+        signalOps(army, idleArmy, armyCount, armyValue,
+                  threatCount >= 3 && threatDist < 20 * TILE && threatValue > std::max(700.0f, armyValue * 0.65f));
     if (empire() && pl.difficulty >= 2) {
         empireRaidOps(idleArmy, threat != nullptr);
         if (!empireRaid.empty()) {

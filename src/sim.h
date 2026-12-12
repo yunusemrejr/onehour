@@ -255,6 +255,7 @@ struct Fx {
     FxType type; Vec2 a, b; float t = 0, life = 1; Color color; float size = 8; Vec2 vel;
     bool seen = false;      // render side: cosmetic particles for this effect have been spawned
     int tag = 0;            // a handle back to the gameplay thing this effect visualises (a fallout zone's haze: see Fallout.visTag)
+    bool heard = false;     // audio side: the effect's onset has been played
 };
 
 struct UnitOutcome { int type; float value; float mix[3]; };
@@ -354,6 +355,27 @@ struct Event { EventType type; int player; Sound sound; Vec2 pos; std::string ms
 
 struct FireCell { u16 tx, ty; float heat; float fuel; };   // a burning tree tile (sim_fire.cpp): heat 0..1, fuel = seconds of burning left (FIRE_FUEL when it catches)
 
+constexpr int SIGNAL_RADIUS = 5 * TILE;
+constexpr int SIGNAL_WARMUP = 90;
+constexpr int SIGNAL_PERIOD = 90;
+constexpr int SIGNAL_GOAL = 180;
+
+// Coordinates are shared by all layouts. The setup chart can show the route
+// without creating a match or loading any explored state.
+void signalSites(Vec2 (&out)[4]);
+
+struct SignalRun {
+    bool enabled = false;
+    bool warming = false;
+    Vec2 sites[4];                     // north, east, south, west
+    int active = 0;
+    int holder = -1;                  // -1 empty, -2 contested, otherwise a team
+    int remaining = 0;                // whole seconds until activation or rotation, rounded up
+    int score[MAX_PLAYERS] = {};      // whole seconds credited to each team
+    int firstSite = 0;
+    int heldTicks[MAX_PLAYERS] = {};  // fractional seconds carry across breaks in control
+};
+
 struct Sim {
     std::vector<Entity> ents;
     std::vector<int> freeList;
@@ -399,6 +421,9 @@ public:
 
     bool gameOver = false;
     int winnerTeam = -1;
+    SignalRun signal;
+    void startSignal();
+    bool signalFighter(const Entity& e) const;
     struct Storm { Vec2 pos; float radius; int owner; float t; int shellsLeft; float nextShell; bool force = false; };
     std::vector<Storm> storms;
     // tactical nukes in flight: launched from a Nuke Ramp, they detonate at 'pos' after NUKE_FLIGHT seconds
@@ -977,6 +1002,7 @@ private:
     void awardKill(Ref killer, const Entity& victim);    // infantry earn promotions
     void separateUnits();
     void checkVictory();
+    void updateSignal();
     void moveAlong(Entity& e, float speed);
     bool requestPath(Entity& e, Vec2 dest);
     bool requestSidePath(Entity& e, const Entity& b);   // ground unit to the nearest reachable side of a structure (dozers, spies)

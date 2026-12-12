@@ -14,6 +14,7 @@
 #include <chrono>
 #include <thread>
 bool mapLayoutsTest();
+bool signalTest();
 
 static void usage() {
     printf("One Hour - compact Zero Hour style skirmish RTS\n"
@@ -21,6 +22,8 @@ static void usage() {
            "  --size WxH       initial window size in pixels (default: most of the desktop)\n"
            "  --software       use the software renderer\n"
            "  --map NAME       lakeside, crossroads or timberline (setup, --shot, --selftest)\n"
+           "  --signal         start in Signal Run mode (also works with --selftest)\n"
+           "  --signaltest     check rotating objectives, scoring and AI participation\n"
            "  --home CORNER    nw, ne, sw, se or random\n"
            "  --inputtest      run the UI suite with sampled rendering during long waits\n"
            "  --maptest        check all layouts and starting positions\n"
@@ -52,6 +55,7 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
     if (const char* tm = getenv("ONEHOUR_TEAMS")) sscanf(tm, "%d,%d,%d,%d", &team[0], &team[1], &team[2], &team[3]);   // e.g. 0,0,1,1 for two against two
     if (const char* dm = getenv("ONEHOUR_DIFFS")) sscanf(dm, "%d,%d,%d,%d", &diff[0], &diff[1], &diff[2], &diff[3]);
     g_sim.init(players, fac, ai, diff, team, seed, g_game.menu.layout, g_game.menu.home);
+    if (g_game.menu.signalRun) g_sim.startSignal();
     g_ai.init(seed);
     int ticks = seconds * SIM_HZ;
     auto t0 = std::chrono::steady_clock::now();
@@ -132,7 +136,6 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
                 if (v < stall * 0.8f && !approach && !climbing && (!h || dist(e.pos, h->pos) > 13.0f * TILE)) { if (hoverReports++ < 5) fprintf(stderr, "fixed-wing %s idx %d P%d hanging in the air at tick %d (speed %.0f px/s, order %d, airspeed %.0f, pos %.0f,%.0f zone %.0f,%.0f r %.0f ang %.2f)\n", e.ut().name, (int)(&e - &g_sim.ents[0]), e.owner, t, v, (int)e.order, e.airspeed, e.pos.x, e.pos.y, e.zone.x, e.zone.y, e.zoneR, e.angle); if (hoverReports <= 5) fprintf(stderr, "   home %s at %.0f px\n", h ? "yes" : "none", h ? dist(e.pos, h->pos) : -1.0f); }
             }
         }
-        if (hoverReports > 0 && t == ticks - 1) { fprintf(stderr, "%d fixed-wing hovering reports\n", hoverReports); return false; }
         maxEnts = std::max(maxEnts, alive);
         if (t % (60 * SIM_HZ) == 0) {
             printf("t=%4ds", t / SIM_HZ);
@@ -143,9 +146,21 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
             printf("\n");
         }
     }
+    if (hoverReports > 0) { fprintf(stderr, "%d fixed-wing hovering reports\n", hoverReports); return false; }
     auto t1 = std::chrono::steady_clock::now();
     double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-    printf("selftest: %d ticks in %.0f ms (%.3f ms/tick), peak entities %d, gameOver=%d winnerTeam=%d\n", ticks, ms, ms / std::max(1, ticks), maxEnts, (int)g_sim.gameOver, g_sim.winnerTeam);
+    if (g_sim.signal.enabled) {
+        printf("Signal Run at %us:", g_sim.tick / SIM_HZ);
+        bool shown[MAX_PLAYERS] = {};
+        for (int p = 0; p < g_sim.numPlayers; ++p) {
+            int teamId = g_sim.players[p].team;
+            if (teamId < 0 || teamId >= MAX_PLAYERS || shown[teamId]) continue;
+            shown[teamId] = true;
+            printf(" team %d=%d", teamId + 1, g_sim.signal.score[teamId]);
+        }
+        printf("\n");
+    }
+    printf("selftest: %d ticks in %.0f ms (%.3f ms/tick), peak entities %d, gameOver=%d winnerTeam=%d\n", (int)g_sim.tick, ms, ms / std::max(1, (int)g_sim.tick), maxEnts, (int)g_sim.gameOver, g_sim.winnerTeam);
     {
         int rioters = 0; for (auto& e : g_sim.ents) if (e.alive && e.owner == RIOT_PLAYER) rioters++;
         printf("  riots: %d crowds raised, %d rioters on the map now; towns:", g_sim.riotSeq, rioters);
@@ -1986,6 +2001,14 @@ static bool uiTest(bool sampleFrames) {
         }
     };
     auto fail = [](const char* m) { fprintf(stderr, "uitest: %s\n", m); return false; };
+    bool initialMusic = g_audio.musicEnabled();
+    key(SDLK_F8);
+    if (g_audio.musicEnabled() == initialMusic) return fail("independent score switch");
+    key(SDLK_F8);
+    bool initialMode = g_game.menu.signalRun;
+    key(SDLK_s);
+    if (initialMode == g_game.menu.signalRun) return fail("mode selection");
+    key(SDLK_s);
     // Previewing a different map must not change the live map or its navigation.
     MapLayout old = g_map.layout;
     key(SDLK_m); frames(1);
@@ -3209,6 +3232,8 @@ int main(int argc, char** argv) {
             if (pos == options+5) { fprintf(stderr, "Unknown home '%s'\n", v.c_str()); return 1; }
             g_game.menu.home = int(pos-options)-1;
         }
+        else if (a == "--signal") g_game.menu.signalRun = true;
+        else if (a == "--signaltest") return signalTest() ? 0 : 1;
         else if (a == "--maptest") return mapLayoutsTest() ? 0 : 1;
         else if (a == "--gallery" && i+1 < argc) { gallery = argv[++i]; headless = software = true; }
         else if (a == "--software") software = true;
@@ -3224,12 +3249,22 @@ int main(int argc, char** argv) {
         else if (a == "--evaldiff") { evalDiffN = 8; if (i + 1 < argc && argv[i + 1][0] != '-') evalDiffN = atoi(argv[++i]); }
         else if (a == "--evalai") { evalAiN = 16; if (i + 1 < argc && argv[i + 1][0] != '-') evalAiN = atoi(argv[++i]); }
         else if (a == "--allai") allAi = true;
-        else if (a == "--soundcheck") { g_audio.debugStats(); return 0; }
+        else if (a == "--soundcheck") { return g_audio.debugStats() ? 0 : 1; }
         else if (a == "--uitest" || a == "--inputtest") { sampleFrames = a == "--inputtest"; headless = true; software = true; shot = nullptr; ticks = -1; }
         else if (a == "--autostart") autostart = true;
-        else if (a == "--bench") { benchFrames = 300; if (i + 1 < argc && argv[i + 1][0] != '-') benchFrames = atoi(argv[++i]); headless = true; software = true; }
-        else if (a == "--gpubench") {   // the same scene through the real (GPU) renderer in a window: what the GPU path costs (run it on a display, or Xvfb + llvmpipe)
-            benchFrames = 300; if (i + 1 < argc && argv[i + 1][0] != '-') benchFrames = atoi(argv[++i]);
+        else if (a == "--bench" || a == "--gpubench") {
+            benchFrames = 300;
+            if (i + 1 < argc && argv[i + 1][0] != '-') {
+                char* end = nullptr;
+                long frames = strtol(argv[++i], &end, 10);
+                // Bound the exact percentile sample buffer to 8 MB.
+                if (*end || frames < 1 || frames > 1000000) {
+                    fputs("Expected a benchmark length from 1 to 1000000 frames.\n", stderr);
+                    return 1;
+                }
+                benchFrames = int(frames);
+            }
+            if (a == "--bench") { headless = software = true; continue; }
             if (reqW <= 0) { reqW = 1920; reqH = 1080; }
             SDL_SetHint(SDL_HINT_RENDER_VSYNC, "0");
         }
@@ -3645,6 +3680,9 @@ int main(int argc, char** argv) {
         Vec2 fight = g_sim.players[0].basePos, camAt = fight;   // (--gpubench: the camera glides to the latest fighting, picked again every 2 s)
         u64 f0 = SDL_GetPerformanceFrequency(); double worst = 0, total = 0, updTotal = 0, updWorst = 0;
         double simTotal = 0, simWorst = 0;
+        std::vector<double> frameTimes;
+        frameTimes.reserve(benchFrames);
+        const auto cpuStart = std::clock();
         for (int fr = 0; fr < benchFrames; fr++) {
             u64 s0 = SDL_GetPerformanceCounter();
             g_sim.step(); g_ai.update(); g_sim.events.clear();
@@ -3677,10 +3715,17 @@ int main(int argc, char** argv) {
             if (fr == benchFrames - 1 && getenv("ONEHOUR_GPUSHOT")) g_game.screenshot(getenv("ONEHOUR_GPUSHOT"));   // (the last frame as the GPU path drew it)
             g_gfx.present();   // SDL queues draw calls until present: the frame only costs what it costs once flushed
             double ms = (SDL_GetPerformanceCounter() - t0) * 1000.0 / f0, ums = (t1 - t0) * 1000.0 / f0;
+            frameTimes.push_back(ms);
             total += ms; worst = std::max(worst, ms); updTotal += ums; updWorst = std::max(updWorst, ums);
             if (getenv("ONEHOUR_BENCHDBG") && ms > 30) printf("  frame %d: %.1f ms (cam %.0f,%.0f, particles %zu, fx %zu, nukes %zu, fallouts %zu)\n", fr, ms, g_game.cam.x, g_game.cam.y, g_game.parts.size(), g_sim.fx.size(), g_sim.nukes.size(), g_sim.fallouts.size());
         }
-        printf("bench: %d frames, avg %.2f ms, worst %.2f ms (software renderer; of which update/sim avg %.2f ms, worst %.2f ms), particles %zu, fx %zu, entities %zu\n", benchFrames, total / benchFrames, worst, updTotal / benchFrames, updWorst, g_game.parts.size(), g_sim.fx.size(), g_sim.ents.size());
+        const double cpuMs = (std::clock()-cpuStart)*1000.0/CLOCKS_PER_SEC;
+        std::sort(frameTimes.begin(),frameTimes.end());
+        auto percentile = [&](int p) { return frameTimes[(frameTimes.size()*p-1)/100]; };
+        const double median = (frameTimes[(benchFrames-1)/2] + frameTimes[benchFrames/2]) * .5;
+        printf("bench: median %.2f ms, p95 %.2f ms, p99 %.2f ms, CPU including extra sim step %.2f ms/frame\n",
+               median,percentile(95),percentile(99),cpuMs/benchFrames);
+        printf("bench: %d frames, avg %.2f ms, worst %.2f ms (%s renderer; of which update/sim avg %.2f ms, worst %.2f ms), particles %zu, fx %zu, entities %zu\n", benchFrames, total / benchFrames, worst, g_gfx.softwareRenderer ? "software" : "GPU", updTotal / benchFrames, updWorst, g_game.parts.size(), g_sim.fx.size(), g_sim.ents.size());
         printf("bench: simulation tick + AI avg %.2f ms, worst %.2f ms (mass move orders included)\n", simTotal / benchFrames, simWorst);
         { long pages = 0, rss = 0; FILE* f = fopen("/proc/self/statm", "r"); if (f) { if (fscanf(f, "%ld %ld", &pages, &rss) != 2) rss = 0; fclose(f); } printf("bench: resident memory now %.0f MB\n", rss * 4096.0 / 1048576.0); }
         g_gfx.shutdown(); SDL_Quit(); return 0;
