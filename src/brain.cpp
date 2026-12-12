@@ -5,11 +5,21 @@
 Brain g_brain;
 std::string g_brainPath;
 
+namespace {
+constexpr float UNIT_RIDGE = 2.5f;
+constexpr float UNIT_DECAY = 0.985f;
+}
+
 void Brain::reset() {
     // prior = the hand-written heuristic: launch when the army is ~1.3x the defence it meets
     for (int i = 0; i < WAVE_F; i++) ww[i] = 0;
     ww[0] = -0.9f; ww[1] = 3.2f; ww[2] = 0.5f; ww[3] = 0.35f; ww[4] = 0.25f;
-    for (int t = 0; t < U_COUNT; t++) { unitSamples[t] = 0; for (int i = 0; i < UNIT_F; i++) wu[t][i] = 0; wu[t][0] = 1.0f; }
+    for (int t = 0; t < U_COUNT; t++) {
+        unitSamples[t] = 0;
+        for (int i = 0; i < UNIT_F; i++) wu[t][i] = i == 0 ? 1.0f : 0.0f;
+        unitEvidence[t] = UnitEvidence();
+        fitUnit(t);
+    }
     waveSamples = 0; games = 0;
     for (int d = 0; d < DOCTRINES; d++) { docQ[d] = 0.5f; docN[d] = 0; }
     for (int c = 0; c < DOC_CTX; c++) for (int d = 0; d < DOCTRINES; d++) { ctxQ[c][d] = 0.5f; ctxN[c][d] = 0; }
@@ -48,21 +58,82 @@ void Brain::learnWave(const float* x, bool success) {
     waveSamples = std::min(waveSamples + 1, 100000000);
 }
 
-float Brain::unitEff(int type, const float* x) const {
-    if (type < 0 || type >= U_COUNT || !finiteFeatures(x, UNIT_F)) return 1.0f;
-    float z = 0; for (int i = 0; i < UNIT_F; i++) z += wu[type][i] * x[i];
-    return clampf(z, 0.05f, 6.0f);
-}
-void Brain::learnUnit(int type, const float* x, float obs) {
-    if (!learning || type < 0 || type >= U_COUNT || !std::isfinite(obs) || !finiteFeatures(x, UNIT_F)) return;
-    obs = clampf(obs, 0, 4.0f);
-    float pred = 0; for (int i = 0; i < UNIT_F; i++) pred += wu[type][i] * x[i];
-    float norm = 0; for (int i = 0; i < UNIT_F; i++) norm += x[i] * x[i];
-    float err = obs - pred, lr = (0.15f / (1.0f + unitSamples[type] * 0.05f) + 0.01f) / std::max(1.0f, norm);
-    for (int i = 0; i < UNIT_F; i++) {
-        float prior = i == 0 ? 1.0f : 0.0f;
-        wu[type][i] = clampf(wu[type][i] + lr * (err * x[i] - 0.01f * (wu[type][i] - prior)), -4, 6);
+void Brain::unitFeatures(float fi, float fv, float fa, float* x) {
+    float total = fi + fv + fa;
+    x[0] = 1.0f;
+    if (fi >= 0 && fv >= 0 && fa >= 0 && total > 0 && std::isfinite(total)) {
+        x[1] = fi / total; x[2] = fv / total; x[3] = fa / total;
+    } else {
+        x[1] = x[2] = x[3] = 0;   // no army in sight
     }
+}
+
+static bool validUnitFeatures(const float* x) {
+    if (x[0] != 1.0f) return false;
+    for (int i = 1; i < UNIT_F; i++) if (!(x[i] >= 0 && x[i] <= 1)) return false;
+    return x[1] + x[2] + x[3] <= 1.00001f;
+}
+
+bool Brain::fitUnit(int type) {
+    UnitEvidence& evidence = unitEvidence[type];
+    float rhs[UNIT_F];
+    for (int i = 0; i < UNIT_F; i++) {
+        // The ridge is centred on the prior, including when loading a legacy file.
+        rhs[i] = evidence.target[i] + UNIT_RIDGE * wu[type][i];
+        for (int j = 0; j <= i; j++) {
+            float v = evidence.gram[i][j] + (i == j ? UNIT_RIDGE : 0);
+            for (int k = 0; k < j; k++) v -= evidence.lower[i][k] * evidence.lower[j][k];
+            if (i == j) {
+                if (!(v >= UNIT_RIDGE - 0.001f)) return false;
+                evidence.lower[i][j] = std::sqrt(v);
+            } else evidence.lower[i][j] = v / evidence.lower[j][j];
+        }
+        for (int j = 0; j < i; j++) rhs[i] -= evidence.lower[i][j] * rhs[j];
+        rhs[i] /= evidence.lower[i][i];
+    }
+    for (int i = UNIT_F - 1; i >= 0; i--) {
+        float v = rhs[i];
+        for (int j = i + 1; j < UNIT_F; j++) v -= evidence.lower[j][i] * evidence.weight[j];
+        evidence.weight[i] = v / evidence.lower[i][i];
+        if (!std::isfinite(evidence.weight[i])) return false;
+    }
+    return true;
+}
+
+UnitEstimate Brain::estimateUnit(int type, const float* x) const {
+    if (type < 0 || type >= U_COUNT || !validUnitFeatures(x)) return {};
+    const UnitEvidence& evidence = unitEvidence[type];
+    float legacyConfidence = std::min(0.5f, evidence.legacySamples / (evidence.legacySamples + 8.0f));
+    if (evidence.gram[0][0] == 0) {
+        float prior = 0;
+        for (int i = 0; i < UNIT_F; i++) prior += x[i] * wu[type][i];
+        return {clampf(prior, 0.05f, 6.0f), legacyConfidence};
+    }
+    float efficiency = 0;
+    float priorVariance = 0, posteriorVariance = 0, z[UNIT_F];
+    for (int i = 0; i < UNIT_F; i++) {
+        efficiency += x[i] * evidence.weight[i];
+        // x' (X'X + ridge)^-1 x = squared norm of the triangular solve.
+        // Confidence rises only in the directions the evidence constrains.
+        priorVariance += x[i] * x[i] / UNIT_RIDGE;
+        z[i] = x[i];
+        for (int j = 0; j < i; j++) z[i] -= evidence.lower[i][j] * z[j];
+        z[i] /= evidence.lower[i][i];
+        posteriorVariance += z[i] * z[i];
+    }
+    float confidence = 1.0f - clampf(posteriorVariance / priorVariance, 0, 1) * (1.0f - legacyConfidence);
+    return {clampf(efficiency, 0.05f, 6.0f), confidence};
+}
+
+void Brain::learnUnit(int type, const float* x, float obs) {
+    if (!learning || type < 0 || type >= U_COUNT || !std::isfinite(obs) || !validUnitFeatures(x)) return;
+    obs = clampf(obs, 0, 4.0f);
+    UnitEvidence& evidence = unitEvidence[type];
+    for (int i = 0; i < UNIT_F; i++) {
+        evidence.target[i] = evidence.target[i] * UNIT_DECAY + x[i] * obs;
+        for (int j = 0; j <= i; j++) evidence.gram[i][j] = evidence.gram[i][j] * UNIT_DECAY + x[i] * x[j];
+    }
+    fitUnit(type);   // a positive ridge and valid observations keep the system positive definite
     unitSamples[type] = std::min(unitSamples[type] + 1, 100000000);
 }
 
@@ -131,10 +202,19 @@ bool Brain::save(const char* path) const {
     if (fd < 0) return false;
     FILE* f = fdopen(fd, "w");
     if (!f) { close(fd); remove(tmp.data()); return false; }
-    fprintf(f, "onehour-brain 24 %d %d\n", games, waveSamples);   // v24: Special Agent Q joined the unit table (v23 files have two rows fewer); v23: the Ghosts joined the unit table (v22 files have 78 rows); v22: the Phantom Jeeps joined the unit table (v21 files have 76 rows); v21: the submarines, battleships and relic units joined the unit table (v20 files have 69 rows); v20: The Chosen and its Shadow Guard joined the unit table (v19 files have 65 rows); v19: the opponent model follows the contexts, the laser commandos are in the unit table (v18 files have 63 unit rows, or 65); v18: the aircraft carriers, cargo ships and carrier jets joined the unit table (v17 files have 57 rows); v17: the rioters joined the unit table (v16 files have 55 rows); v16: the patrol boats joined the unit table (v15 files have 53 rows); v15: the plain fighters and the call-in nuclear bombers joined the unit table (v14 files have 49 rows); v14: the Anti-Radiation Trucks joined the unit table (v13 files have 47 rows); v13: the Supersonic Bombers joined it (v12 files have 45 rows); v12: the civilian dozers joined it (v11 files have 43 rows); v11: the jeeps, warships and strike fighters joined it (v10 files have 35 rows); v10: the spies, spy drones and cargo choppers joined it (v9 files have 29 rows);   // v7: the Hornet Gunship joined the unit table; v5: doctrine statistics follow the unit rows (v4: the medics joined the unit table, v3: the jets); per-type rows are indexed by UnitTypeId
+    fprintf(f, "onehour-brain %d %d %d\n", BRAIN_FILE_VERSION, games, waveSamples);
     for (int i = 0; i < WAVE_F; i++) fprintf(f, "%.5f ", ww[i]);
     fprintf(f, "\n");
     for (int t = 0; t < U_COUNT; t++) { fprintf(f, "%d", unitSamples[t]); for (int i = 0; i < UNIT_F; i++) fprintf(f, " %.5f", wu[t][i]); fprintf(f, "\n"); }
+    fprintf(f, "unit-evidence\n");
+    for (const UnitEvidence& evidence : unitEvidence) {
+        fprintf(f, "%d", evidence.legacySamples);
+        for (int i = 0; i < UNIT_F; i++) {
+            fprintf(f, " %.9g", evidence.target[i]);
+            for (int j = 0; j <= i; j++) fprintf(f, " %.9g", evidence.gram[i][j]);
+        }
+        fprintf(f, "\n");
+    }
     fprintf(f, "doctrines");
     for (int d = 0; d < DOCTRINES; d++) fprintf(f, " %d %.5f", docN[d], docQ[d]);
     fprintf(f, "\n");
@@ -154,7 +234,7 @@ bool Brain::load(const char* path) {
     if (!f) return false;
     Brain b;
     int ver = 0;
-    bool ok = fscanf(f, "onehour-brain %d %d %d", &ver, &b.games, &b.waveSamples) == 3 && (ver >= 2 && ver <= 24);   // older layouts index a different unit table: start fresh
+    bool ok = fscanf(f, "onehour-brain %d %d %d", &ver, &b.games, &b.waveSamples) == 3 && (ver >= 2 && ver <= BRAIN_FILE_VERSION);
     for (int i = 0; ok && i < WAVE_F; i++) { float v = 0; ok = fscanf(f, "%f", &v) == 1; if (ver >= 8) b.ww[i] = v; }   // (v8: the wave features are the combat-estimate ratios; older weights mean something else, so the prior stays)
     if (ver < 8) b.waveSamples = 0;
     // v18 was written with 63 unit rows, and for a while with 65 (the laser commandos joined the table without a new version): count them
@@ -165,26 +245,50 @@ bool Brain::load(const char* path) {
         if (n == 63 || n == 65) rows18 = n;
         fseek(f, at, SEEK_SET);
     }
-    // v2 had 22 rows (11 per army, no jets): map them onto the new table, the jets keep the prior
-    for (int row = 0; ok && row < (ver == 2 ? 22 : (ver == 3 ? 24 : (ver <= 5 ? 26 : (ver == 6 ? 28 : (ver <= 9 ? 29 : (ver == 10 ? 35 : (ver == 11 ? 43 : (ver == 12 ? 45 : (ver == 13 ? 47 : (ver == 14 ? 49 : (ver == 15 ? 53 : (ver == 16 ? 55 : (ver == 17 ? 57 : (ver == 18 ? rows18 : (ver == 19 ? 65 : (ver == 20 ? 69 : (ver == 21 ? 76 : (ver == 22 ? 78 : (ver == 23 ? (int)U_COUNT - 2 : (int)U_COUNT))))))))))))))))))); row++) {   // v4 and v5 share a 26 row table (the snipers joined in v6, the Hornet in v7, the civilians in v12, the Supersonic Bombers in v13 the Anti-Radiation Trucks in v14, the fighters and call-in bombers in v15, the Ghosts in v23: newcomers keep the prior)
+    // Row counts are fixed by the saved format. New types start with the prior.
+    constexpr int legacyRows[] = {
+        0, 0, 22, 24, 26, 26, 28, 29, 29, 29, 35, 43, 45, 47, 49, 53,
+        55, 57, 63, 65, 69, 76, 78, 84, 86
+    };
+    static_assert(sizeof legacyRows / sizeof *legacyRows == 25 && U_COUNT >= 86);
+    int rows = ok ? (ver == 18 ? rows18 : (ver < 25 ? legacyRows[ver] : (int)U_COUNT)) : 0;
+    for (int row = 0; ok && row < rows; row++) {
         int t = row;
         if (ver == 2 && row >= 11) t = row + 1;            // the Clanker block moved up by one to make room for the Cyber jet
         ok = fscanf(f, "%d", &b.unitSamples[t]) == 1;
         for (int i = 0; ok && i < UNIT_F; i++) ok = fscanf(f, "%f", &b.wu[t][i]) == 1;
     }
-    if (ok && ver >= 5) {   // a missing or damaged doctrine line only resets the doctrines
+    if (ok && ver >= 25) {
+        char tag[16];
+        ok = fscanf(f, "%15s", tag) == 1 && std::strcmp(tag, "unit-evidence") == 0;
+        for (UnitEvidence& evidence : b.unitEvidence) {
+            if (!ok) break;
+            ok = fscanf(f, "%d", &evidence.legacySamples) == 1;
+            for (int i = 0; ok && i < UNIT_F; i++) {
+                ok = fscanf(f, "%f", &evidence.target[i]) == 1;
+                for (int j = 0; ok && j <= i; j++) ok = fscanf(f, "%f", &evidence.gram[i][j]) == 1;
+            }
+        }
+    }
+    // Legacy writers sometimes omitted the final sections. Our current
+    // writer always emits all three, so a missing tail means a torn file.
+    const bool strict = ver >= 25;
+    if (ok && ver >= 5) {
         char tag[16] = {};
         bool dok = fscanf(f, "%15s", tag) == 1 && std::strcmp(tag, "doctrines") == 0;
         for (int d = 0; dok && d < DOCTRINES; d++) dok = fscanf(f, "%d %f", &b.docN[d], &b.docQ[d]) == 2;
-        if (!dok) for (int d = 0; d < DOCTRINES; d++) { b.docN[d] = 0; b.docQ[d] = 0.5f; }
+        if (strict && !dok) ok = false;
+        if (!strict && !dok) for (int d = 0; d < DOCTRINES; d++) { b.docN[d] = 0; b.docQ[d] = 0.5f; }
         if (dok && ver >= 9) {   // (older files have no contexts: they start empty and lean on the overall table)
             bool cok = fscanf(f, "%15s", tag) == 1 && std::strcmp(tag, "contexts") == 0;
             for (int c = 0; cok && c < DOC_CTX; c++) for (int d = 0; cok && d < DOCTRINES; d++) cok = fscanf(f, "%d %f", &b.ctxN[c][d], &b.ctxQ[c][d]) == 2;
-            if (!cok) for (int c = 0; c < DOC_CTX; c++) for (int d = 0; d < DOCTRINES; d++) { b.ctxN[c][d] = 0; b.ctxQ[c][d] = 0.5f; }
+            if (strict && !cok) ok = false;
+            if (!strict && !cok) for (int c = 0; c < DOC_CTX; c++) for (int d = 0; d < DOCTRINES; d++) { b.ctxN[c][d] = 0; b.ctxQ[c][d] = 0.5f; }
             if (cok && ver >= 19) {   // (a missing or damaged opponent model only resets the model)
                 bool pok = fscanf(f, "%15s", tag) == 1 && std::strcmp(tag, "profiles") == 0;
                 for (int c = 0; pok && c < DOC_CTX; c++) { OppProfile& P = b.prof[c]; pok = fscanf(f, "%d %f %f %f %f %f %f %f", &P.n, &P.airPeak, &P.mix[0], &P.mix[1], &P.mix[2], &P.firstHit, &P.nukeAt, &P.airAt) == 8; }
-                if (!pok) for (int c = 0; c < DOC_CTX; c++) b.prof[c] = OppProfile();
+                if (strict && !pok) ok = false;
+                if (!strict && !pok) for (int c = 0; c < DOC_CTX; c++) b.prof[c] = OppProfile();
             }
         }
     }
@@ -197,17 +301,29 @@ bool Brain::load(const char* path) {
     for (int t = 0; t < U_COUNT; t++) {
         ok = ok && countOk(b.unitSamples[t]);
         for (float v : b.wu[t]) ok = ok && std::isfinite(v) && v >= -4 && v <= 6;
+        UnitEvidence& evidence = b.unitEvidence[t];
+        if (ver < 25) evidence.legacySamples = b.unitSamples[t];
+        ok = ok && evidence.legacySamples >= 0 && evidence.legacySamples <= b.unitSamples[t];
+        constexpr float MAX_MASS = 1.0f / (1.0f - UNIT_DECAY) + 0.01f;
+        float mass = evidence.gram[0][0];
+        ok = ok && mass >= 0 && mass <= MAX_MASS;
+        for (int i = 0; ok && i < UNIT_F; i++) {
+            ok = evidence.target[i] >= 0 && evidence.target[i] <= 4 * mass + 0.001f;
+            for (int j = 0; ok && j <= i; j++)
+                ok = evidence.gram[i][j] >= 0 && evidence.gram[i][j] <= mass;
+        }
+        ok = ok && b.fitUnit(t);
     }
     for (int d = 0; d < DOCTRINES; d++) {
-        if (!countOk(b.docN[d]) || !std::isfinite(b.docQ[d]) || b.docQ[d] < 0 || b.docQ[d] > 1) { b.docN[d] = 0; b.docQ[d] = 0.5f; }
+        if (!countOk(b.docN[d]) || !std::isfinite(b.docQ[d]) || b.docQ[d] < 0 || b.docQ[d] > 1) { if (strict) ok = false; b.docN[d] = 0; b.docQ[d] = 0.5f; }
         for (int c = 0; c < DOC_CTX; c++)
-            if (!countOk(b.ctxN[c][d]) || !std::isfinite(b.ctxQ[c][d]) || b.ctxQ[c][d] < 0 || b.ctxQ[c][d] > 1) { b.ctxN[c][d] = 0; b.ctxQ[c][d] = 0.5f; }
+            if (!countOk(b.ctxN[c][d]) || !std::isfinite(b.ctxQ[c][d]) || b.ctxQ[c][d] < 0 || b.ctxQ[c][d] > 1) { if (strict) ok = false; b.ctxN[c][d] = 0; b.ctxQ[c][d] = 0.5f; }
     }
     for (int c = 0; c < DOC_CTX; c++) {
         const OppProfile& P = b.prof[c];
         bool pok = countOk(P.n) && P.airPeak >= 0 && P.airPeak <= 1 && P.firstHit >= 0 && P.firstHit <= 1200 && P.nukeAt >= 0 && P.nukeAt <= 1800 && P.airAt >= 0 && P.airAt <= 1500;
         for (float m : P.mix) pok = pok && m >= 0 && m <= 1;   // (NaN fails every comparison)
-        if (!pok) b.prof[c] = OppProfile();
+        if (!pok) { if (strict) ok = false; b.prof[c] = OppProfile(); }
     }
     if (!ok) return false;
     bool lrn = learning, plrn = profileLearning;

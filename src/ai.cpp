@@ -643,12 +643,20 @@ static const float GAMBIT_SPAN = 720.0f;   // F2_GAMBIT: the emphasis lasts the 
 int AiPlayer::chooseUnit(BuildRole role, int enemyInf, int enemyVeh, int enemyAir) {
     Player& pl = g_sim.players[player];
     int base = firstUnitOf(pl.faction);
-    struct C { int type; float w; };
+    struct C {
+        int type;
+        float w;
+        UnitEstimate estimate = {};
+        bool available = false;
+        bool eligible = false;
+    };
     std::vector<C> cands;
     float total = std::max(1, enemyInf + enemyVeh + enemyAir);
     float fi = enemyInf / total, fv = enemyVeh / total, fa = enemyAir / total;
     if (oppProf) {   // FEAT_PROFILE: little of the enemy seen yet - its usual army (by the opponent model) stands in for what is not in sight
-        float seen = (float)(enemyInf + enemyVeh + enemyAir), w = 0.6f * 8.0f / (8.0f + seen);
+        float seen = (float)(enemyInf + enemyVeh + enemyAir);
+        float confidence = oppProf->n / (oppProf->n + 4.0f);
+        float w = 0.6f * confidence * 8.0f / (8.0f + seen);
         fi = fi * (1 - w) + w * oppProf->mix[0]; fv = fv * (1 - w) + w * oppProf->mix[1]; fa = fa * (1 - w) + w * oppProf->mix[2];
     }
     bool early = g_sim.time < 240;
@@ -671,13 +679,20 @@ int AiPlayer::chooseUnit(BuildRole role, int enemyInf, int enemyVeh, int enemyAi
         if (on(FEAT_FRONTIER)) { int ft = pl.faction == F_CYBER ? (int)U_C_FIGHTER : (int)U_K_FIGHTER; cands.push_back({ft, 0.35f + fa * 2.6f + fv * 0.3f}); }   // plain fighter: air superiority first (no tech needed), it also spots infiltrators
         if (pl.faction == F_CYBER) cands.push_back({(int)U_C_HELI, 0.8f + fv * 1.2f + fa * 1.0f});   // attack helicopter: all-round, never rearms
     }
-    // weight by how many we already have (diminishing returns), availability, and predicted efficiency:
-    // the brain's per-type regression (value destroyed per credit given the enemy mix) replaces the old
-    // running average when learning is on
+    // Compare predictions among units this producer can actually build. An
+    // unavailable aircraft or tank should not shift the weights of its alternatives.
     float x[UNIT_F]; Brain::unitFeatures(fi, fv, fa, x);
+    const bool useUnitModel = useBrain && ablate() != 2;
     float avgEff = 0; int nEff = 0;
     for (auto& c : cands) {
-        if (useBrain && ablate() != 2) { avgEff += brain->unitEff(c.type, x); nEff++; }
+        c.available = g_sim.unitAvailable(player, c.type);
+        c.eligible = c.available && pl.money >= UNITS[c.type].cost;
+        if (useUnitModel) {
+            if (!c.eligible) continue;
+            c.estimate = brain->estimateUnit(c.type, x);
+            avgEff += c.estimate.efficiency;
+            nEff++;
+        }
         else if (pl.spentOn[c.type] > 0) { avgEff += pl.valueDealt[c.type] / pl.spentOn[c.type]; nEff++; }
     }
     avgEff = nEff ? avgEff / nEff : 0;
@@ -710,15 +725,15 @@ int AiPlayer::chooseUnit(BuildRole role, int enemyInf, int enemyVeh, int enemyAi
     float best = -1; int pick = -1;
     for (size_t k = 0; k < cands.size(); k++) {
         auto& c = cands[k];
-        if (!g_sim.unitAvailable(player, c.type)) continue;
+        if (!c.available) continue;
         int have = unitsOf(c.type);
         float w = c.w / (1.0f + have * 0.25f) * rng.f(0.85f, 1.15f);
+        if (!c.eligible) continue;
         if (estMax > 0.02f) w *= (tu[TU_COUNTER] == 1.2f ? 0.4f : 1.6f - tu[TU_COUNTER]) + tu[TU_COUNTER] * estGain[k] / estMax;
-        if (useBrain && ablate() != 2) {
+        if (useUnitModel) {
             if (avgEff > 0) {
-                float confidence = brain->unitSamples[c.type] / (brain->unitSamples[c.type] + 8.0f);
-                float learned = clampf(0.65f + 0.7f * (brain->unitEff(c.type, x) / avgEff), 0.5f, 1.8f);
-                w *= 1.0f + confidence * (learned - 1.0f);
+                float learned = clampf(0.35f + 0.65f * (c.estimate.efficiency / avgEff), 0.5f, 1.6f);
+                w *= lerpf(1.0f, learned, c.estimate.confidence);
             }
         } else if (pl.spentOn[c.type] >= 1500 && avgEff > 0) {
             float eff = pl.valueDealt[c.type] / pl.spentOn[c.type];
@@ -726,7 +741,6 @@ int AiPlayer::chooseUnit(BuildRole role, int enemyInf, int enemyVeh, int enemyAi
         }
         if (gambit >= 0 && g_sim.time < GAMBIT_SPAN) { const UnitType& ut = UNITS[c.type]; if ((ut.kind == UK_AIR ? 0 : ut.kind == UK_INF ? -1 : ut.naval ? 2 : 1) == gambit) w *= 1.4f; }   // F2_GAMBIT: the emphasised class, 40% up
         if (cunning() && (temper == TM_AIR || temper == TM_ARMOUR)) { const UnitType& ut = UNITS[c.type]; if (!ut.naval && ut.kind == (temper == TM_AIR ? UK_AIR : UK_VEH)) w *= 1.25f; }   // F2_CUNNING: the temper's favourite class
-        if (pl.money < UNITS[c.type].cost) continue;
         if (w > best) { best = w; pick = c.type; }
     }
     return pick;

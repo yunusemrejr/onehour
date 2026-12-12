@@ -8,6 +8,7 @@
 
 static const int WAVE_F = 5;
 static const int UNIT_F = 4;
+static constexpr int BRAIN_FILE_VERSION = 25;
 // Strategic doctrines an AI commander can open a game with. Which one it picks is a multi-armed bandit learned from match results.
 static const int DOCTRINES = 5;
 enum Doctrine { DOC_BALANCED = 0, DOC_RUSH, DOC_TURTLE, DOC_AIR, DOC_BOOM };
@@ -29,9 +30,14 @@ struct OppProfile {
     float airAt = 720;               // ... of its third aircraft in the air
 };
 
+struct UnitEstimate {
+    float efficiency = 1.0f;
+    float confidence = 0.0f;
+};
+
 struct Brain {
     float ww[WAVE_F];
-    float wu[U_COUNT][UNIT_F];
+    float wu[U_COUNT][UNIT_F];  // priors carried forward from older brains
     int waveSamples = 0;
     int unitSamples[U_COUNT];
     int games = 0;
@@ -52,8 +58,9 @@ struct Brain {
     float waveProb(const float* x) const;
     void learnWave(const float* x, bool success);
     // units: predicted efficiency (dealt/spent) given the enemy mix
-    static void unitFeatures(float fi, float fv, float fa, float* x) { x[0] = 1; x[1] = fi; x[2] = fv; x[3] = fa; }
-    float unitEff(int type, const float* x) const;
+    static void unitFeatures(float fi, float fv, float fa, float* x);
+    UnitEstimate estimateUnit(int type, const float* x) const;
+    float unitEff(int type, const float* x) const { return estimateUnit(type, x).efficiency; }
     void learnUnit(int type, const float* x, float observedEff);
     // doctrines: UCB1 over the average reward, so promising openings are repeated and the others still get tried
     int pickDoctrine(Rng& rng, int ctx = 0, int exclude = 0) const;   // exclude: doctrines (a bit per Doctrine) it may not pick
@@ -65,6 +72,20 @@ struct Brain {
     bool load(const char* path);
     bool save(const char* path) const;
     static std::string defaultPath();
+
+private:
+    struct UnitEvidence {
+        // Discounted sufficient statistics for ridge regression: X'X and X'y.
+        float gram[UNIT_F][UNIT_F] = {};
+        float target[UNIT_F] = {};
+        int legacySamples = 0;
+        // Derived from the statistics. Lower Cholesky factor of X'X plus the
+        // ridge and the fitted weights are rebuilt on load and after a lesson.
+        float lower[UNIT_F][UNIT_F] = {};
+        float weight[UNIT_F] = {};
+    };
+    UnitEvidence unitEvidence[U_COUNT];
+    bool fitUnit(int type);
 };
 
 extern Brain g_brain;
