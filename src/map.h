@@ -5,6 +5,8 @@
 
 enum Tile : u8 { T_GRASS = 0, T_GRASS2, T_DIRT, T_SAND, T_ROAD, T_WATER, T_ROCK, T_TREE, T_COUNT };
 
+enum MapLayout { MAP_LAKESIDE = 0, MAP_CROSSROADS, MAP_TIMBERLINE, MAP_LAYOUT_COUNT };
+
 // What a ground unit's route may cross: PM_WALK open ground only; PM_SWIM an infiltrator's, which also paddles over open water; PM_CLIMB the Phantom Jeep's, which
 // drives over everything (rock, trees, ridges, water) except Bastion Walls and the footprints of structures that are not wall segments (Map::climbPassable)
 enum PathMode : u8 { PM_WALK = 0, PM_SWIM, PM_CLIMB };
@@ -80,7 +82,8 @@ struct Map {
     bool overgrownAt(int x, int y) const { return inMap(x, y) && !overgrown.empty() && overgrown[(size_t)y * MAP_W + x]; }
     bool freshWater(int x, int y) const { return inMap(x, y) && tiles[y * MAP_W + x] == T_WATER && !fresh.empty() && fresh[(size_t)y * MAP_W + x]; }
 
-    void generate();
+    MapLayout layout = MAP_LAKESIDE;
+    void generate(MapLayout requested = MAP_LAKESIDE);
     u8 tile(int x, int y) const { return tiles[y * MAP_W + x]; }
     bool passable(int x, int y) const { return inMap(x, y) && blocked[y * MAP_W + x] == 0; }
     // The Phantom Jeep's ground: every tile of the map but those of Bastion Walls and of structures that are not ordinary wall segments (a resource pile is no obstacle)
@@ -135,7 +138,7 @@ struct Map {
     mutable std::vector<u8> moveMask;    // per free tile, bit d: the ground search may step in direction d (Map's DX/DY order; diagonals need both sides open), built with the regions  // per region id: x0, y0, x1, y1 of its tiles (closestInRegion starts at the first ring that can reach it)
     mutable bool regionDirty = true;
     mutable u32 cacheGen = 0;           // generation of closestInRegion's memo (0 after a rebuild: it starts afresh)
-    void touch() { regionDirty = true; navGen++; navAllDirty = true; navStaticGen++; }
+    void touch() { regionDirty = true; navGen++; navAllDirty = true; navStaticGen = nextStaticGeneration(); }
     bool sameGround(Vec2 a, Vec2 b) const {   // a ground route can get from a to b (both on free ground of one region)
         if (regionDirty) buildRegions();
         int ia = clampi(tileOf(a.y), 0, MAP_H - 1) * MAP_W + clampi(tileOf(a.x), 0, MAP_W - 1), ib = clampi(tileOf(b.y), 0, MAP_H - 1) * MAP_W + clampi(tileOf(b.x), 0, MAP_W - 1);
@@ -202,7 +205,8 @@ struct Map {
     mutable int navBx0 = MAP_W, navBy0 = MAP_H, navBx1 = -1, navBy1 = -1;
     void noteNavChange(int x0, int y0, int x1, int y1) { navGen++; navBx0 = std::min(navBx0, x0); navBy0 = std::min(navBy0, y0); navBx1 = std::max(navBx1, x1); navBy1 = std::max(navBy1, y1); }
     bool buildNavFlags() const;     // (true when a flag changed: the stretches must be labelled again)
-    u32 navStaticGen = 1;           // moves only when open water itself may have changed (a new map): the naval search's landmark distances follow it
+    static u64 nextStaticGeneration();
+    u64 navStaticGen = nextStaticGeneration();   // process-wide revision of static terrain for the shared landmark tables
     void buildNavLabels() const;
     u8 navFlagAt(int x, int y) const { return inMap(x, y) ? navFlag[y * MAP_W + x] : 0; }
 };

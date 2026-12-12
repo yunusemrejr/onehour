@@ -79,6 +79,10 @@ static bool mapTest15() {
 // ---- capture, pay, targeting, ruins and rebuilding
 static bool townTest15() {
     init15(5, false);
+    // Only town income belongs in these three assertions. The HQ has an
+    // independent stipend, even while every town block is in ruins.
+    for (auto& e : g_sim.ents)
+        if (e.alive && e.owner == 0 && e.isBuilding() && Sim::isHq(e)) e.hqPayAt = 1e9f;
     District& D = g_sim.districts[0];
     Entity* blk = g_sim.get(D.blocks[0]);
     // an infiltrator takes the whole town through one block

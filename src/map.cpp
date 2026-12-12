@@ -4,6 +4,13 @@
 
 Map g_map;
 
+u64 Map::nextStaticGeneration() {
+    // Landmark distance tables are shared by the serial path searches, so preview
+    // and live maps must never claim the same terrain revision.
+    static u64 generation = 0;
+    return ++generation;
+}
+
 // --- small value-noise for terrain variation (deterministic) ---
 static float hash2(int x, int y, u32 seed) {
     u32 h = (u32)x * 374761393u + (u32)y * 668265263u + seed * 2246822519u;
@@ -53,6 +60,13 @@ static void paintRoad(Map& m, float x0, float y0, float x1, float y1, float half
     }
 }
 static bool isGrass(u8 t) { return t == T_GRASS || t == T_GRASS2; }
+static void paintDirtTrack(Map& m, Vec2 from, Vec2 to) {
+    int steps = (int)(dist(from, to) * 2) + 1;
+    for (int i = 0; i <= steps; i++) {
+        Vec2 p = from + (to - from) * (i / (float)steps);
+        paintDisc(m, p.x, p.y, 2.5f, T_DIRT, [](u8 t) { return isGrass(t) || t == T_TREE; });
+    }
+}
 
 // How far a tile lies inland from the main island's coast (tiles; <= 0 is sea). The coast follows the old map's square border a few tiles inside it,
 // rounded off at the corners and pushed in and out by noise, so it reads as a coastline with bays and headlands rather than a box.
@@ -91,9 +105,10 @@ static float secretIslandInland(int x, int y) {
     return (1.0f + wob - e) * SECRET_ISLE_RY;
 }
 
-void Map::generate() {
+void Map::generate(MapLayout requested) {
+    layout = requested >= MAP_LAKESIDE && requested < MAP_LAYOUT_COUNT ? requested : MAP_LAKESIDE;
     const u32 SEED = 1979;
-    regionDirty = true; navGen++; navAllDirty = true; navStaticGen++;
+    touch();
     std::memset(hazard, 0, sizeof hazard);
     // The arena's routes scale with the main island (the old map, ISLE_W tiles square, centred in the sea); structures, road widths and unit
     // silhouettes stay at their original readable size. Mirrors and rotations about the map centre are mirrors about the island's centre too.
@@ -484,6 +499,61 @@ void Map::generate() {
             }
         }
     }
+    if (layout == MAP_CROSSROADS) {
+        // Four diagonal connectors tie the lateral roads to the ring and the
+        // base approaches. Each quadrantal road has the same width and endpoints.
+        const float join = C - 12.0f * G;
+        for (int q = 0; q < 4; q++) {
+            auto x = [&](float v) { return q & 1 ? MAP_W - v : v; };
+            auto y = [&](float v) { return q & 2 ? MAP_H - v : v; };
+            paintRoad(*this, x(ln), y(join), x(join), y(ln), 3.0f);
+        }
+    }
+    if (layout == MAP_TIMBERLINE) {
+        // Establish the stands in NW coordinates. Mirroring the noise as well as
+        // the shapes gives each starting corner the same cover beside its roads.
+        struct Stand { float x, y, eastWest, northSouth; };
+        const Stand stands[] = {
+            { ln + 1.8f * G, C - 13.0f * G, 6.0f * G, 11.0f * G },
+            { C - 13.0f * G, ln + 1.8f * G, 11.0f * G, 6.0f * G },
+            { ln + 7.0f * G, ln + 6.7f * G, 7.6f * G, 7.2f * G }
+        };
+        for (int y = O + 16; y < CANAL_Y0 - 8; y++) for (int x = O + 16; x < C - 10; x++) {
+            float edge = 1.0f - fbm(x * 0.20f, y * 0.20f, SEED + 617) * 0.42f;
+            bool wooded = false;
+            for (const Stand& stand : stands) {
+                float dx = (x + 0.5f - stand.x) / stand.eastWest;
+                float dy = (y + 0.5f - stand.y) / stand.northSouth;
+                wooded |= dx * dx + dy * dy < edge;
+            }
+            if (!wooded) continue;
+            for (int q = 0; q < 4; q++) {
+                int tx = q & 1 ? MAP_W - 1 - x : x;
+                int ty = q & 2 ? MAP_H - 1 - y : y;
+                const StartSpot& start = starts[q];
+                u8& tile = tiles[ty * MAP_W + tx];
+                if (!isGrass(tile) && tile != T_DIRT) continue;
+                if (std::abs(tx - start.tx) <= 15 && std::abs(ty - start.ty) <= 15) continue;
+                bool nearRoad = false;
+                for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+                    nearRoad |= tiles[(ty + j) * MAP_W + tx + i] == T_ROAD;
+                if (!nearRoad) tile = T_TREE;
+            }
+        }
+        // Two unpaved routes per corner connect the cross-country roads through
+        // the woods. Clear soft ground only, keeping rock and water intact.
+        const Vec2 a(ln, C - 16.0f * G), b(ln + 5.6f * G, C - 13.0f * G), c(rx0, C - 10.0f * G);
+        for (int q = 0; q < 4; q++) for (bool transpose : {false, true}) {
+            auto mirror = [&](Vec2 p) {
+                if (transpose) std::swap(p.x, p.y);
+                if (q & 1) p.x = MAP_W - p.x;
+                if (q & 2) p.y = MAP_H - p.y;
+                return p;
+            };
+            paintDirtTrack(*this, mirror(a), mirror(b));
+            paintDirtTrack(*this, mirror(b), mirror(c));
+        }
+    }
     // Supply piles: two per base, the lake shore's, the lateral gaps', and contested ones in the quadrant woods (the canal's banks have two each
     // side where the old west and east piles stood)
     supplies = {
@@ -513,6 +583,25 @@ void Map::generate() {
         int sx = (int)(side ? SEA_ISLE_XW : SEA_ISLE_X);
         supplies.push_back({ sx - 3, (int)C - 24, 50000 });
         supplies.push_back({ sx + 2, (int)C + 23, 50000 });
+    }
+    // Keep the two starting piles and both sea islands' stockpiles fixed. Every
+    // mainland bonus is applied to a balanced group of equivalent depots.
+    if (layout == MAP_CROSSROADS || layout == MAP_TIMBERLINE) for (auto& s : supplies) {
+        if (s.amount == 30000) {
+            s.amount += layout == MAP_CROSSROADS ? 24000 : 14000;
+            if (layout == MAP_TIMBERLINE) {
+                // The open yard alone can be surrounded by the larger stands.
+                // Connect each woodland cache to the nearest hard road.
+                int best = 12 * 12, rx = -1, ry = -1;
+                for (int y = s.ty - 12; y <= s.ty + 12; y++) for (int x = s.tx - 12; x <= s.tx + 12; x++) {
+                    if (!inMap(x, y) || tile(x, y) != T_ROAD) continue;
+                    int dx = x - s.tx, dy = y - s.ty, d2 = dx * dx + dy * dy;
+                    if (d2 < best) { best = d2; rx = x; ry = y; }
+                }
+                if (rx >= 0) paintDirtTrack(*this, Vec2(s.tx + 0.5f, s.ty + 0.5f), Vec2(rx + 0.5f, ry + 0.5f));
+            }
+        }
+        if (layout == MAP_CROSSROADS && s.amount == 34000) s.amount += 18000;
     }
     // Clear the ground around supply piles and bases so nothing important is walled in
     for (auto& s : supplies) paintDisc(*this, s.tx + 0.5f, s.ty + 0.5f, 3.4f, T_DIRT, [](u8 t) { return t == T_TREE || t == T_ROCK || t == T_WATER; });
@@ -1353,7 +1442,7 @@ static u32 curGen = 1;
 // flooding the bank. Integer steps (10 straight, 14 diagonal) in a bucket queue: the eight floods take a few milliseconds.
 static const int GROUND_LM = 8;
 static std::vector<u16> g_gLM;   // per tile, the GROUND_LM distances side by side (one cache line per look-up), in tenths of a tile (0xFFFF: unreachable)
-static u32 g_gLMStamp = 0;
+static u64 g_gLMStamp = 0;
 static void buildGroundLandmarks(const Map& m) {
     const int A = ISLE_X0 + 10, B = ISLE_X0 + ISLE_W - 11, C = MAP_W / 2;
     const int LX[GROUND_LM] = { A, C, B, A, B, A, C, B };
@@ -1789,7 +1878,7 @@ const int NAV_LABEL_CHECK = 4000;   // expansions a search runs before it asks w
 // island stands in the way: a ship's search round it no longer floods half the sea first (ALT: A*, landmarks and the triangle inequality).
 static const int NAV_LM = 8;
 static std::vector<u16> g_navLM[NAV_LM];   // distance * 16 (0xFFFF: unreachable)
-static u32 g_navLMStamp = 0;
+static u64 g_navLMStamp = 0;
 static void buildNavLandmarks(const Map& m) {
     static const int LX[NAV_LM] = { 12, MAP_W / 2, MAP_W - 13, 12, MAP_W - 13, 12, MAP_W / 2, MAP_W - 13 };
     static const int LY[NAV_LM] = { 12, 10, 12, MAP_H / 2, MAP_H / 2, MAP_H - 13, MAP_H - 11, MAP_H - 13 };

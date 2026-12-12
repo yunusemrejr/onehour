@@ -8,7 +8,7 @@ static const float PATH_INTERVAL = 0.6f;
 static const float EMP_DURATION = 8.0f;
 
 // ------------------------------------------------------------ init
-void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const int* difficulties, const int* teams, u64 seed) {
+void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const int* difficulties, const int* teams, u64 seed, MapLayout layout, int home) {
     ents.clear(); freeList.clear(); projs.clear(); fx.clear(); events.clear(); storms.clear(); nukes.clear(); hqMissiles.clear(); airlifts.clear(); aidDrops.clear(); fleetArrivals.clear(); fleetMarks.clear(); fallouts.clear(); interceptors.clear(); strikeMarks.clear(); strikeWaves.clear(); nukeSeq = 0; anyBunkerLasers = false;   // (strikeWaves: an Air Strike still coming in when a match ended used to fly into the next one)
     districts.clear(); riots.clear(); riotSeq = 0; riotsOn = riotsDefault && !getenv("ONEHOUR_NORIOTS");   // (ONEHOUR_NORIOTS=1: a match without riots)
     for (int p = 0; p < MAX_PLAYERS; p++) { unrest[p] = 0; control[p] = 1; riotsRaised[p] = 0; lossHeat[p] = 0; basePeak[p] = 0; riotNoteAt[p] = -100; beatenSince[p] = 0; }
@@ -19,11 +19,14 @@ void Sim::init(int nPlayers, const Faction* factions, const bool* isAI, const in
     rng = Rng(seed);
     resetFire(seed);
     for (auto& pair : ghosts) pair = {};
-    g_map.generate();
+    g_map.generate(layout);
     numPlayers = clampi(nPlayers, 1, MAX_ARMIES);
     // Assign start spots: human gets a random corner, enemies spread to the others
     int order[4] = {0, 1, 2, 3};
     for (int i = 3; i > 0; i--) std::swap(order[i], order[rng.range(0, i)]);
+    // Pin only the human start. Swapping in a uniform shuffle leaves the other
+    // seats uniformly distributed and consumes no additional random numbers.
+    if (home >= 0 && home < 4) std::swap(order[0], *std::find(order, order + 4, home));
     for (int p = 0; p < MAX_PLAYERS; p++) players[p] = Player();
     for (int p = 0; p < numPlayers; p++) {
         Player& pl = players[p];
@@ -230,6 +233,13 @@ void Sim::deathFx(Entity& e) {
     }
 }
 
+// A refunded order was never fielded. The spending ledger feeds efficiency
+// estimates, so all three refund paths have to undo the original charge.
+static void refundTraining(Player& pl, int unit, int refund) {
+    pl.money += refund;
+    pl.spentOn[unit] = std::max(0.f, pl.spentOn[unit] - refund);
+}
+
 void Sim::destroy(Entity& e, bool violent) {
     if (!e.alive) return;
     if (violent) finishUnitExperience(e);
@@ -244,7 +254,7 @@ void Sim::destroy(Entity& e, bool violent) {
         if (e.bt().role != BR_WAYMAKER && e.bt().role != BR_BRIDGE) g_map.setStructure(e.tx, e.ty, e.bt().w, e.bt().h, false);   // (a Waymaker and a bridge never marked it)
         if (!e.passengers.empty()) ejectAll(e, violent);   // a bunker that falls drops its garrison onto the ground, exposed
         // refund queued units
-        if (e.owner >= 0) for (int t : e.queue) players[e.owner].money += trainCost(e, t);
+        if (e.owner >= 0) for (int t : e.queue) refundTraining(players[e.owner], t, trainCost(e, t));
         if (e.owner >= 0 && violent) players[e.owner].structuresLost++;
     } else if (e.kind == EK_RESOURCE) {
         g_map.setResource(e.tx, e.ty, false);
@@ -885,8 +895,9 @@ bool Sim::cmdTrain(Ref building, int unitType) {
 
 void Sim::cmdCancelTrain(Ref building, int queueIndex) {
     Entity* b = get(building);
-    if (!b || !b->isBuilding() || queueIndex < 0 || queueIndex >= (int)b->queue.size()) return;
-    players[b->owner].money += trainCost(*b, b->queue[queueIndex]);
+    if (!b || !b->isBuilding() || b->owner < 0 || b->owner >= numPlayers || queueIndex < 0 || queueIndex >= (int)b->queue.size()) return;
+    int unit = b->queue[queueIndex];
+    refundTraining(players[b->owner], unit, trainCost(*b, unit));
     b->queue.erase(b->queue.begin() + queueIndex);
     if (queueIndex == 0) b->queueProgress = 0;
 }
@@ -4895,7 +4906,7 @@ void Sim::captureBuilding(Entity& b, Entity& spy) {
     if (to < 0 || from == to) return;
     if (b.district >= 0) { captureDistrict(b.district, to); return; }   // the whole town changes hands
     if (!b.passengers.empty()) ejectAll(b, false);
-    if (from >= 0) for (int t : b.queue) players[from].money += trainCost(b, t);
+    if (from >= 0) for (int t : b.queue) refundTraining(players[from], t, trainCost(b, t));
     b.queue.clear(); b.queueProgress = 0; b.hasRally = false; b.engaged = NOREF; b.engaged2 = NOREF; b.forceTarget = NOREF; b.unloading = false;
     b.bunkerQueue = 0;   // (the old owner's Upgrade All queue is not the new owner's to pay for)
     float oldMax = b.maxHp;

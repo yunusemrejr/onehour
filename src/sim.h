@@ -549,7 +549,7 @@ public:
     u8 enemyMask(int p) const { u8 m = 0; for (int q = 0; q < MAX_PLAYERS; q++) if (enemies(p, q)) m |= (u8)(1u << (q + 1)); return m; }   // gridOwners bits of p's enemies
     std::vector<float> incoming; // per entity index: damage already on its way in projectiles (rebuilt with the grid every tick; sharp fire skips the doomed)
 
-    void init(int nPlayers, const Faction* factions, const bool* isAI, const int* difficulties, const int* teams, u64 seed);
+    void init(int nPlayers, const Faction* factions, const bool* isAI, const int* difficulties, const int* teams, u64 seed, MapLayout layout = MAP_LAKESIDE, int home = -1);
     void step();
     Entity* get(Ref r) { if (r.idx < 0 || r.idx >= (int)ents.size()) return nullptr; Entity& e = ents[r.idx]; return (e.alive && e.gen == r.gen) ? &e : nullptr; }
     const Entity* get(Ref r) const { if (r.idx < 0 || r.idx >= (int)ents.size()) return nullptr; const Entity& e = ents[r.idx]; return (e.alive && e.gen == r.gen) ? &e : nullptr; }

@@ -165,6 +165,10 @@ inline F3 toned(F3 c, float k) { return mul3(c, k); }
 F3 grassMaterial(F3 lushA, F3 lushB, float x, float y, const Noise& nz, float macro, float n1, float n2, float n4) {
     // --- field tone: the average of grass and the dark between it
     F3 field = lerp3(lushA, lushB, n1);
+    // The high roads run through dry hay country. The logging tracks
+    // cross cooler meadows with silver-blue patches of new growth.
+    if (g_map.layout == MAP_CROSSROADS) field = lerp3(field, f3(164, 131, 64), 0.32f + 0.44f * n1);
+    if (g_map.layout == MAP_TIMBERLINE) field = lerp3(field, f3(62, 111, 89), 0.40f + 0.28f * n1);
     // --- mid: drifts of cure (macro weather) and hollows of new growth
     float drift = nz.v(x * 0.0045f + 21, y * 0.0045f + 6);
     float dry = sstep(0.50f, 0.88f, drift) * (0.55f + 0.45f * macro);
@@ -956,6 +960,10 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
                 float zone = nz.fbm(tx * 0.09f + 3, ty * 0.09f + 8);
                 float u = r.f();
                 t.kind = zone > 0.55f ? (u < 0.8f ? T_CONIFER : T_BROAD) : (u < 0.11f ? T_AUTUMN : T_BROAD);
+                if (!g_map.overgrownAt(tx, ty)) {
+                    if (g_map.layout == MAP_TIMBERLINE) t.kind = u < 0.78f ? T_CONIFER : T_BROAD;
+                    if (g_map.layout == MAP_CROSSROADS && u < 0.57f) t.kind = T_AUTUMN;
+                }
                 t.r = (t.kind == T_CONIFER ? r.f(13, 17) : r.f(14, 19));
                 t.seed = r.next();
                 t.tile = ty * MAP_W + tx;
@@ -1478,6 +1486,12 @@ void terrainBake(const std::function<void(const Canvas& band, int y0)>& emit) {
                             if (tileAt(px, py) != T_ROAD) continue;
                             // worn paint: a dull cream that greys and breaks up in patches where the traffic has ground it down
                             float wear = nz.v(px * 0.45f + 4, py * 0.45f + 19);
+                            if (g_map.layout == MAP_CROSSROADS && rs.halfW >= 3.0f) {
+                                // Paired amber lines on the broad connectors.
+                                if (wear > 0.16f) for (int offset : {-5, -4, 4, 5})
+                                    band.set(int(px-dy*offset), int(py+dx*offset), rgb(253, 187, 60, int(110+140*wear)));
+                                continue;
+                            }
                             if (wear < 0.2f) continue;
                             Color paint = wear > 0.6f ? rgb(206, 194, 150) : rgb(184, 176, 144);
                             for (int wdt = -1; wdt <= 1; wdt++) band.set((int)(px - dy * wdt), (int)(py + dx * wdt), rgba(paint, wdt == 0 ? (wear > 0.55f ? 190 : 150) : 96));
