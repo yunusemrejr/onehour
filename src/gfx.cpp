@@ -106,20 +106,19 @@ bool Gfx::init(int scale, bool software, int reqW, int reqH) {
         // The start-up screen. The first start renders every model once (afterwards they come from the cache), and the window must not sit blank through it.
         const bool cold = [&] { FILE* f = fopen(modelCacheFile("structures.bin").c_str(), "rb"); if (f) fclose(f); return f == nullptr; }();
         auto note = [&](const char* what, int step) {
-            SDL_SetRenderDrawColor(ren, 14, 44, 62, 255); SDL_RenderClear(ren);
-            const char* title = "ONE HOUR";
-            text(SCREEN_W / 2 - textW(title, 4) / 2, SCREEN_H / 2 - 70, title, rgb(238, 226, 190), 4);
+            SDL_SetRenderDrawColor(ren, 18, 35, 54, 255); SDL_RenderClear(ren);
+            wordmark(SCREEN_W / 2 - 130, SCREEN_H / 2 - 82);
             text(SCREEN_W / 2 - textW(what) / 2, SCREEN_H / 2 - 16, what, rgb(150, 204, 214));
             const int bw = 260, bx = SCREEN_W / 2 - bw / 2, by = SCREEN_H / 2 + 4;
             SDL_Rect back = { bx, by, bw, 6 }, bar = { bx, by, bw * step / 4, 6 };
             SDL_SetRenderDrawColor(ren, 24, 70, 92, 255); SDL_RenderFillRect(ren, &back);
             SDL_SetRenderDrawColor(ren, 238, 196, 96, 255); SDL_RenderFillRect(ren, &bar);
-            if (cold) { const char* once = "First start: every model is rendered once. About half a minute."; text(SCREEN_W / 2 - textW(once) / 2, by + 22, once, rgb(120, 160, 172)); }
+            if (cold) { const char* once = "First start   Preparing the model cache"; text(SCREEN_W / 2 - textW(once) / 2, by + 22, once, rgb(120, 160, 172)); }
             SDL_RenderPresent(ren); SDL_PumpEvents();
         };
         buildFont(); lap("font"); note("Shaping the land", 0); bakeTerrain(); lap("terrain"); note("Mustering the armies", 1); buildUnits(); lap("units");
         note("Raising the structures", 2); buildBuildings(); lap("buildings"); note("Last touches", 3);
-        buildMisc(); lap("misc"); buildEffects(); lap("effects"); buildMinimap();
+        buildMisc(); lap("misc"); buildEffects(); lap("effects");
 #ifdef __GLIBC__
         malloc_trim(0); lap("trim");   // the bakes' scratch memory (thousands of canvases, the cache files) goes back to the system instead of sitting in the heap
 #endif
@@ -808,6 +807,7 @@ void Gfx::subTexels(const WorldChunk& ch, int k, std::vector<u16>& out) const {
 }
 
 void Gfx::bakeTerrain() {
+    bakedLayout = g_map.layout;
     static_assert(TERRAIN_BAND == WORLD_CHUNK, "a baked band is one row of chunks");
     static_assert(WORLD_SUB * WORLD_SUBS == WORLD_CHUNK, "a chunk is a square of sub-blocks");
     // The bake paints the world one band (a row of chunks) at a time; each band is graded and dithered into the chunks' RGB565 pixels as it comes
@@ -834,12 +834,13 @@ void Gfx::bakeTerrain() {
     const char* wp = getenv("ONEHOUR_WORLDBMP");   // debugging: dump the baked ground (ONEHOUR_WORLDBMP=file.bmp) - only then is the whole world held at once
     const char* op = getenv("ONEHOUR_OVERVIEW");   // debugging: the whole baked map shrunk to 960x960 (ONEHOUR_OVERVIEW=file.bmp)
     std::vector<u32> full; if (wp) full.assign((size_t)WORLD_W * WORLD_H, 0);
-    TerrainOverview mini, big;
-    terrainOverviewBegin(mini, 232, 232);
+    TerrainOverview big;
     if (op) terrainOverviewBegin(big, 960, 960);
     terrainBake([&](const Canvas& band, int oy) {
+        // The band callback is on the window thread. Service the desktop
+        // during a long terrain change without dispatching input mid-reset.
+        SDL_PumpEvents();
         if (wp) std::copy(band.px.begin(), band.px.end(), full.begin() + (size_t)oy * WORLD_W);
-        terrainOverviewAdd(mini, band, oy);
         if (op) terrainOverviewAdd(big, band, oy);
         const int cy = oy / WORLD_CHUNK;
         bakeRows(band.h, [&](int ya, int yb) {   // graded and dithered on every core
@@ -879,9 +880,6 @@ void Gfx::bakeTerrain() {
         terrainOverviewEnd(big, bigC);
         if (SDL_Surface* sf = SDL_CreateRGBSurfaceWithFormatFrom(bigC.px.data(), bigC.w, bigC.h, 32, bigC.w * 4, SDL_PIXELFORMAT_ABGR8888)) { SDL_SaveBMP(sf, op); SDL_FreeSurface(sf); }
     }
-    Canvas miniC(232, 232);
-    terrainOverviewEnd(mini, miniC);
-    minimapTerrain = fromCanvasSolo(miniC, 0, 0, true);
     if (getenv("ONEHOUR_BAKESTAT")) {   // how the baked ground is stored (half: open-sea chunks kept at half resolution)
         size_t bytes = 0; int halves = 0, halfBlocks = 0;
         for (auto& ch : worldChunks) { for (int k = 0; k < WORLD_SUBS * WORLD_SUBS; k++) { bytes += ch.blk[k].size() * 2; halfBlocks += ch.blkHalf[k]; } halves += ch.half; }
@@ -897,9 +895,8 @@ void Gfx::bakeTerrain() {
 void Gfx::rebakeTerrain() {
     for (auto& ch : worldChunks) if (ch.tex) worldRetired.push_back(ch.tex);
     worldChunks.clear(); worldResident = 0;
-    if (minimapTerrain.tex) SDL_DestroyTexture(minimapTerrain.tex);
     if (shroudTex) SDL_DestroyTexture(shroudTex);
-    minimapTerrain = Sprite(); shroudTex = nullptr;
+    shroudTex = nullptr;
     bakeTerrain();
     terrainEdited = false;
 }
@@ -1508,5 +1505,3 @@ void Gfx::buildMisc() {
     { Canvas c(48, 48); for (int y = 0; y < 48; y++) for (int x = 0; x < 48; x++) { float d = std::sqrt((x + 0.5f - 24) * (x + 0.5f - 24) + (y + 0.5f - 24) * (y + 0.5f - 24)) / 24.0f; float a = std::exp(-std::pow((d - 0.78f) / 0.12f, 2.0f)); if (d < 1 && a > 0.01f) c.px[y * 48 + x] = Canvas::pack(Color{ 255, 255, 255, (u8)(a * 255) }); } teamRing = fromCanvasSmooth(c, 24, 24); teamRing.radial = 2; }
     { Canvas c(40, 26); for (int y = 0; y < 26; y++) for (int x = 0; x < 40; x++) { float dx = (x - 20) / 20.0f, dy = (y - 13) / 13.0f; float d = dx * dx + dy * dy; if (d < 1) c.set(x, y, rgb(0, 0, 0, (u8)(120 * (1 - d)))); } shadowLarge = fromCanvas(c, 20, 13); }
 }
-
-void Gfx::buildMinimap() {}   // the overview is cut from the baked terrain in bakeTerrain()

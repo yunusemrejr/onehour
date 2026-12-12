@@ -8,6 +8,8 @@
 enum GameState { GS_MENU = 0, GS_PLAYING, GS_GAMEOVER };
 
 struct MenuSettings {
+    MapLayout layout = MAP_LAKESIDE;
+    int home = -1;  // random, or index into Map::starts
     Faction playerFaction = F_CYBER;
     int enemyFaction[3] = { 2, 2, 3 };   // per enemy army: 0 cyber, 1 clanker, 2 random, 3 off (the first enemy is always on)
     int enemyDiff[3] = { 1, 1, 1 };      // per enemy army: 0 easy, 1 normal, 2 hard, 3 brutal
@@ -88,6 +90,16 @@ struct Game {
     float speed = 1.0f;
     bool paused = false;
     bool showHelp = false;
+    bool atlasOpen = false;
+    Vec2 atlasCursor, bookmark;
+    bool hasBookmark = false;
+    void jumpTo(Vec2 world);
+    void atlasEvent(const SDL_Event& e);
+    void renderAtlas();
+    void renderStatus();
+    static SDL_Rect queueSlot(int index);
+    void renderBriefing();
+    bool captureGallery(const char* dir);
     float renderAlpha = 0;
     float wallTime = 0;
     float gameOverAt = 0;
@@ -147,7 +159,7 @@ struct Game {
     void render();
     void handleEvent(const SDL_Event& e);
     void addMessage(const char* text, Color c);
-    void screenshot(const char* path);
+    bool screenshot(const char* path);
     void spawnFromFx();
     void updateParticles(float dt);
     void updateAmbience();                    // ui_audio.cpp: the sea, rain, storm and battle beds follow the view and the sky

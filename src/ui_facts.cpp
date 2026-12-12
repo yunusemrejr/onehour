@@ -7,8 +7,8 @@
 #include <ctime>
 #include <random>
 
-static const Color BOARD = rgb(28, 56, 46), BOARD_DEEP = rgb(20, 42, 35), FRAME = rgb(118, 80, 46);
-static const Color CHALK = rgb(236, 238, 226), CHALK_DIM = rgb(150, 178, 162), CHALK_YELLOW = rgb(250, 220, 112);
+static const Color BOARD = rgb(31, 51, 72), BOARD_DEEP = rgb(18, 35, 54), FRAME = rgb(69, 93, 113);
+static const Color CHALK = rgb(236, 238, 226), CHALK_DIM = rgb(179, 203, 219), CHALK_YELLOW = rgb(250, 220, 112);
 static const char* PROMISE = "Yes, I read it and I promise I learned it";
 
 static std::vector<int> g_deck;   // lessons not yet shown this session, in the order they will come
@@ -39,7 +39,7 @@ void Game::openScience(int fact) {
     pausedBeforeScience = paused;
     paused = true;
     scienceOpen = true;
-    cancelModes(); dragging = false; midDrag = false;
+    cancelModes(); dragging = false; midDrag = false; atlasOpen = false;
     g_audio.play(SND_CLICK, Vec2(), true);
 }
 
@@ -85,11 +85,14 @@ void Game::renderScience() {
     const float waited = wallTime - scienceOpenedAt;
     const bool awake = waited >= SCIENCE_LOCK;
     g.fill(0, 0, SCREEN_W, SCREEN_H, rgb(4, 10, 8, 185));
-    // a blackboard in a wooden frame
+    // A field notebook with a ruled margin.
     g.fill(L.x0 - 10, L.y0 - 10, L.w + 20, L.h + 20, FRAME);
     g.fill(L.x0 - 10, L.y0 - 10, L.w + 20, 2, shade(FRAME, 1.3f));
     g.fill(L.x0 - 10, L.y0 + L.h + 8, L.w + 20, 2, shade(FRAME, 0.6f));
     g.fill(L.x0, L.y0, L.w, L.h, BOARD);
+    g.fill(L.x0+L.pad, L.y0+36, L.w-2*L.pad, 1, FRAME);
+    for (int i=0; i<int(L.lines.size()); ++i)
+        g.fill(L.x0+L.pad, L.y0+112+i*24, L.w-2*L.pad, 1, rgb(219, 233, 247, 22));
     char buf[64];
     g.text(L.x0 + L.pad, L.y0 + 22, "SCIENCE BREAK", CHALK_DIM, 1, false);
     snprintf(buf, sizeof buf, "%d of %d", std::min(g_shown, SCIENCE_FACT_COUNT), SCIENCE_FACT_COUNT);
@@ -101,7 +104,6 @@ void Game::renderScience() {
     const bool hover = mouseX >= L.bx && mouseX < L.bx + L.bw && mouseY >= L.by && mouseY < L.by + L.bh;
     if (awake) {
         g.fill(L.bx, L.by, L.bw, L.bh, hover ? rgb(255, 232, 140) : CHALK_YELLOW);
-        g.fill(L.bx, L.by + L.bh - 3, L.bw, 3, rgb(196, 160, 60));
         g.text(L.bx + 18, L.by + 15, PROMISE, BOARD_DEEP, 2, false);
     } else {
         g.fill(L.bx, L.by, L.bw, L.bh, BOARD_DEEP);
@@ -115,7 +117,10 @@ void Game::renderScience() {
         if (i < 4) g.thickLine((float)tx + i * 13, (float)top, (float)tx + i * 13 + 2, (float)bot, c, 3.0f);
         else g.thickLine((float)tx - 8, (float)bot - 6, (float)tx + 3 * 13 + 10, (float)top + 6, c, 3.0f);
     }
-    if (!awake) {
+    if (awake) {
+        snprintf(buf, sizeof buf, "%d / %d", scienceClicks, SCIENCE_CLICKS);
+        g.text(tx + 4 * 13 + 26, L.by + 15, buf, CHALK, 2, false);
+    } else {
         snprintf(buf, sizeof buf, "%d s", (int)std::ceil(SCIENCE_LOCK - waited));
         g.text(tx + 4 * 13 + 26, L.by + 15, buf, CHALK_DIM, 2, false);
     }

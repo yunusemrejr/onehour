@@ -1,7 +1,7 @@
 # One Hour
 
 A compact, low-resource skirmish RTS in the spirit of Command & Conquer: Generals – Zero Hour.
-One map, two armies, you against one to three AI opponents, with an optional computer-controlled ally on your side. Every opposing army (and the ally) has its own difficulty. No campaign, no tutorial, no multiplayer.
+Choose a battlefield, a home base and one of two armies. Play solo or share vision with an AI ally against up to three computer opponents, with four seats in all. Each commander has its own difficulty.
 
     ./run.sh              # builds (first run only) and starts the game
     ./run.sh --scale 2    # force a UI scale (default: automatic)
@@ -10,6 +10,46 @@ One map, two armies, you against one to three AI opponents, with an optional com
 
 Requirements: g++, make, and the SDL2 runtime (`libsdl2-2.0-0`). SDL2 headers are vendored
 under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of the box.
+
+![The One Hour skirmish desk showing a selectable home base and the Clanker roster on Crossroads](docs/skirmish.png)
+
+## Choose your ground
+
+All three layouts share a coast, a canal and eight bridges. Your starting supplies stay the same. What changes is where it pays to expand.
+
+| Battlefield | What to look for |
+| --- | --- |
+| **Lakeside** | The original ring road, open meadows and four towns. Follow the shore to the next supply pile. |
+| **Crossroads** | Four broad diagonal roads connect the outer approaches to the ring. Shared mainland depots hold an extra 168,000 credits in total. |
+| **Timberline** | Eight dirt tracks cut through dense pine woods. Find the four larger woodland caches for an extra 56,000 credits in total. |
+
+Press **M** to cycle layouts and **H** to cycle home bases. Hold **Shift** to go backward. Click a numbered base or press **1–4** to choose a corner. Click your pin again for a random start. **Enter** starts the match.
+
+    ./run.sh --map crossroads --home ne --faction k
+    ./run.sh --map timberline --home random
+
+![The field map with a bookmarked base, exploration progress and town sectors](docs/field-map.png)
+
+## Find your way back
+
+| Control | Action |
+| --- | --- |
+| **F3** or **Map** | Open the field map. The match keeps running. Press **Space** to pause or resume. |
+| **Click** or **Enter** | Move the camera to a sector. The arrow keys move the cursor eight tiles, or one tile with **Shift**. |
+| **Right-click** or **B** on the map | Mark a position. **F4** returns to it. **Delete** clears the mark while the map is open. |
+| **Home** | Return to your base. |
+| **F5** / **F6** | Cycle through idle builders or buildings with active production queues. |
+| **F1** / **Esc** | Show controls or close the current view. **Esc** during play opens match settings. |
+
+Clear your selection to check unit count, idle builders, active queues and total supplies gathered. Select a producer to see all nine queue positions. Click an occupied position to cancel that order and get the money back. The end screen compares each army's production, losses, income and opening strategy.
+
+## What the commanders learn
+
+Each unit type learns how much value it tends to deliver against the mix of opponents it encounters. A discounted ridge regression gives recent observations more weight. The commander relies less on a prediction when it has seen few similar lineups, and compares options it can afford to produce. A canceled order or an order refunded when a building changes hands or falls no longer counts as production spending.
+
+The game reads brain files from versions 2 through 25. Older unit weights become the starting estimates for the new model. Version 25 also records the evidence behind each estimate. A file the loader rejects is left in place. Use `ONEHOUR_BRAIN` to try a separate history.
+
+Run `./run.sh --maptest` for routes, resources, starting corners and refunds. `--learnupdatetest` checks migration, opponent profiles and held-out synthetic predictions. `--inputtest` exercises SDL controls with sampled rendering during long waits. `--uitest` renders every frame. `--gallery build/gallery` saves a set of developer screenshots, including simulated result screens.
 
 ## The Command Center update: a fortress at the heart of each army, and bots that build an empire
 
@@ -473,17 +513,17 @@ Normal and up (`F2_CUNNING`, `src/ai_cunning.cpp`).
 
 ## The map
 
-One map: a **384x384 sea** (12288x12288 world pixels) with the **240x240 main island** in the middle (see the Relic update above). A **canal** about ten tiles wide crosses the island from the west coast to the east coast through the central lake, so the land is two big halves and the lake is joined to the ocean at both ends. Each mouth opens into a river delta with a jungle island holding a relic base, and eight breakable bridges carry the roads over the water. Off the west and east coasts lie two **jungle islands** with relic bases. Off the north and south coasts lie two small **secret islands**, whose relic bunkers and silos stay hidden until someone looks. A dozen rocky islets dot the sea. The lake keeps its two islands with two Island Nuke Launchers each (see the super and lake updates below). The four base quadrants sit round the lake, two on each side of the canal, with the ring road, ridges, woods and supply positions scaled to the arena. Structures, road widths and unit silhouettes keep their readable size. A dozer still has to be airlifted to the islands (only infiltrators swim).
+The three layouts share a **384x384 sea** (12288x12288 world pixels) with the **240x240 main island** in the middle (see the Relic update above). A **canal** about ten tiles wide crosses the island from the west coast to the east coast through the central lake, so the land is two big halves and the lake is joined to the ocean at both ends. Each mouth opens into a river delta with a jungle island holding a relic base, and eight breakable bridges carry the roads over the water. Off the west and east coasts lie two **jungle islands** with relic bases. Off the north and south coasts lie two small **secret islands**, whose relic bunkers and silos stay hidden until someone looks. A dozen rocky islets dot the sea. The lake keeps its two islands with two Island Nuke Launchers each (see the super and lake updates below). The four base quadrants sit round the lake, two on each side of the canal, with the ring road, ridges, woods and supply positions scaled to the arena. Structures, road widths and unit silhouettes keep their readable size. A dozer still has to be airlifted to the islands (only infiltrators swim).
 The lake and the canal are the warships' inner sea (see **The lake and the navy** below). Ships from the lake can now sail out to the ocean and back under the bridges. Supply piles sit between the beach and the ring road, in the quadrant woods, on the canal banks and on the jungle islands. The ground is dotted with fallen logs and stumps, lily pads in the lake's bays, ruined courtyards, stone circles, burnt-out vehicle hulks and the craters of some older war (decoration only, units drive over them). Every supply pile stands on a gravel depot pad and every start on a prepared apron. `--mapdump` prints the tile map; `ONEHOUR_WORLDBMP=file.bmp` dumps the baked ground.
 
 **Neutral civilian strongholds.** (Besides the four Mountain Fortresses and the four Island Nuke Launchers.) The map has thirteen old civilian strongholds: four **castles**, four **civilian bunkers**, four **watchtowers** (one rotated set per quadrant) and a watchtower on the lake island. Eight smaller settlement buildings join them: a stone **cottage** (2,400 hp, six infantry) and a brick **workshop** (3,200 hp, eight infantry) in each quadrant. They provide garrison cover without income or production. Short worn access tracks lead toward nearby roads. All 21 landmarks are **empty and unowned at the start**. Any army's infantry can walk in: the first soldier inside **claims** the place for their army, its flag changes colour, and the garrison fires from its windows and loopholes with its own weapons. A claimed stronghold is open to its owner and allies; an enemy must break it. The castle (15,000 hp), bunker (11,000 hp) and watchtower (7,000 hp) are heavy masonry: 62% conventional damage and a per-warhead ceiling mean they take a real siege, while no army upgrade applies to them. Right-click a neutral stronghold with infantry selected to send them in; select your claimed stronghold and press **U** to let the garrison out. The structures are placed on fair, path-checked ground and never offered in the build menu. `--forttest` covers placement, claiming, capacity, fire from the windows, toughness, unload and destruction; `ONEHOUR_REVEAL=1 ONEHOUR_CAM=40,43 --shot out.bmp --ticks 1` frames one of the north-west groups.
 
 ## Skirmish setup
 
-The main menu is a small table: **You** (your army), **Ally**, **Enemy 1-3** and **Teams**. Every opposing army picks its own army (Cyber, Clanker, Random, or Off
+Beside the battlefield, set **You**, **Ally**, **Enemy 1–3** and **Enemies**. Each opponent has its own faction (Cyber, Clanker, Random, or Off
 for the second and third enemy) and its own difficulty (Easy, Normal, Hard, Brutal), so one enemy can be Brutal while another is Normal. An **ally** (None, Cyber, Clanker or Random,
 with a difficulty of its own) is a computer-controlled army on your team: green, sharing its vision with you, defending your base when enemy fighters close on it, and going for the same
-enemies. There are four seats in all, so with an ally there are at most two enemies. **Teams** says whether the enemies are allied against your team or fight everybody (free for all).
+enemies. There are four seats in all, so with an ally there are at most two enemies. **Enemies** sets whether the enemies are allied against your team or fight everybody (free for all).
 The match is won when every enemy army is gone and lost when you are out, even if your ally still stands. Keys: Up/Down pick a row, Left/Right change, Tab switches between the army and difficulty
 column, Enter starts.
 
@@ -936,7 +976,7 @@ reacts to the muster point), judging a running wave by the estimate instead of b
 
 Computer armies can secure reachable neutral buildings with small reserve infantry groups, keep garrisons out of attack-wave counts, and preserve exits when placing walls. Ground units choose reachable escape routes when a wall or shoreline blocks straight reverse, including artillery inside minimum firing range. Replanning no longer resets the ground progress timer. These movement and garrison decisions are tactical rules; the learned models remain the unit regressions, wave classifier and doctrine bandit.
 
-Brain files retain version 14 and compatibility with versions 2–14. Saves write and flush a temporary file beside the destination, then replace it atomically; failed writes keep the previous brain. Loading rejects nonfinite coefficients and invalid core sample counts before changing the live state. The player's existing brain is never reset by the update.
+Version 25 reads legacy files back to version 2. Saves write and flush a temporary file beside the destination, then replace it atomically; failed writes keep the previous brain. Loading rejects nonfinite coefficients and invalid core sample counts before changing the live state. The player's existing brain is never reset by the update.
 
 ## Engineering notes
 

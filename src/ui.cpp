@@ -174,12 +174,11 @@ static inline int INFO_W_() { return GRID_X_() - 8 - INFO_X; }
 #define GRID_Y GRID_Y_()
 #define INFO_W INFO_W_()
 
-static Color hudBase(Faction f) { return f == F_CYBER ? rgb(36, 44, 58) : rgb(62, 60, 46); }
-static Color hudAccent(Faction f) { return f == F_CYBER ? rgb(110, 230, 255) : rgb(222, 178, 60); }
+static Color hudBase(Faction f) { return f == F_CYBER ? rgb(22, 42, 64) : rgb(58, 49, 42); }
+static Color hudAccent(Faction f) { return f == F_CYBER ? rgb(146, 215, 245) : rgb(255, 208, 84); }
 static Color hudText() { return rgb(222, 226, 230); }
-static Color hudDim() { return rgb(150, 156, 164); }
+static Color hudDim() { return rgb(173, 192, 202); }
 
-static int menuOffsetY() { return std::max(0, (SCREEN_H - MIN_SCREEN_H) / 2); }
 static const float SPEED_STEPS[Game::SPEED_COUNT] = { 0.5f, 0.75f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f };
 static const char* DIFF_NAME[4] = { "Easy", "Normal", "Hard", "Brutal" };
 
@@ -193,7 +192,8 @@ void Game::addMessage(const char* text, Color c) {
 // air force, ...) and are kept. A match played out learns at its end instead (see Game::update).
 void leaveMatchLearning() {
     if (g_brainPath.empty() || g_sim.gameOver || g_game.state != GS_PLAYING) return;
-    g_ai.left(); g_brain.save(g_brainPath.c_str());
+    g_ai.left();
+    if (!g_brain.save(g_brainPath.c_str())) fprintf(stderr, "Could not save AI learning.\n");
 }
 
 void Game::startGame() {
@@ -215,14 +215,28 @@ void Game::startGame() {
     }
     for (int k = n; k < MAX_ARMIES; k++) g_colorSlot[k] = k;
     g_colorSlot[RIOT_PLAYER] = RIOT_PLAYER;
-    if (g_gfx.terrainEdited) { g_map.generate(); g_gfx.rebakeTerrain(); }   // (the last match cleared trees off the baked ground: start from a fresh bake)
-    g_sim.init(n, fac, ai, diff, team, seed);
+    if (g_gfx.terrainEdited || g_gfx.bakedLayout != menu.layout) {
+        if (g_gfx.ren) {
+            renderBriefing();
+            g_gfx.present();
+        }
+        g_map.generate(menu.layout);
+        g_gfx.rebakeTerrain();
+    }
+    g_sim.init(n, fac, ai, diff, team, seed, menu.layout, menu.home);
+    atlasOpen = hasBookmark = showHelp = dragging = midDrag = false;
+    hqRecruitPage = relicPage = false;
+    hqPageOwner = NOREF;
+    cancelModes();
+    lastClickEnt = NOREF;
+    // A restarted match can reuse the previous generation number and wall clock.
+    if (g_gfx.miniFog) { SDL_DestroyTexture(g_gfx.miniFog); g_gfx.miniFog = nullptr; }
     g_ai.init(seed);
-    selection.clear();
+    selection.clear(); pings.clear();
     for (auto& g : groups) g.clear();
     messages.clear();
-    parts.clear(); decals.clear(); treads.clear(); treadHead = 0; nukeFlash = 0; frameDt = 0;   // no smoke, scorch or flash left over from the previous match
-    placingType = -1; attackMoveMode = false; forceMode = false; forceLatch = false; powerMode = false; nukeMode = false; nukeMini = false; nukeDeep = false; nukeIsland = false; nukeRelic = false; nukeSub = false; bomberMode = false; dropMode = false; strikeMode = false; fleetMode = false; heliMode = false; aidMode = false; rallyMode = false; areaMode = false; areaDrag = false; plantMode = false; bulkDrag = false; paraBunker = NOREF; tankBunker = NOREF; rainBunker = NOREF; zoneFlashes.clear(); paused = false; speed = 1.0f; menuOpen = false; menuConfirm = -1; scienceOpen = false; scienceNextAt = SCIENCE_EVERY; sciencePlayed = 0;
+    plumes.clear(); parts.clear(); decals.clear(); treads.clear(); treadHead = 0; nukeFlash = 0; frameDt = 0;   // no smoke, scorch or flash left over from the previous match
+    zoneFlashes.clear(); paused = false; speed = 1.0f; menuOpen = false; menuConfirm = -1; scienceOpen = false; scienceNextAt = SCIENCE_EVERY; sciencePlayed = 0;
     accumulator = 0;
     Vec2 b = g_sim.players[0].basePos;
     cam = Vec2(clampf(b.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(b.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
@@ -238,7 +252,7 @@ void Game::update(float dt) {
     if (state != GS_PLAYING) return;
     if (!paused && !menuOpen && !scienceOpen && !g_sim.gameOver) sciencePlayed += dt;
     checkScience();
-    if (!menuOpen && !scienceOpen) scroll(dt);
+    if (!menuOpen && !scienceOpen && !atlasOpen) scroll(dt);
     if (!paused && !g_sim.gameOver) {
         accumulator += dt * speed;
         // Catching up costs at most about 30 ms of a frame: a machine that cannot keep up (a slow frame, a busy tick) runs the battle a little
@@ -265,7 +279,11 @@ void Game::update(float dt) {
     updateAmbience();
     if (g_sim.gameOver && state == GS_PLAYING) {
         state = GS_GAMEOVER; gameOverAt = wallTime;
-        if (!g_brainPath.empty()) { g_ai.finish(g_sim.winnerTeam); g_brain.games++; g_brain.save(g_brainPath.c_str()); }   // each commander's doctrine learns whether it won
+        if (!g_brainPath.empty()) {
+            g_ai.finish(g_sim.winnerTeam);
+            g_brain.games++;
+            if (!g_brain.save(g_brainPath.c_str())) fprintf(stderr, "Could not save AI learning.\n");
+        }
         bool won = g_sim.winnerTeam == g_sim.players[0].team;
         g_audio.play(won ? SND_VICTORY : SND_DEFEAT, Vec2(), true);
     }
@@ -635,6 +653,13 @@ void Game::buildButtonsRaw() {
         if (i >= BTN_MAX) return;
         Button b; b.x = GRID_X + (i % 3) * (BTN_W + BTN_GAP); b.y = GRID_Y + (i / 3) * (BTN_H + BTN_GAP); b.w = BTN_W; b.h = BTN_H;
         b.kind = kind; b.id = id; b.enabled = enabled; b.label = label; b.tip = tip;
+        if (kind == BK_TRAIN) {
+            const Entity* producer = selectedBuilding();
+            if (producer && producer->queue.size() >= 9) {
+                b.enabled = false;
+                b.tip = std::string(label) + "   Queue full. Click a queued unit to cancel and refund it.";
+            }
+        }
         buttons.push_back(b);
     };
     Entity* b = selectedBuilding();
@@ -1174,9 +1199,10 @@ void Game::applyArea(Vec2 center, float radius) {
 
 // ------------------------------------------------------------ events
 void Game::handleEvent(const SDL_Event& e) {
+    if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { mouseX = e.button.x; mouseY = e.button.y; }
     if (e.type == SDL_MOUSEMOTION) { mouseX = e.motion.x; mouseY = e.motion.y; }
     if (e.type == SDL_WINDOWEVENT) { if (e.window.event == SDL_WINDOWEVENT_LEAVE) mouseInWindow = false; if (e.window.event == SDL_WINDOWEVENT_ENTER) mouseInWindow = true; }
-    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F12) { screenshot("onehour_screenshot.bmp"); return; }
+    if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F12) { if (!screenshot("onehour_screenshot.bmp")) addMessage("Could not save screenshot", hudText()); return; }
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F2) { g_audio.setMuted(!g_audio.isMuted()); }
     if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_F11) {
         u32 fl = SDL_GetWindowFlags(g_gfx.win);
@@ -1192,80 +1218,38 @@ void Game::handleEvent(const SDL_Event& e) {
     }
 }
 
-// Setup table: your army, an optional ally, up to three enemy armies (each with its own army and difficulty), the enemy alliance, start.
-enum { MR_YOU = 0, MR_ALLY, MR_E1, MR_E2, MR_E3, MR_TEAMS, MR_START, MR_ROWS };
-static const int MENU_ROW_H = 34;
-// the ally and every enemy take one of four seats: an ally leaves three for enemies, so the third enemy needs a free seat
-static bool menuRowEnabled(const MenuSettings& m, int row) {
-    if (row == MR_E3) return !m.hasAlly();
-    if (row == MR_TEAMS) return m.enemyCount() >= 2;
-    return true;
+namespace {
+bool idleBuilder(const Entity& e) {
+    return e.alive && e.owner == g_sim.humanPlayer && e.isUnit() && e.ut().role == UR_DOZER &&
+           !e.carrier.valid() && e.order == O_IDLE && e.disabledUntil <= g_sim.time;
 }
-static bool menuRowHasDiff(const MenuSettings& m, int row) {
-    if (row == MR_ALLY) return m.hasAlly();
-    if (row >= MR_E1 && row <= MR_E3) return m.enemyFaction[row - MR_E1] != 3 && menuRowEnabled(m, row);
-    return false;
 }
-static void menuChange(MenuSettings& m, int row, int col, int dir) {
-    if (col == 1 && menuRowHasDiff(m, row)) {
-        int& d = row == MR_ALLY ? m.allyDiff : m.enemyDiff[row - MR_E1];
-        d = (d + dir + 4) % 4;
-        return;
-    }
-    switch (row) {
-    case MR_YOU: m.playerFaction = (Faction)((m.playerFaction + 1) % 2); break;
-    case MR_ALLY:
-        m.allyFaction = (m.allyFaction + dir + 4) % 4;
-        if (m.hasAlly()) m.enemyFaction[2] = 3;   // four armies at most: with an ally there are two enemies at most
-        break;
-    case MR_E1: m.enemyFaction[0] = (m.enemyFaction[0] + dir + 3) % 3; break;
-    case MR_E2: m.enemyFaction[1] = (m.enemyFaction[1] + dir + 4) % 4; break;
-    case MR_E3: if (menuRowEnabled(m, row)) m.enemyFaction[2] = (m.enemyFaction[2] + dir + 4) % 4; break;
-    case MR_TEAMS: m.enemiesAllied = !m.enemiesAllied; break;
-    }
+SDL_Rect Game::queueSlot(int index) {
+    return { INFO_X + INFO_W - 100 + (index % 3) * 31, VIEW_H + 25 + (index / 3) * 30, 28, 27 };
 }
-static const int MENU_ARMY_X = -150, MENU_ARMY_W = 220, MENU_DIFF_X = 90, MENU_DIFF_W = 170;   // control columns, relative to the screen centre
-
-void Game::menuEvent(const SDL_Event& e) {
-    auto change = [&](int row, int col, int dir) {
-        if (row == MR_START) { seed = (u64)SDL_GetTicks() * 2654435761ull + 17; startGame(); }
-        else menuChange(menu, row, col, dir);
-        g_audio.play(SND_CLICK, Vec2(), true);
-    };
-    auto fixFocus = [&]() { if (!menuRowHasDiff(menu, menu.cursor)) menu.col = 0; };
-    if (e.type == SDL_KEYDOWN) {
-        SDL_Keycode k = e.key.keysym.sym;
-        if (k == SDLK_UP || k == SDLK_DOWN) {
-            int d = k == SDLK_UP ? -1 : 1;
-            do { menu.cursor = (menu.cursor + d + MR_ROWS) % MR_ROWS; } while (!menuRowEnabled(menu, menu.cursor));
-        }
-        else if (k == SDLK_TAB) { if (menuRowHasDiff(menu, menu.cursor)) menu.col = 1 - menu.col; }
-        else if (k == SDLK_LEFT) change(menu.cursor, menu.col, -1);
-        else if (k == SDLK_RIGHT || k == SDLK_SPACE || k == SDLK_RETURN) change(menu.cursor, menu.col, 1);
-        else if (k == SDLK_ESCAPE) quitRequested = true;
-        fixFocus();
+namespace {
+int queueAt(int x, int y, int count) {
+    SDL_Point p{x, y};
+    for (int i = 0; i < count; ++i) {
+        auto r = Game::queueSlot(i);
+        if (SDL_PointInRect(&p, &r)) return i;
     }
-    if (e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT) {
-        int x = e.button.x, y = e.button.y;
-        int oy = menuOffsetY(), cx = SCREEN_W / 2;
-        int rowY0 = 250 + oy;
-        int row = (y - rowY0) / MENU_ROW_H;
-        if (y >= rowY0 && row >= 0 && row < MR_START && menuRowEnabled(menu, row)) {
-            menu.cursor = row;
-            int col = -1, dir = 0;
-            if (x >= cx + MENU_ARMY_X && x < cx + MENU_ARMY_X + MENU_ARMY_W) { col = 0; dir = x < cx + MENU_ARMY_X + MENU_ARMY_W / 2 ? -1 : 1; }
-            else if (x >= cx + MENU_DIFF_X && x < cx + MENU_DIFF_X + MENU_DIFF_W && menuRowHasDiff(menu, row)) { col = 1; dir = x < cx + MENU_DIFF_X + MENU_DIFF_W / 2 ? -1 : 1; }
-            if (col >= 0) { menu.col = col; change(row, col, dir); }
-            fixFocus();
-        }
-        if (y >= 520 + oy && y < 560 + oy && x >= cx - 100 && x < cx + 100) { menu.cursor = MR_START; change(MR_START, 0, 1); }
-        if (y >= 572 + oy && y < 604 + oy && x >= cx - 50 && x < cx + 50) quitRequested = true;
-    }
+    return -1;
 }
-
+}
 void Game::gameEvent(const SDL_Event& e) {
     if (scienceOpen) { scienceEvent(e); return; }
     if (menuOpen) { pauseMenuEvent(e); return; }
+    if (!atlasOpen && e.type == SDL_MOUSEBUTTONDOWN && e.button.button == SDL_BUTTON_LEFT &&
+        mouseX >= SCREEN_W - 84 && mouseX < SCREEN_W - 8 && mouseY >= 4 && mouseY < 27) {
+        SDL_Event key{}; key.type = SDL_KEYDOWN; key.key.keysym.sym = SDLK_F3;
+        atlasEvent(key);
+        return;
+    }
+    if (atlasOpen || (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_F3 || e.key.keysym.sym == SDLK_F4))) {
+        atlasEvent(e);
+        return;
+    }
     Vec2 w = screenToWorld(mouseX, mouseY);
     bool overHud = mouseY >= VIEW_H;
     if (e.type == SDL_KEYDOWN) {
@@ -1278,6 +1262,21 @@ void Game::gameEvent(const SDL_Event& e) {
             return;
         }
         if (k == SDLK_SPACE || k == SDLK_PAUSE) { paused = !paused; return; }
+        if (k == SDLK_F5 || k == SDLK_F6) {
+            if (e.key.repeat) return;
+            int n = int(g_sim.ents.size()), origin = selection.size() == 1 ? selection.front().idx + 1 : 0;
+            for (int i = 0; i < n; ++i) {
+                Entity& candidate = g_sim.ents[(origin+i)%n];
+                if (k == SDLK_F5 ? !idleBuilder(candidate) : !(candidate.alive && candidate.owner == g_sim.humanPlayer &&
+                        candidate.isBuilding() && candidate.constructed && !candidate.queue.empty())) continue;
+                cancelModes();
+                selectSingle(&candidate, false);
+                jumpTo(candidate.pos);
+                return;
+            }
+            addMessage(k == SDLK_F5 ? "No idle builders" : "No active production queues", hudDim());
+            return;
+        }
         if (k == SDLK_F1) { showHelp = !showHelp; return; }
         if (k == SDLK_EQUALS || k == SDLK_PLUS || k == SDLK_KP_PLUS) { stepSpeed(1); return; }
         if (k == SDLK_MINUS || k == SDLK_KP_MINUS) { stepSpeed(-1); return; }
@@ -1331,11 +1330,8 @@ void Game::gameEvent(const SDL_Event& e) {
             // queue cancel (click on queue slots in the info panel)
             Entity* b = selectedBuilding();
             if (b && !b->queue.empty()) {
-                int qx = INFO_X + 330, qy = SCREEN_H - HUD_H + 70;
-                for (int i = 0; i < (int)b->queue.size() && i < 9; i++) {
-                    int sx = qx + i * 30;
-                    if (mouseX >= sx && mouseX < sx + 28 && mouseY >= qy && mouseY < qy + 28) { g_sim.cmdCancelTrain(g_sim.refOf(*b), i); g_audio.play(SND_CLICK, Vec2(), true); return; }
-                }
+                int i = queueAt(mouseX, mouseY, int(b->queue.size()));
+                if (i >= 0) { g_sim.cmdCancelTrain(g_sim.refOf(*b), i); g_audio.play(SND_CLICK, Vec2(), true); }
             }
             return;
         }
@@ -1419,80 +1415,9 @@ void Game::gameEvent(const SDL_Event& e) {
 void Game::render() {
     switch (state) {
     case GS_MENU: renderMenu(); break;
-    case GS_PLAYING: { static const bool noHud = getenv("ONEHOUR_SKIPLAYER") && (atoi(getenv("ONEHOUR_SKIPLAYER")) & 256); renderWorld(); if (!noHud) renderHud(); if (menuOpen) renderPauseMenu(); if (scienceOpen) renderScience(); break; }
+    case GS_PLAYING: { static const bool noHud = getenv("ONEHOUR_SKIPLAYER") && (atoi(getenv("ONEHOUR_SKIPLAYER")) & 256); renderWorld(); if (!noHud) renderHud(); if (atlasOpen) renderAtlas(); if (menuOpen) renderPauseMenu(); if (scienceOpen) renderScience(); break; }
     case GS_GAMEOVER: renderWorld(); renderHud(); renderGameOver(); break;
     }
-}
-
-void Game::renderMenu() {
-    Gfx& g = g_gfx;
-    g.beginFrame(rgb(18, 22, 28));
-    // backdrop: a slice of the baked map
-    {
-        const int mx = ISLE_X0 * TILE + 400, my = ISLE_X0 * TILE + 640;   // (a corner of the main island)
-        g.drawWorld(mx, my, std::min(SCREEN_W, WORLD_W - mx), std::min(SCREEN_H, WORLD_H - my), 0, 0);
-    }
-    g.fill(0, 0, SCREEN_W, SCREEN_H, rgb(10, 14, 20, 170));
-    Color accent = hudAccent(menu.playerFaction);
-    int cx = SCREEN_W / 2, oy = menuOffsetY();
-    g.fill(0, 110 + oy, SCREEN_W, 4, accent);
-    g.text(cx - g.textW("ONE HOUR", 6) / 2, 40 + oy, "ONE HOUR", rgb(240, 244, 248), 6);
-    g.text(cx - g.textW("Skirmish: Cyber Army vs Clanker Army", 2) / 2, 130 + oy, "Skirmish: Cyber Army vs Clanker Army", hudDim(), 2);
-    const char* fdesc = menu.playerFaction == F_CYBER
-        ? "Lasers, railguns, volt coils, EMP Strike, Orbital Scan, Airlift Drop, Ion Lancers, Aegis Titans and Specter Jets."
-        : "Diesel tanks, gatling guns, Shell Storm, Recon Flight, Paradrop, Grenadiers, Behemoths and Talon Jets.";
-    g.text(cx - g.textW(fdesc) / 2, 170 + oy, fdesc, hudText());
-    g.text(cx - g.textW("One map: Lakeside, 4 corner bases, contested supply piles in the middle") / 2, 190 + oy, "One map: Lakeside, 4 corner bases, contested supply piles in the middle", hudDim());
-
-    int rowY0 = 250 + oy;
-    // seat colours as they will appear in the match: you blue, an ally green, enemies red then yellow (then green when there is no ally)
-    auto seatColor = [&](int row) -> Color {
-        if (row == MR_YOU) return PLAYER_COLOR[0];
-        if (row == MR_ALLY) return PLAYER_COLOR[3];
-        int idx = 0; for (int i = 0; i < row - MR_E1; i++) if (menu.enemyFaction[i] != 3) idx++;
-        return PLAYER_COLOR[1 + idx];
-    };
-    static const char* FN[4] = { "Cyber Army", "Clanker Army", "Random", "-" };
-    static const char* AN[4] = { "Cyber Army", "Clanker Army", "Random", "None" };
-    static const char* EN[4] = { "Cyber Army", "Clanker Army", "Random", "Off" };
-    (void)FN;
-    // a bracketed control: dim when unfocused, accent arrows and a lit frame when focused
-    auto control = [&](int x0, int w, int y, const char* value, bool focused, bool rowCur, Color tint) {
-        if (focused) { g.fill(x0 - 2, y - 4, w + 4, MENU_ROW_H - 4, rgb(255, 255, 255, 26)); g.box(x0 - 2, y - 4, w + 4, MENU_ROW_H - 4, Color{accent.r, accent.g, accent.b, 200}); }
-        g.text(x0 + 6, y + 4, "<", focused ? accent : hudDim(), 2);
-        g.text(x0 + w / 2 - g.textW(value, 2) / 2, y + 4, value, focused ? rgb(255, 255, 255) : (rowCur ? hudText() : tint), 2);
-        g.text(x0 + w - 18, y + 4, ">", focused ? accent : hudDim(), 2);
-    };
-    g.text(cx + MENU_ARMY_X + MENU_ARMY_W / 2 - g.textW("ARMY") / 2, rowY0 - 17, "ARMY", hudDim());
-    g.text(cx + MENU_DIFF_X + MENU_DIFF_W / 2 - g.textW("DIFFICULTY") / 2, rowY0 - 17, "DIFFICULTY", hudDim());
-    char buf[32];
-    for (int i = 0; i < MR_START; i++) {
-        int y = rowY0 + i * MENU_ROW_H;
-        bool en = menuRowEnabled(menu, i), cur = menu.cursor == i;
-        if (cur) g.fill(cx - 260, y - 4, 520, MENU_ROW_H - 4, rgb(255, 255, 255, 14));
-        const char* label = i == MR_YOU ? "You" : (i == MR_ALLY ? "Ally" : (i == MR_TEAMS ? "Teams" : nullptr));
-        if (!label) { snprintf(buf, sizeof buf, "Enemy %d", i - MR_E1 + 1); label = buf; }
-        if (i != MR_TEAMS) { Color sc = seatColor(i); bool seated = i == MR_YOU || (i == MR_ALLY ? menu.hasAlly() : (en && menu.enemyFaction[i - MR_E1] != 3)); g.fillCircle(cx - 246.0f, (float)(y + 10), 5.0f, seated ? sc : rgb(70, 74, 82)); }
-        g.text(cx - 236, y + 4, label, en ? hudText() : hudDim(), 2);
-        if (!en) { g.text(cx + MENU_ARMY_X + MENU_ARMY_W / 2 - 6, y + 4, "-", hudDim(), 2); continue; }
-        if (i == MR_TEAMS) { control(cx + MENU_ARMY_X, MENU_ARMY_W, y, menu.enemiesAllied ? "Enemies allied" : "Free for all", cur, cur, hudText()); continue; }
-        const char* army = i == MR_YOU ? FACTION_NAME[menu.playerFaction] : (i == MR_ALLY ? AN[menu.allyFaction] : EN[menu.enemyFaction[i - MR_E1]]);
-        control(cx + MENU_ARMY_X, MENU_ARMY_W, y, army, cur && menu.col == 0, cur, hudText());
-        if (i == MR_YOU) { g.text(cx + MENU_DIFF_X + MENU_DIFF_W / 2 - g.textW("(you)", 2) / 2, y + 4, "(you)", hudDim(), 2); continue; }
-        if (menuRowHasDiff(menu, i)) control(cx + MENU_DIFF_X, MENU_DIFF_W, y, DIFF_NAME[i == MR_ALLY ? menu.allyDiff : menu.enemyDiff[i - MR_E1]], cur && menu.col == 1, cur, hudText());
-        else g.text(cx + MENU_DIFF_X + MENU_DIFF_W / 2 - 6, y + 4, "-", hudDim(), 2);
-    }
-    {
-        const char* note = menu.hasAlly() ? "Your ally fights on your side, shares its vision with you, and plays at the difficulty set for it. Four armies at most." : "Add an ally to fight beside you. Each army has its own difficulty.";
-        g.text(cx - g.textW(note) / 2, rowY0 + MR_START * MENU_ROW_H - 2, note, hudDim());
-    }
-    // start / quit
-    bool cur = menu.cursor == MR_START;
-    g.bevelPanel(cx - 100, 520 + oy, 200, 40, cur ? shade(accent, 0.55f) : rgb(50, 58, 70));
-    g.text(cx - g.textW("START", 3) / 2, 528 + oy, "START", rgb(255, 255, 255), 3);
-    g.bevelPanel(cx - 50, 572 + oy, 100, 32, rgb(50, 58, 70));
-    g.text(cx - g.textW("Quit", 2) / 2, 580 + oy, "Quit", hudText(), 2);
-    g.text(cx - g.textW("Up/Down row   Left/Right change   Tab army / difficulty   Enter start   Esc quit") / 2, 616 + oy, "Up/Down row   Left/Right change   Tab army / difficulty   Enter start   Esc quit", hudDim());
 }
 
 void Game::drawShroud() {
@@ -2986,7 +2911,8 @@ void Game::renderWorld() {
 
 void Game::drawMinimap(int x, int y, int size) {
     Gfx& g = g_gfx;
-    g.drawRect(g.minimapTerrain, x, y, size, size);
+    const bool large = size > MINIMAP_SIZE;
+    g.drawRect(g.chart(g_map.layout).terrain, x, y, size, size);
     float sc = size / (float)MAP_W;
     const std::vector<u8>& ex = g_sim.players[g_sim.humanPlayer].explored;
     // the fog over it: a small texture of 2x2-tile cells (never seen: dark; remembered: dimmed; in sight: clear), refreshed with the sight
@@ -2994,13 +2920,13 @@ void Game::drawMinimap(int x, int y, int size) {
     if (!rev) {
         const int FW = MAP_W / 2, FH = MAP_H / 2;
         static u32 lastGen = ~0u; static float nextAt = 0;
-        if (!g.miniFog) { g.miniFog = SDL_CreateTexture(g.ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, FW, FH); if (g.miniFog) SDL_SetTextureBlendMode(g.miniFog, SDL_BLENDMODE_BLEND); lastGen = ~0u; }
+        if (!g.miniFog) { g.miniFog = SDL_CreateTexture(g.ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, FW, FH); if (g.miniFog) SDL_SetTextureBlendMode(g.miniFog, SDL_BLENDMODE_BLEND); lastGen = ~0u; nextAt = 0; }
         if (g.miniFog && lastGen != g_sim.sightGen && wallTime >= nextAt) {
             static std::vector<u32> px; px.resize((size_t)FW * FH);
             for (int cy = 0; cy < FH; cy++) for (int cx = 0; cx < FW; cx++) {
                 int k = cy * 2 * MAP_W + cx * 2, seen = 0, known = 0;
                 for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) { int q = k + j * MAP_W + i; known |= ex[q]; seen |= g_sim.inSight.empty() ? 0 : g_sim.inSight[q]; }
-                px[(size_t)cy * FW + cx] = seen ? 0u : (known ? (110u << 24 | 30u << 16 | 20u << 8 | 12u) : (255u << 24 | 12u << 16 | 8u << 8 | 5u));
+                px[(size_t)cy * FW + cx] = seen ? 0u : (known ? (110u << 24 | 30u << 16 | 20u << 8 | 12u) : (154u << 24 | 43u << 16 | 30u << 8 | 11u));
             }
             SDL_UpdateTexture(g.miniFog, nullptr, px.data(), FW * 4);
             lastGen = g_sim.sightGen; nextAt = wallTime + 0.25f;
@@ -3010,7 +2936,13 @@ void Game::drawMinimap(int x, int y, int size) {
     for (auto& e : g_sim.ents) {
         if (!e.alive) continue;
         int tx = clampi(tileOf(e.pos.x), 0, MAP_W - 1), ty = clampi(tileOf(e.pos.y), 0, MAP_H - 1);
-        if (e.kind == EK_RESOURCE) { if (rev || ex[ty * MAP_W + tx]) g.fill((int)(x + tx * sc), (int)(y + ty * sc), 2, 2, rgb(230, 200, 90)); continue; }
+        if (e.kind == EK_RESOURCE) {
+            if (rev || ex[ty * MAP_W + tx]) {
+                int r = large ? 3 : 1;
+                g.fill(x + int(tx * sc) - r, y + int(ty * sc) - r, 2*r, 2*r, rgb(255, 219, 86));
+            }
+            continue;
+        }
         if (!g_sim.shownToHuman(e)) continue;
         if (e.carrier.valid() || !g_sim.visibleTo(e, g_sim.humanPlayer)) continue;
         Color c = e.owner < 0 ? rgb(198, 190, 170) : playerColor(e.owner);
@@ -3021,9 +2953,17 @@ void Game::drawMinimap(int x, int y, int size) {
             g.fill(mx - 3, my - 3, 6, 6, (int)(wallTime * 4.0f) & 1 ? rgb(255, 255, 255) : c);
             continue;
         }
-        g.fill((int)(x + e.pos.x / WORLD_W * size) - s / 2, (int)(y + e.pos.y / WORLD_H * size) - s / 2, s, s, c);
+        if (large && e.owner >= 0) s = std::max(s, e.isBuilding() ? 6 : 4);
+        int bx = x + int(e.pos.x / WORLD_W * size) - s/2, by = y + int(e.pos.y / WORLD_H * size) - s/2;
+        if (large) g.fill(bx-1, by-1, s+2, s+2, rgb(19, 29, 39));
+        g.fill(bx, by, s, s, c);
     }
     drawSonarMinimap(x, y, size);
+    if (hasBookmark) {
+        int bx = x + int(bookmark.x / WORLD_W * size), by = y + int(bookmark.y / WORLD_H * size);
+        g.circle(bx, by, large ? 9 : 4, rgb(255, 217, 83), 4);
+        g.fill(bx-1, by-1, 3, 3, rgb(255, 238, 155));
+    }
     for (auto& D : g_sim.districts) {   // the towns round the lake: a frame in the colour of whoever holds them
         int tx = clampi(tileOf(D.center.x), 0, MAP_W - 1), ty = clampi(tileOf(D.center.y), 0, MAP_H - 1);
         if (!rev && !ex[ty * MAP_W + tx]) continue;
@@ -3079,70 +3019,36 @@ void Game::renderHud() {
     if (pl.nuclearWar) {
         const float pulse = 0.5f + 0.5f * std::sin(wallTime * 3.0f);
         Color edge = rgb(180, 12, 30, (int)(24 + 28 * pulse));
-        g.fill(0, 20, SCREEN_W, 5, edge); g.fill(0, 20, 5, VIEW_H - 20, edge);
+        g.fill(0, 32, SCREEN_W, 5, edge); g.fill(0, 32, 5, VIEW_H - 32, edge);
         g.fill(SCREEN_W - 5, 20, 5, VIEW_H - 20, edge); g.fill(0, VIEW_H - 5, SCREEN_W, 5, edge);
         const char* title = "NUCLEAR WARFARE ENGAGED"; int w = g.textW(title) + 24;
-        g.fill(SCREEN_W / 2 - w / 2, 23, w, 19, rgb(55, 4, 12, 220));
-        g.box(SCREEN_W / 2 - w / 2, 23, w, 19, rgb(220, 45, 55, (int)(150 + 90 * pulse)));
-        g.text(SCREEN_W / 2 - g.textW(title) / 2, 29, title, rgb(255, 216, 210));
+        g.fill(SCREEN_W / 2 - w / 2, 37, w, 19, rgb(55, 4, 12, 220));
+        g.box(SCREEN_W / 2 - w / 2, 37, w, 19, rgb(220, 45, 55, (int)(150 + 90 * pulse)));
+        g.text(SCREEN_W / 2 - g.textW(title) / 2, 43, title, rgb(255, 216, 210));
     }
-    // ---- top bar
-    g.fill(0, 0, SCREEN_W, 20, rgb(8, 10, 14, 190));
     char buf[128];
-    snprintf(buf, sizeof buf, "$%d", pl.money); g.text(8, 6, buf, rgb(240, 220, 130), 1);
-    // power meter
-    int px = 110;
-    g.text(px, 6, "POWER", hudDim());
-    int made = pl.powerMade, used = pl.powerUsed;
-    int barW = 100; int mx = std::max(1, std::max(made, used));
-    g.fill(px + 44, 7, barW, 7, rgb(30, 34, 40));
-    g.fill(px + 44, 7, (int)(barW * std::min(1.0f, made / (float)mx)), 7, pl.lowPower() ? rgb(230, 70, 60) : rgb(80, 220, 90));
-    g.fill(px + 44 + (int)(barW * std::min(1.0f, used / (float)mx)) - 1, 5, 2, 11, rgb(255, 255, 255));
-    snprintf(buf, sizeof buf, "%d/%d", used, made); g.text(px + 150, 6, buf, pl.lowPower() ? rgb(255, 140, 120) : hudText());
-    {   // ORDER: how firmly the army holds its own people (low order means riots: see Sim::updateRiots)
-        float ctl = g_sim.control[g_sim.humanPlayer];
-        int ox = px + 196;
-        Color oc = ctl > 0.66f ? rgb(110, 220, 120) : (ctl > 0.4f ? rgb(240, 200, 70) : rgb(240, 90, 70));
-        g.text(ox, 6, "ORDER", hudDim());
-        g.fill(ox + 34, 7, 44, 7, rgb(30, 34, 40));
-        g.fill(ox + 34, 7, (int)(44 * clampf(ctl, 0, 1)), 7, oc);
-        if (g_sim.time >= RIOT_GRACE && g_sim.unrest[g_sim.humanPlayer] > 0.75f && ((int)(wallTime * 3) & 1)) g.box(ox + 33, 6, 46, 9, rgb(255, 120, 90));   // a crowd is about to rise
-    }
-    int secs = (int)g_sim.time;
-    snprintf(buf, sizeof buf, "%02d:%02d", secs / 60, secs % 60); g.text(SCREEN_W / 2 - 15, 6, buf, hudText());
-    { const char* wl = weatherLabel(); g.text(SCREEN_W / 2 - 26 - g.textW(wl), 6, wl, hudDim()); }   // the hour and the weather
-    snprintf(buf, sizeof buf, "%s%s  speed x%.2g%s", FACTION_NAME[pl.faction], g_audio.isMuted() ? "  [muted]" : "", speed, paused ? "  PAUSED" : "");
-    g.text(SCREEN_W - 8 - g.textW(buf), 6, buf, hudDim());
-    // alive players
-    int ax = SCREEN_W / 2 + 40;
-    for (int p = 0; p < g_sim.numPlayers; p++) {
-        const Sprite& fl = g.flag[slotOf(p)];
-        int fx = ax + p * 22;
-        if (g_sim.players[p].alive) { g.draw(fl, (float)fx, 4.0f, 0, 0.75f); g.fill(fx - 1, 3, 1, 14, rgb(200, 204, 212)); }
-        else { g.draw(fl, (float)fx, 4.0f, 0, 0.75f, rgb(70, 70, 70), 160); g.fill(fx - 1, 3, 1, 14, rgb(90, 90, 96)); g.line((float)fx, 5, (float)fx + 17, 15, rgb(20, 20, 20)); }
-    }
-    if (g_sim.revealed(g_sim.humanPlayer)) {
-        snprintf(buf, sizeof buf, "%s %ds", SCANS[pl.faction].name, (int)std::ceil(pl.revealUntil - g_sim.time));
-        g.text(ax + g_sim.numPlayers * 22 + 12, 6, buf, accent);
-    }
+    renderStatus();
     // messages
     for (size_t i = 0; i < messages.size(); i++) {
         float age = wallTime - messages[i].time;
         if (age > 9) continue;
         Color c = messages[i].color; c.a = (u8)(255 * clampf(1.5f - age / 6.0f, 0, 1));
-        g.text(8, 26 + (int)i * 11, messages[i].text.c_str(), c);
+        int my = 38 + (int)i * 14;
+        g.fill(6, my - 3, g.textW(messages[i].text.c_str()) + 10, 14, rgb(14, 29, 46, int(c.a * 0.72f)));
+        g.text(11, my, messages[i].text.c_str(), c);
     }
     if (paused && !menuOpen && !scienceOpen) g.text(SCREEN_W / 2 - g.textW("PAUSED", 3) / 2, VIEW_H / 2 - 12, "PAUSED", rgb(255, 255, 255), 3);
 
     // ---- command bar
     g.fill(0, hy, SCREEN_W, HUD_H, base);
-    g.fill(0, hy, SCREEN_W, 2, accent);
-    g.fill(0, hy + 2, SCREEN_W, 1, shade(base, 1.5f));
+    g.fill(0, hy, SCREEN_W, 1, shade(base, 1.9f));
     // minimap frame
     g.bevelPanel(MINIMAP_X - 3, MINIMAP_Y - 3, MINIMAP_SIZE + 6, MINIMAP_SIZE + 6, shade(base, 0.7f), false);
     drawMinimap(MINIMAP_X, MINIMAP_Y, MINIMAP_SIZE);
-    // info panel
-    g.bevelPanel(INFO_X, hy + 6, INFO_W, HUD_H - 12, shade(base, 0.8f), false);
+    // Bound longer descriptions to the space left by the command grid.
+    SDL_Rect infoClip = {INFO_X, hy, INFO_W, HUD_H};
+    if (!selection.empty()) SDL_RenderSetClipRect(g.ren, &infoClip);
+    g.fill(INFO_X, hy + 6, INFO_W, HUD_H - 12, shade(base, 0.8f));
     if (selection.size() == 1) {
         Entity* e = g_sim.get(selection[0]);
         if (e) {
@@ -3157,7 +3063,7 @@ void Game::renderHud() {
                 if (g.buildingTeam[e->type].tex) drawFitted(g, g.buildingTeam[e->type], INFO_X + 42, hy + 48, 60, &g.building[e->type], playerColor(e->owner));
             }
             const char* name = e->isUnit() ? e->ut().name : e->bt().name;
-            g.text(INFO_X + 86, hy + 16, name, rgb(255, 255, 255), 2);
+            g.text(INFO_X + 86, hy + 16, name, rgb(255, 255, 255), g.textW(name, 2) < INFO_W - (e->queue.empty() ? 96 : 198) ? 2 : 1);
             if (e->isBuilding() && !e->constructed) { snprintf(buf, sizeof buf, e->district >= 0 ? "RAZED: its people are rebuilding it %d%%" : "Under construction %d%%", (int)(e->progress * 100)); g.text(INFO_X + 86, hy + 36, buf, rgb(240, 220, 130)); }
             else { snprintf(buf, sizeof buf, "HP %d / %d", (int)std::ceil(e->hp), (int)e->maxHp); g.text(INFO_X + 86, hy + 36, buf, hudText()); }
             hpBar(g, INFO_X + 86, hy + 48, 150, e->isBuilding() && !e->constructed ? e->progress : e->hp / e->maxHp, true);
@@ -3336,20 +3242,23 @@ void Game::renderHud() {
                     if (g_sim.revealed(g_sim.humanPlayer)) { snprintf(buf, sizeof buf, "%s: %ds left", SCANS[pl.faction].name, (int)std::ceil(pl.revealUntil - g_sim.time)); g.text(INFO_X + 86, hy + 98, buf, accent); }
                 }
                 if (!e->queue.empty()) {
-                    int hoverQueue = -1;
-                    int qx = INFO_X + 330, qy = hy + 70;
-                    for (int i = 0; i < (int)e->queue.size() && i < 9; i++) {
-                        g.bevelPanel(qx + i * 30, qy, 28, 28, shade(base, 0.55f), false);
-                        g.draw(g.unitBody[e->queue[i]][slotOf(e->owner)], qx + i * 30 + 14, qy + 14, 0, 0.8f);
-                        if (i == 0) hpBar(g, qx, qy + 30, 28, e->queueProgress);
-                        if (mouseX >= qx + i * 30 && mouseX < qx + i * 30 + 28 && mouseY >= qy && mouseY < qy + 28) hoverQueue = i;
+                    int count = int(e->queue.size()), hoverQueue = queueAt(mouseX, mouseY, count);
+                    const int qx = queueSlot(0).x;
+                    g.fill(qx-6, hy+9, 103, 115, shade(base, 0.76f));
+                    snprintf(buf, sizeof buf, "QUEUE  %d / 9", count);
+                    g.text(qx, hy+13, buf, accent, 1, false);
+                    for (int i = 0; i < 9; ++i) {
+                        auto r = Game::queueSlot(i);
+                        g.fill(r.x, r.y, r.w, r.h, i < count ? shade(base, 1.28f) : shade(base, 0.60f));
+                        if (i >= count) continue;
+                        drawFitted(g, g.unitBody[e->queue[i]][slotOf(e->owner)], r.x+14, r.y+13, 25);
+                        if (i == 0) g.fill(r.x, r.y+24, int(28 * e->queueProgress), 3, accent);
+                        if (hoverQueue == i) g.box(r.x, r.y, r.w, r.h, rgb(255, 208, 84));
                     }
-                    if (hoverQueue >= 0) {
-                        snprintf(buf, sizeof buf, "Cancel for $%d", g_sim.trainCost(*e, e->queue[hoverQueue]));
-                        g.text(qx, hy + 58, buf, hudDim());
-                    } else g.text(qx, hy + 58, "Queue (click to cancel)", hudDim());
-                    snprintf(buf, sizeof buf, "%s %d%%", UNITS[e->queue[0]].name, (int)(e->queueProgress * 100)); g.text(INFO_X + 330, hy + 104, buf, hudText());
-                } else if (e->constructed && (bt.role == BR_BARRACKS || bt.role == BR_FACTORY || bt.role == BR_AIRFIELD || bt.role == BR_SUPPLY || bt.role == BR_NAVAL)) g.text(INFO_X + 330, hy + 58, "Production idle", hudDim());
+                    if (hoverQueue >= 0) snprintf(buf, sizeof buf, "Cancel %s  +$%d", UNITS[e->queue[hoverQueue]].name, g_sim.trainCost(*e, e->queue[hoverQueue]));
+                    else snprintf(buf, sizeof buf, "%s  %d%%", UNITS[e->queue[0]].name, int(e->queueProgress*100));
+                    g.text(INFO_X+10, hy+111, buf, hudText());
+                }
                 if (pl.lowPower() && bt.power < 0 && bt.role != BR_ANTINUKE) g.text(INFO_X + 86, hy + (bt.role == BR_TECH || bt.role == BR_NUKE || bt.role == BR_UNUKE || bt.role == BR_INCOME || bt.role == BR_NAVAL ? 110 : 98), "LOW POWER: reduced output", rgb(255, 140, 120));
                 if (bt.role == BR_INCOME && e->constructed) {
                     bool half = pl.lowPower() && bt.power < 0;
@@ -3401,14 +3310,25 @@ void Game::renderHud() {
             i++;
         }
     } else {
-        g.text(INFO_X + 10, hy + 14, "No selection", hudDim(), 2);
-        g.text(INFO_X + 10, hy + 40, "Left-click / drag: select    Right-click: move, attack, gather, repair   F / Ctrl+right-click: force fire on own / allies", hudDim());
-        g.text(INFO_X + 10, hy + 52, "A: attack-move   S: stop   Tab: select army on screen   Ctrl+#: group", hudDim());
-        g.text(INFO_X + 10, hy + 64, "Arrows/edge/middle-drag/wheel: scroll   Home: base   Space: pause   +/-: speed", hudDim());
-        g.text(INFO_X + 10, hy + 76, "Select a Dozer to build structures; select a structure to train units", hudDim());
-        g.text(INFO_X + 10, hy + 88, "Shift+drag while placing: a whole line   Del: sell   F2: mute   F1: help", hudDim());
-        g.text(INFO_X + 10, hy + 100, "Win by destroying every enemy unit and structure.", hudDim());
+        int idle = 0, busy = 0, units = 0;
+        for (const auto& obj : g_sim.ents) if (obj.alive && obj.owner == g_sim.humanPlayer) {
+            idle += idleBuilder(obj);
+            busy += obj.isBuilding() && !obj.queue.empty();
+            units += obj.isUnit();
+        }
+        g.text(INFO_X+14, hy+18, "Army overview", hudText(), 2, false);
+        snprintf(buf, sizeof buf, "%d %s   $%d gathered   $%d passive", units, units == 1 ? "unit" : "units", pl.harvested, pl.mined);
+        g.text(INFO_X+14, hy+46, buf, hudDim(), 1, false);
+        snprintf(buf, sizeof buf, "F5   Idle builders      %d", idle);
+        g.text(INFO_X+14, hy+76, buf, idle ? accent : hudDim(), 1, false);
+        snprintf(buf, sizeof buf, "F6   Active queues      %d", busy);
+        g.text(INFO_X+14, hy+99, buf, busy ? accent : hudDim(), 1, false);
+        g.text(GRID_X+8, hy+18, "Orders", hudText(), 2, false);
+        g.text(GRID_X+8, hy+46, "Click or drag to select. Right-click to give an order.", hudText(), 1, false);
+        g.text(GRID_X+8, hy+68, "Tab  Army in view     Home  Base     Space  Pause", hudDim(), 1, false);
+        g.text(GRID_X+8, hy+99, "F1  Controls    F3  Field map    F4  Bookmark", accent, 1, false);
     }
+    if (!selection.empty()) SDL_RenderSetClipRect(g.ren, nullptr);
     // command grid
     buildButtons();
     const Entity* production = selectedBuilding();
@@ -3418,7 +3338,8 @@ void Game::renderHud() {
         bool hover = mouseX >= b.x && mouseX < b.x + b.w && mouseY >= b.y && mouseY < b.y + b.h;
         if (hover) hoverButton = (int)i;
         Color bc = b.enabled ? (hover ? shade(base, 1.5f) : shade(base, 1.15f)) : shade(base, 0.7f);
-        g.bevelPanel(b.x, b.y, b.w, b.h, bc, true);
+        g.fill(b.x, b.y, b.w, b.h, bc);
+        if (hover) g.box(b.x, b.y, b.w, b.h, b.enabled ? accent : hudDim());
         // the icon square at the left (a thumbnail for structure and unit buttons); the text starts to its right
         const int is = b.h - 4, tx = b.x + is + 5, bx = tx + 31;
         const float icx = b.x + 2 + is * 0.5f, icy = b.y + 2 + is * 0.5f;
@@ -3493,6 +3414,7 @@ void Game::renderHud() {
             "Click a turret or battery  shows the area it covers (hover any defense to see its reach)",
             "Ctrl + 0-9 / 0-9           assign / recall control group (Alt+#: jump to it)",
             "Arrows, screen edge, middle-drag, wheel: scroll     Home: your base",
+            "F3  Field map     Right-click or B to bookmark     F4  Jump there     F5  Idle builder     F6  Active queue",
             "Dozer selected             build menu; click the ground to place, Shift+drag for a whole line",
             "Structure selected         train units; right-click ground for rally; Del sells",
             "F + click / Ctrl+right-click  force fire on your own or an ally's unit or structure (they never shoot back)",
@@ -3521,10 +3443,15 @@ void Game::renderHud() {
         int lineH = std::min(16, (VIEW_H - 72) / std::max(1, (int)wrapped.size()));
         int helpH = 52 + (int)wrapped.size() * lineH;
         int hx = (SCREEN_W - helpW) / 2, hy0 = std::max(12, (VIEW_H - helpH) / 2);
-        g.fill(hx, hy0, helpW, helpH, rgb(8, 10, 14, 235));
+        g.fill(hx, hy0, helpW, helpH, rgb(18, 35, 54, 248));
         g.box(hx, hy0, helpW, helpH, accent);
-        g.text(hx + 16, hy0 + 12, "ONE HOUR - controls", rgb(255, 255, 255), 2);
-        for (size_t i = 0; i < wrapped.size(); i++) g.text(hx + 16, hy0 + 40 + (int)i * lineH, wrapped[i].c_str(), hudText());
+        g.text(hx + 16, hy0 + 12, "Controls", rgb(255, 208, 84), 2, false);
+        g.text(hx + helpW - 92, hy0 + 16, "F1   Close", hudText(), 1, false);
+        for (size_t i = 0; i < wrapped.size(); i++) {
+            int y = hy0 + 40 + (int)i * lineH;
+            if (!(i & 1)) g.fill(hx + 8, y - 3, helpW - 16, lineH, rgb(255, 255, 255, 10));
+            g.text(hx + 16, y, wrapped[i].c_str(), hudText(), 1, false);
+        }
     }
 }
 
@@ -3820,7 +3747,7 @@ void Game::pauseMenuActivate(int row) {
 void Game::pauseMenuEvent(const SDL_Event& e) {
     std::vector<PmItem> rows = pmRows();
     const int N = (int)rows.size();
-    int x0 = SCREEN_W / 2 - PM_W / 2, y0 = pmY0(N);
+    int x0 = SCREEN_W / 2 - PM_W / 2 + 172, y0 = pmY0(N);
     if (menuCursor >= N) menuCursor = 0;
     if (e.type == SDL_KEYDOWN) {
         SDL_Keycode k = e.key.keysym.sym;
@@ -3863,19 +3790,29 @@ void Game::renderPauseMenu() {
     std::vector<PmItem> rows = pmRows();
     const int N = (int)rows.size();
     g.fill(0, 0, SCREEN_W, SCREEN_H, rgb(6, 8, 12, 165));
-    int x0 = SCREEN_W / 2 - PM_W / 2, y0 = pmY0(N);
-    g.bevelPanel(x0 - 16, y0 - 62, PM_W + 32, N * PM_RH + 112, shade(base, 0.7f), true);
-    g.fill(x0 - 16, y0 - 62, PM_W + 32, 3, accent);
-    g.text(SCREEN_W / 2 - g.textW("GAME PAUSED", 3) / 2, y0 - 46, "GAME PAUSED", rgb(255, 255, 255), 3);
+    int x0 = SCREEN_W / 2 - PM_W / 2 + 172, y0 = pmY0(N);
+    const int chartX = x0-342;
+    g.fill(chartX-22, y0-68, PM_W+386, N*PM_RH+106, rgb(18,35,54));
+    g.text(chartX, y0-42, "Paused", rgb(255,208,84), 3, false);
+    g.text(x0, y0-36, "Match settings", hudText(), 2, false);
     int secs = (int)g_sim.time; char buf[160];
-    snprintf(buf, sizeof buf, "%s   %02d:%02d   $%d", FACTION_NAME[pl.faction], secs / 60, secs % 60, pl.money);
-    g.text(SCREEN_W / 2 - g.textW(buf) / 2, y0 - 16, buf, hudDim());
+    snprintf(buf, sizeof buf, "%02d:%02d", secs/60, secs%60);
+    g.text(chartX+316-g.textW(buf,2), y0-35, buf, hudText(), 2, false);
+    drawMinimap(chartX, y0, 316);
+    g.box(chartX-1, y0-1, 318, 318, rgb(68,93,113));
+    snprintf(buf, sizeof buf, "%s   $%d", FACTION_NAME[pl.faction], pl.money);
+    g.text(chartX, y0+330, buf, hudText(), N>=11?2:1, false);
+    if (N>=11) {
+        snprintf(buf, sizeof buf, "%d %s built    $%d gathered", pl.unitsBuilt, pl.unitsBuilt == 1 ? "unit" : "units", pl.harvested);
+        g.text(chartX, y0+358, buf, hudDim(), 1, false);
+    }
     for (int i = 0; i < N; i++) {
         int y = y0 + i * PM_RH;
         PmRow kind = rows[i].kind;
         bool cur = i == menuCursor, conf = menuConfirm == i;
         Color rowc = conf ? (kind == PMR_ARMY ? rgb(150, 100, 30) : rgb(150, 50, 40)) : (cur ? shade(base, 1.6f) : shade(base, 1.05f));
-        g.bevelPanel(x0, y, PM_W, PM_RH - 4, rowc, true);
+        g.fill(x0, y, PM_W, PM_RH - 4, rowc);
+        if (cur) g.box(x0, y, PM_W, PM_RH-4, accent);
         std::string lab = PM_LABEL[kind];
         if (kind == PMR_ARMY) {   // an army: its colour flag, name and commander; its difficulty with a [+] while it can still go up
             int p = rows[i].player, d = g_sim.players[p].difficulty;
@@ -3913,30 +3850,15 @@ void Game::renderPauseMenu() {
             g.text(x0 + 110, y + 9, buf, accent);
         }
     }
-    const char* help = "Up/Down choose   Left/Right change   Enter select   Esc resume   (army difficulty only goes up)";
-    g.text(SCREEN_W / 2 - g.textW(help) / 2, y0 + N * PM_RH + 6, help, hudDim());
+    g.text(x0, y0 + N * PM_RH + 10, "Arrows  Choose / change     Enter  Select     Esc  Back", hudDim(), 1, false);
 }
 
-void Game::renderGameOver() {
-    Gfx& g = g_gfx;
-    bool won = g_sim.winnerTeam == g_sim.players[0].team;
-    g.fill(0, 0, SCREEN_W, SCREEN_H, rgb(0, 0, 0, 150));
-    const char* t = won ? "VICTORY" : "DEFEAT";
-    g.text(SCREEN_W / 2 - g.textW(t, 6) / 2, SCREEN_H / 2 - 170, t, won ? rgb(140, 255, 150) : rgb(255, 110, 100), 6);
-    Player& pl = g_sim.players[0];
-    char buf[128];
-    int secs = (int)g_sim.time;
-    snprintf(buf, sizeof buf, "Time %02d:%02d   Units built %d   Units lost %d   Kills %d   Structures destroyed %d   Supplies gathered $%d",
-             secs / 60, secs % 60, pl.unitsBuilt, pl.unitsLost, pl.unitsKilled, pl.structuresKilled, pl.harvested);
-    g.text(SCREEN_W / 2 - g.textW(buf) / 2, SCREEN_H / 2 - 90, buf, hudText());
-    g.text(SCREEN_W / 2 - g.textW("Press Enter to return to the menu", 2) / 2, SCREEN_H / 2 - 50, "Press Enter to return to the menu", hudDim(), 2);
-}
-
-void Game::screenshot(const char* path) {
+bool Game::screenshot(const char* path) {
     Gfx& g = g_gfx;
     SDL_Surface* s = SDL_CreateRGBSurfaceWithFormat(0, SCREEN_W, SCREEN_H, 32, SDL_PIXELFORMAT_ARGB8888);
-    if (!s) return;
+    if (!s) return false;
     SDL_Rect r = { 0, 0, SCREEN_W, SCREEN_H };
-    if (SDL_RenderReadPixels(g.ren, &r, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch) == 0) SDL_SaveBMP(s, path);
+    bool ok = SDL_RenderReadPixels(g.ren, &r, SDL_PIXELFORMAT_ARGB8888, s->pixels, s->pitch) == 0 && SDL_SaveBMP(s, path) == 0;
     SDL_FreeSurface(s);
+    return ok;
 }

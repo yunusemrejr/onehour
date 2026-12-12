@@ -13,13 +13,18 @@
 #include <SDL2/SDL.h>
 #include <chrono>
 #include <thread>
-static const int INFO_X_TEST = 134;
+bool mapLayoutsTest();
 
 static void usage() {
     printf("One Hour - compact Zero Hour style skirmish RTS\n"
            "  --scale N        UI scale factor (default: automatic); the window is resizable, F11 toggles fullscreen\n"
            "  --size WxH       initial window size in pixels (default: most of the desktop)\n"
            "  --software       use the software renderer\n"
+           "  --map NAME       lakeside, crossroads or timberline (setup, --shot, --selftest)\n"
+           "  --home CORNER    nw, ne, sw, se or random\n"
+           "  --inputtest      run the UI suite with sampled rendering during long waits\n"
+           "  --maptest        check all layouts and starting positions\n"
+           "  --gallery DIR    render the setup, game and overlay states to BMPs\n"
            "  --selftest [T]   run an AI-only game headless for T seconds of sim time and report\n"
            "  --shot FILE      render a frame to FILE (BMP) after --ticks and exit (headless)\n"
            "  --ticks N        sim ticks to run before --shot (default 0 = main menu)\n"
@@ -38,6 +43,7 @@ static void usage() {
 
 static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
     Faction fac[4] = { F_CYBER, F_CLANKER, F_CLANKER, F_CYBER };
+    fac[0] = g_game.menu.playerFaction;
     if (swap) { fac[0] = F_CLANKER; fac[1] = F_CYBER; }
     if (getenv("ONEHOUR_MIRROR")) { Faction m = (Faction)atoi(getenv("ONEHOUR_MIRROR")); fac[0] = fac[1] = m; }
     bool ai[4] = { true, true, true, true };
@@ -45,7 +51,7 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
     int team[4] = { 0, 1, 2, 3 };
     if (const char* tm = getenv("ONEHOUR_TEAMS")) sscanf(tm, "%d,%d,%d,%d", &team[0], &team[1], &team[2], &team[3]);   // e.g. 0,0,1,1 for two against two
     if (const char* dm = getenv("ONEHOUR_DIFFS")) sscanf(dm, "%d,%d,%d,%d", &diff[0], &diff[1], &diff[2], &diff[3]);
-    g_sim.init(players, fac, ai, diff, team, seed);
+    g_sim.init(players, fac, ai, diff, team, seed, g_game.menu.layout, g_game.menu.home);
     g_ai.init(seed);
     int ticks = seconds * SIM_HZ;
     auto t0 = std::chrono::steady_clock::now();
@@ -250,10 +256,21 @@ static int varietyTest(int n, u64 seed, int difficulty) {
     return 0;
 }
 
+// Never replace an existing, unreadable (or newer) brain with a fresh one.
+static bool loadOrStart(const std::string& path) {
+    if (path.empty()) return false;
+    std::error_code ec;
+    bool exists = std::filesystem::exists(path, ec);
+    if (!ec && (!exists || g_brain.load(path.c_str()))) return true;
+    fprintf(stderr, "Cannot read the saved brain. Leaving it unchanged.\n");
+    return false;
+}
+
 // Self-play training: every AI shares and updates the brain; the result is saved for later games.
 static int trainBrain(int games, u64 seed) {
     std::string path = Brain::defaultPath();
-    if (!getenv("ONEHOUR_FRESH") && !path.empty() && g_brain.load(path.c_str())) printf("continuing from %s (%d games, %d waves)\n", path.c_str(), g_brain.games, g_brain.waveSamples);
+    if (path.empty()) { fprintf(stderr, "No brain path available.\n"); return 1; }
+    if (!getenv("ONEHOUR_FRESH") && !loadOrStart(path)) return 1;
     g_brain.learning = true;
     Rng r(seed);
     for (int i = 0; i < games; i++) {
@@ -273,7 +290,7 @@ static int trainBrain(int games, u64 seed) {
             for (int d = 0; d < DOCTRINES; d++) printf(" %s %.2f (%d)", DOCTRINE_NAME[d], g_brain.docQ[d], g_brain.docN[d]);
             for (int c = 0; c < DOC_CTX; c++) { printf("\n   vs %s %s:", c >= 2 ? "human" : "computer", c & 1 ? "Clanker" : "Cyber"); for (int d = 0; d < DOCTRINES; d++) printf(" %s %.2f (%d)", DOCTRINE_NAME[d], g_brain.ctxQ[c][d], g_brain.ctxN[c][d]); }
             printf("\n");
-            if (!path.empty()) g_brain.save(path.c_str());
+            if (!g_brain.save(path.c_str())) { fprintf(stderr, "Could not save the learned brain.\n"); return 1; }
         }
     }
     if (!path.empty()) printf("brain saved to %s\n", path.c_str());
@@ -1950,7 +1967,7 @@ static bool brainTest() {
 }
 
 // Feeds synthetic SDL events through the real input handling (headless) and checks the outcomes.
-static bool uiTest() {
+static bool uiTest(bool sampleFrames) {
     auto key = [](SDL_Keycode k, u16 mod = 0) { SDL_Event e; SDL_zero(e); e.type = SDL_KEYDOWN; e.key.keysym.sym = k; e.key.keysym.mod = mod; g_game.handleEvent(e); };
     auto motion = [](int x, int y) { SDL_Event e; SDL_zero(e); e.type = SDL_MOUSEMOTION; e.motion.x = x; e.motion.y = y; g_game.handleEvent(e); };
     auto click = [&](int x, int y, int btn) {
@@ -1958,8 +1975,24 @@ static bool uiTest() {
         SDL_Event e; SDL_zero(e); e.type = SDL_MOUSEBUTTONDOWN; e.button.button = btn; e.button.x = x; e.button.y = y; g_game.handleEvent(e);
         e.type = SDL_MOUSEBUTTONUP; g_game.handleEvent(e);
     };
-    auto frames = [](int n) { for (int i = 0; i < n; i++) { g_game.update(1.0f / 60); g_game.render(); } };
+    // The quick mode still dispatches all input and simulates every tick. It
+    // samples the long construction waits while keeping every explicit preview.
+    int frame = 0;
+    auto frames = [&](int n) {
+        for (int i = 0; i < n; ++i) {
+            g_game.update(1.0f / 60);
+            if (!sampleFrames || n > 1 || frame % 48 == 0 || g_game.atlasOpen || g_game.state == GS_MENU) g_game.render();
+            frame++;
+        }
+    };
     auto fail = [](const char* m) { fprintf(stderr, "uitest: %s\n", m); return false; };
+    // Previewing a different map must not change the live map or its navigation.
+    MapLayout old = g_map.layout;
+    key(SDLK_m); frames(1);
+    if (g_game.menu.layout == old || g_map.layout != old) return fail("map preview is not independent");
+    key(SDLK_m, KMOD_SHIFT);
+    key(SDLK_h);
+    int home = g_game.menu.home;
     // menu: pick Clanker, add a Cyber ally on Hard, one Brutal Cyber-random enemy plus a second enemy that is switched off again, start
     key(SDLK_RIGHT);                                         // your army -> Clanker
     key(SDLK_DOWN); key(SDLK_RIGHT);                         // ally row: None -> Cyber Army
@@ -1973,6 +2006,17 @@ static bool uiTest() {
     if (g_game.menu.cursor != 6) return fail("menu rows that cannot be changed were not skipped");
     key(SDLK_RETURN);
     if (g_game.state != GS_PLAYING) return fail("game did not start from the menu");
+    if (g_sim.players[0].startIdx != home || g_map.layout != old) return fail("home or terrain choice ignored");
+    Vec2 before = g_game.cam;
+    key(SDLK_F3); frames(1);
+    if (!g_game.atlasOpen) return fail("field map did not open");
+    click(SCREEN_W/2, SCREEN_H/2, SDL_BUTTON_RIGHT);
+    if (!g_game.hasBookmark || !g_game.atlasOpen || dist(before,g_game.cam)>0.1f) return fail("field map bookmark");
+    key(SDLK_ESCAPE); key(SDLK_F4);
+    if (g_game.atlasOpen || dist(before,g_game.cam)<100) return fail("field map jump");
+    key(SDLK_HOME); key(SDLK_F3); key(SDLK_RIGHT); key(SDLK_RETURN);
+    if (g_game.atlasOpen || dist(before,g_game.cam)<20) return fail("field map keyboard travel");
+    key(SDLK_HOME);
     if (g_sim.players[0].faction != F_CLANKER) return fail("faction selection ignored");
     if (g_sim.numPlayers != 3) return fail("army count ignored");
     if (!g_sim.players[1].isAI || g_sim.players[1].team != g_sim.players[0].team || g_sim.players[1].faction != F_CYBER || g_sim.players[1].difficulty != 2) return fail("the ally was not set up as chosen");
@@ -1982,6 +2026,9 @@ static bool uiTest() {
     // click on the dozer
     Entity* dz = nullptr; for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isUnit()) dz = &e;
     if (!dz) return fail("no dozer");
+    key(SDLK_F5);
+    if (g_game.selection.size()!=1 || g_sim.get(g_game.selection[0])!=dz) return fail("idle builder shortcut");
+    key(SDLK_HOME);
     Vec2 s = Vec2(dz->pos.x - g_game.cam.x, dz->pos.y - g_game.cam.y);
     click((int)s.x, (int)s.y, SDL_BUTTON_LEFT);
     if (g_game.selection.size() != 1) return fail("dozer not selected by click");
@@ -2020,15 +2067,28 @@ static bool uiTest() {
     click((int)(hq->pos.x - g_game.cam.x), (int)(hq->pos.y - g_game.cam.y), SDL_BUTTON_LEFT);
     if (g_game.selection.size() != 1 || g_sim.get(g_game.selection[0]) != hq) return fail("HQ not selected");
     int money = g_sim.players[0].money;
+    float spent = g_sim.players[0].spentOn[U_K_DOZER];
     key(SDLK_d);
     if (hq->queue.size() != 1) return fail("train hotkey did not queue");
-    // cancel via the queue slot click in the HUD
-    click(INFO_X_TEST + 330 + 14, SCREEN_H - HUD_H + 70 + 14, SDL_BUTTON_LEFT);
-    if (!hq->queue.empty() || g_sim.players[0].money != money) return fail("queue cancel did not refund");
-    // command grid button click: first button (Dozer) trains
-    g_game.buildButtonsPublic();   // (the grid follows the button width: click the first button where the layout puts it)
-    click(g_game.buttonsPublic()[0].x + 20, g_game.buttonsPublic()[0].y + 10, SDL_BUTTON_LEFT);
-    if (hq->queue.size() != 1) return fail("command button click did not queue");
+    key(SDLK_F6);
+    if (g_game.selection.size() != 1 || g_sim.get(g_game.selection[0]) != hq) return fail("active queue shortcut");
+    for (int i = 1; i < 9; ++i) key(SDLK_d);
+    if (hq->queue.size() != 9) return fail("could not fill the queue");
+    frames(1);
+    for (int i = 8; i >= 0; --i) {
+        auto r = Game::queueSlot(i);
+        if (r.x < 134 || r.x+r.w >= g_game.buttonsPublic()[0].x || r.y < VIEW_H || r.y+r.h >= SCREEN_H) return fail("queue crossed command grid");
+        click(r.x+r.w/2, r.y+r.h/2, SDL_BUTTON_LEFT);
+        if (int(hq->queue.size()) != i) return fail("queue slot click missed");
+    }
+    if (g_sim.players[0].money != money || g_sim.players[0].spentOn[U_K_DOZER] != spent) return fail("queue cancel did not restore the ledger");
+    // The HQ's first button switches modes. Locate its builder by type.
+    g_game.buildButtonsPublic();
+    const auto& bar = g_game.buttonsPublic();
+    auto it = std::find_if(bar.begin(), bar.end(), [](const auto& b) { return b.kind == 2 && b.id == U_K_DOZER; });
+    if (it == bar.end()) return fail("missing HQ builder button");
+    click(it->x+20, it->y+10, SDL_BUTTON_LEFT);
+    if (hq->queue.size()!=1 || hq->queue.front()!=U_K_DOZER) return fail("command button click did not queue");
     // rally point by right-click on ground with HQ selected
     click(300, 300, SDL_BUTTON_RIGHT);
     if (!hq->hasRally) return fail("rally point not set");
@@ -2110,9 +2170,14 @@ static bool uiTest() {
         frames(2);
         click((int)(te->pos.x - g_game.cam.x), (int)(te->pos.y - g_game.cam.y), SDL_BUTTON_LEFT);
         if (g_game.selection.size() != 1 || g_sim.get(g_game.selection[0]) != te) return fail("tech structure not selected");
+        // The economy can pay income while the camera settles. Measure just the command.
+        int beforeResearch = g_sim.players[0].money;
         key(SDLK_r);
         if (!g_sim.players[0].researching) return fail("R did not start the research");
-        if (g_sim.players[0].money != 9000 - PROGRAMS[F_CLANKER].cost) return fail("research cost not charged");
+        if (g_sim.players[0].money != beforeResearch - PROGRAMS[F_CLANKER].cost) {
+            fprintf(stderr, "research: %d -> %d, cost %d\n", beforeResearch, g_sim.players[0].money, PROGRAMS[F_CLANKER].cost);
+            return fail("research cost not charged");
+        }
         key(SDLK_v);
         if (!g_sim.revealed(0)) return fail("V did not start the scan");
         g_sim.players[0].dropReady = 0;
@@ -2144,6 +2209,7 @@ static bool uiTest() {
         // barracks now offers the Grenadier
         Ref bk; for (int dy = 6; dy < 14 && !bk.valid(); dy++) for (int dx = -12; dx < 12 && !bk.valid(); dx++) { int tx = tileOf(b0.x) + dx, ty = tileOf(b0.y) + dy; if (g_sim.canPlace(0, B_K_BARRACKS, tx, ty)) bk = g_sim.placeBuilding(B_K_BARRACKS, 0, tx, ty, true); }
         Entity* be = g_sim.get(bk);
+        if (!be) return fail("no space for test barracks");
         click((int)(be->pos.x - g_game.cam.x), (int)(be->pos.y - g_game.cam.y), SDL_BUTTON_LEFT);
         key(SDLK_b);
         if (be->queue.size() != 1 || be->queue[0] != U_K_ELITE) return fail("B did not queue the Grenadier after the program");
@@ -3118,6 +3184,8 @@ int main(int argc, char** argv) {
     if (const char* rs = getenv("ONEHOUR_RELICUNITS")) { writeRelicSheet(rs); return 0; }   // preview only: no window, no game state
     if (const char* rb = getenv("ONEHOUR_RELICSHEET")) { writeRelicBuildSheet(rb); return 0; }   // (the relic structures and the bridge)
     int scale = 0; int reqW = 0, reqH = 0; bool software = false; bool headless = false;
+    bool sampleFrames = false;
+    const char* gallery = nullptr;
     int selftestSecs = -1; const char* shot = nullptr; const char* sheetPath = nullptr; int ticks = 0; u64 seed = 12345; Faction faction = F_CYBER; int players = 4; int d0 = 3; bool swap = false; int viewPlayer = 0; bool allAi = false; int trainN = 0, evalN = 0, evalAiN = 0, evalDiffN = 0; bool autostart = false; int benchFrames = 0; int lateMin = 0;
     for (int i = 1; i < argc; i++) {   // the headless scene tests check one mechanic each in scenes that run for minutes: no riots in them (full matches - the game,
         std::string a = argv[i];         // --selftest, --fuzztest, --determinismtest, the AI evaluations - keep them; --civiltest switches them on where it tests them)
@@ -3127,6 +3195,22 @@ int main(int argc, char** argv) {
         std::string a = argv[i];
         if (a == "--scale" && i + 1 < argc) scale = clampi(atoi(argv[++i]), 1, 4);
         else if (a == "--size" && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &reqW, &reqH) != 2) { reqW = reqH = 0; } }
+        else if (a == "--map" && i+1 < argc) {
+            std::string v = argv[++i];
+            if (v == "lakeside") g_game.menu.layout = MAP_LAKESIDE;
+            else if (v == "crossroads") g_game.menu.layout = MAP_CROSSROADS;
+            else if (v == "timberline") g_game.menu.layout = MAP_TIMBERLINE;
+            else { fprintf(stderr, "Unknown map '%s'\n", v.c_str()); return 1; }
+        }
+        else if (a == "--home" && i+1 < argc) {
+            std::string v = argv[++i];
+            const std::string options[] = {"random", "nw", "ne", "sw", "se"};
+            auto pos = std::find(options, options+5, v);
+            if (pos == options+5) { fprintf(stderr, "Unknown home '%s'\n", v.c_str()); return 1; }
+            g_game.menu.home = int(pos-options)-1;
+        }
+        else if (a == "--maptest") return mapLayoutsTest() ? 0 : 1;
+        else if (a == "--gallery" && i+1 < argc) { gallery = argv[++i]; headless = software = true; }
         else if (a == "--software") software = true;
         else if (a == "--selftest") { selftestSecs = 600; if (i + 1 < argc && argv[i + 1][0] != '-') selftestSecs = atoi(argv[++i]); }
         else if (a == "--shot" && i + 1 < argc) { shot = argv[++i]; headless = true; software = !getenv("ONEHOUR_SHOTGPU"); }   // (ONEHOUR_SHOTGPU=1: through the GPU renderer, on an X server)
@@ -3141,7 +3225,7 @@ int main(int argc, char** argv) {
         else if (a == "--evalai") { evalAiN = 16; if (i + 1 < argc && argv[i + 1][0] != '-') evalAiN = atoi(argv[++i]); }
         else if (a == "--allai") allAi = true;
         else if (a == "--soundcheck") { g_audio.debugStats(); return 0; }
-        else if (a == "--uitest") { headless = true; software = true; shot = nullptr; ticks = -1; }
+        else if (a == "--uitest" || a == "--inputtest") { sampleFrames = a == "--inputtest"; headless = true; software = true; shot = nullptr; ticks = -1; }
         else if (a == "--autostart") autostart = true;
         else if (a == "--bench") { benchFrames = 300; if (i + 1 < argc && argv[i + 1][0] != '-') benchFrames = atoi(argv[++i]); headless = true; software = true; }
         else if (a == "--gpubench") {   // the same scene through the real (GPU) renderer in a window: what the GPU path costs (run it on a display, or Xvfb + llvmpipe)
@@ -3232,11 +3316,12 @@ int main(int argc, char** argv) {
         else if (a == "--help" || a == "-h") { usage(); return 0; }
         else { fprintf(stderr, "unknown option %s\n", argv[i]); usage(); return 1; }
     }
-    g_map.generate();
+    g_map.generate(g_game.menu.layout);
     if (trainN > 0) return trainBrain(trainN, seed);
     if (evalDiffN > 0) return evalDiff(evalDiffN, seed);
     if (evalAiN > 0) return evalAi(evalAiN, seed, d0 >= 0 && d0 <= 3 ? d0 : 2);
     if (evalN > 0) return evalBrain(evalN, seed, d0 >= 0 && d0 <= 3 ? std::max(1, std::min(d0, 3)) : 2);
+    g_game.menu.playerFaction = faction;
     if (selftestSecs >= 0) return selfTest(selftestSecs, seed, players, d0, swap) ? 0 : 1;
 
     if (headless) SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
@@ -3248,15 +3333,22 @@ int main(int argc, char** argv) {
     if (!headless) {
         g_audio.init();
         g_brainPath = Brain::defaultPath();
-        if (!g_brainPath.empty()) g_brain.load(g_brainPath.c_str());   // the AI keeps what it learned in earlier games
+        if (!loadOrStart(g_brainPath)) g_brainPath.clear();
     }
 
     g_game.seed = seed;
-    g_game.menu.playerFaction = faction;
     if (getenv("ONEHOUR_MENUDEMO")) {   // screenshots of the setup table: an ally and two enemies with different difficulties
         MenuSettings& m = g_game.menu;
         m.allyFaction = 1; m.allyDiff = 2; m.enemyFaction[0] = 0; m.enemyDiff[0] = 3; m.enemyFaction[1] = 2; m.enemyDiff[1] = 1; m.enemyFaction[2] = 3;
         m.cursor = atoi(getenv("ONEHOUR_MENUDEMO")) ; m.col = m.cursor >= 1 && m.cursor <= 3 ? 1 : 0;
+    }
+    if (gallery) {
+        std::error_code ec;
+        std::filesystem::create_directories(gallery, ec);
+        if (ec) { fprintf(stderr, "Gallery: %s\n", ec.message().c_str()); return 1; }
+        bool ok = g_game.captureGallery(gallery);
+        g_gfx.shutdown(); SDL_Quit();
+        return ok ? 0 : 1;
     }
     if (sheetPath) {
         Gfx& g = g_gfx;
@@ -3467,7 +3559,7 @@ int main(int argc, char** argv) {
         printf("wrote %s\n", sheetPath);
         g_gfx.shutdown(); SDL_Quit(); return 0;
     }
-    if (ticks == -1) { bool ok = uiTest(); g_gfx.shutdown(); SDL_Quit(); return ok ? 0 : 1; }
+    if (ticks == -1) { bool ok = uiTest(sampleFrames); g_gfx.shutdown(); SDL_Quit(); return ok ? 0 : 1; }
     if (lateMin > 0) {
         // a whole match as a player would see it: four armies (the viewed one under the computer too), one rendered frame per game second (the
         // camera alternates between the viewed base and the latest fighting); per game minute the cost of a tick and of a frame, and what has piled up
@@ -4536,7 +4628,10 @@ int main(int argc, char** argv) {
             g_game.openScience(fact); g_game.scienceClicks = clicks; g_game.scienceOpenedAt = g_game.wallTime - secs;
         }
         g_game.render();
-        g_game.screenshot(shot);
+        if (!g_game.screenshot(shot)) {
+            fprintf(stderr, "Could not save %s: %s\n", shot, SDL_GetError());
+            g_gfx.shutdown(); SDL_Quit(); return 1;
+        }
         printf("wrote %s\n", shot);
         g_gfx.shutdown(); SDL_Quit();
         return 0;

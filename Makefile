@@ -26,8 +26,11 @@ all: $(BIN)
 $(BIN): $(OBJ)
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJ) $(SDL_LIBS) $(LDFLAGS) -lm
 
-$(BUILD_DIR)/%.o: src/%.cpp src/*.h | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -c $< -o $@
+# Rebuild legacy objects once before relying on compiler-generated header dependencies.
+-include $(OBJ:.o=.d)
+
+$(BUILD_DIR)/%.o: src/%.cpp Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)

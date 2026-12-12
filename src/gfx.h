@@ -148,7 +148,15 @@ struct Gfx {
     Sprite seaSwell[4];             // seamless animated swell over the open ocean (512x512: a quarter per aligned 8x8-tile block)
     Sprite flag[MAX_PLAYERS];       // each player's own flag (shape and emblem differ, not just the colour)
     static constexpr int FLAG_W = 24, FLAG_H = 15;
-    Sprite minimapTerrain;
+    struct Chart {
+        Sprite terrain;
+        std::vector<StartSpot> starts;
+        std::vector<SupplySpot> supplies;
+        std::vector<DistrictSpot> districts;
+    };
+    Chart charts[MAP_LAYOUT_COUNT];
+    const Chart& chart(MapLayout layout);
+    MapLayout bakedLayout = MAP_LAKESIDE;
     // The baked ground (organic, noise-blended transitions), cut into WORLD_CHUNK px square chunks: a 10240 px world is bigger than many GPUs'
     // largest texture. drawWorld blits a world rectangle from however many chunks it spans. Every chunk keeps its pixels in CPU memory as
     // dithered RGB565; only the chunks drawn lately also hold an SDL texture (at most WORLD_RESIDENT, the least recently drawn one is destroyed
@@ -253,6 +261,7 @@ struct Gfx {
     Sprite fromCanvasAdd(Canvas& c, float ox, float oy);      // bilinear + additive blending
     void bevelPanel(int x, int y, int w, int h, Color base, bool raised = true);
     void drawFlag(float poleX, float poleY, int player, float scale, float phase);   // mast standing at (poleX, poleY), flag waving
+    void wordmark(int x, int y);
     void present();
     void beginFrame(Color clear);
 private:
@@ -260,7 +269,6 @@ private:
     void buildUnits();
     void buildBuildings();
     void buildMisc();
-    void buildMinimap();
     void bakeTerrain();
     void makeChunkTexture(WorldChunk& ch, u32 stamp);   // gives a chunk its SDL texture, first freeing the least recently drawn one if the cap is reached
     void uploadChunkRect(WorldChunk& ch, int x, int y, int w, int h);   // copies a rectangle of the chunk's RGB565 pixels into its texture (if it has one)
