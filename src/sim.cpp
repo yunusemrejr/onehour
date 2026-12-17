@@ -116,6 +116,14 @@ Ref Sim::placeBuilding(int type, int owner, int tx, int ty, bool instant) {
     if ((b.role == BR_WALL || b.role == BR_ANTINUKE) && std::find(pdList.begin(), pdList.end(), i) == pdList.end()) pdList.push_back(i);   // (a link to its neighbours counts at once, before the next grid rebuild)
     if (b.role == BR_SUPPLY && std::find(supplyList.begin(), supplyList.end(), i) == supplyList.end()) { supplyList.push_back(i); std::sort(supplyList.begin(), supplyList.end()); }   // (in entity order, as a scan would meet them)
     if (b.role == BR_WAYMAKER || b.role == BR_BRIDGE) return refOf(i);   // a Waymaker is no obstacle: it may stand partly over a structure or water and clears only what is clearable (updateWaymaker); a bridge's deck is the road itself
+    if (b.role == BR_CBRIDGE) {
+        // Reserve the footprint, clear vegetation from its land tiles and leave ground units alone: it does not mark a structure obstacle
+        // (the deck is walkable over water once finished, and the land under an onshore section stays open).
+        for (int j = ty; j < ty + b.h; j++) for (int x = tx; x < tx + b.w; x++) if (inMap(x, j)) g_map.cdeck[j * MAP_W + x] = 1;
+        g_map.clearForStructure(tx, ty, b.w, b.h);
+        if (instant) updateConcreteDeck(e, true);
+        return refOf(i);
+    }
     g_map.clearForStructure(tx, ty, b.w, b.h);   // trees, bushes and small rocks on the footprint are cleared away
     g_map.setStructure(tx, ty, b.w, b.h, true, b.role == BR_WALL ? WM_WALL : b.role == BR_FWALL ? WM_BASTION : WM_NONE);   // (a Phantom Jeep drives over an ordinary wall, never a Bastion Wall)
     // shove units off the foundation
@@ -255,7 +263,8 @@ void Sim::destroy(Entity& e, bool violent) {
     }
     if (violent) deathFx(e);
     if (e.isBuilding()) {
-        if (e.bt().role != BR_WAYMAKER && e.bt().role != BR_BRIDGE) g_map.setStructure(e.tx, e.ty, e.bt().w, e.bt().h, false);   // (a Waymaker and a bridge never marked it)
+        if (isConcreteBridge(e)) collapseConcreteBridge(e);
+        else if (e.bt().role != BR_WAYMAKER && e.bt().role != BR_BRIDGE) g_map.setStructure(e.tx, e.ty, e.bt().w, e.bt().h, false);   // (a Waymaker and the canal bridge never marked it)
         if (!e.passengers.empty()) ejectAll(e, violent);   // a bunker that falls drops its garrison onto the ground, exposed
         // refund queued units
         if (e.owner >= 0) for (int t : e.queue) refundTraining(players[e.owner], t, trainCost(e, t));
@@ -409,6 +418,39 @@ int Sim::countRole(int player, BuildRole role, bool onlyConstructed) const {
 bool Sim::canPlace(int player, int buildType, int tx, int ty) const {
     const BuildType& b = BUILDS[buildType];
     if (b.role == BR_WAYMAKER) return waymakerFits(player, tx, ty, b.w, b.h);   // (trees, rock and ridges are its job; it never plugs anything, it opens)
+    if (b.role == BR_CBRIDGE) {
+        // Concrete bridge sections may be laid on land or water. A section that includes water must attach to the shore (one of its own tiles
+        // is land, or an edge-adjacent tile outside it is walkable land) or to an already constructed bridge of the same army; a section wholly
+        // in water cannot float free, so every crossing is built step by step outward from land or from the previous section.
+        bool anyWater = false, anyLand = false;
+        for (int j = ty; j < ty + b.h; j++) for (int i = tx; i < tx + b.w; i++) {
+            if (!inMap(i, j)) return false;
+            const int k = j * MAP_W + i;
+            if (g_map.bridge[k] || g_map.cdeck[k]) return false;
+            if (!exploredRaw(player, i, j)) return false;
+            if (g_map.tiles[k] == T_WATER) {
+                anyWater = true;
+                if (g_map.blocked[k] & ~1) return false;   // (no structure or resource in the water)
+            } else {
+                anyLand = true;
+                if (!g_map.buildable(i, j)) return false;
+            }
+        }
+        if (!anyWater || anyLand) return true;
+        for (int j = ty - 1; j <= ty + b.h; j++) for (int i = tx - 1; i <= tx + b.w; i++) {
+            bool inside = i >= tx && i < tx + b.w && j >= ty && j < ty + b.h;
+            bool corner = (i < tx || i >= tx + b.w) && (j < ty || j >= ty + b.h);
+            if (inside || corner || !inMap(i, j)) continue;
+            if (g_map.tiles[j * MAP_W + i] != T_WATER && g_map.passable(i, j)) return true;
+        }
+        for (const auto& e : ents) {
+            if (!e.alive || !e.isBuilding() || !e.constructed || e.bt().role != BR_CBRIDGE || e.owner != player) continue;
+            const int ex0 = e.tx, ex1 = e.tx + e.bt().w, ey0 = e.ty, ey1 = e.ty + e.bt().h;
+            if ((ex1 == tx || tx + b.w == ex0) && ey0 < ty + b.h && ty < ey1) return true;
+            if ((ey1 == ty || ty + b.h == ey0) && ex0 < tx + b.w && tx < ex1) return true;
+        }
+        return false;
+    }
     for (int j = ty; j < ty + b.h; j++) for (int i = tx; i < tx + b.w; i++) {
         if (!g_map.buildable(i, j)) return false;
         if (!exploredRaw(player, i, j)) return false;
@@ -1768,10 +1810,13 @@ void Sim::nukeBlast(const Nuke& n) {
         fx.push_back({FX_SMOKE, p, p, -rng.f(0, 3.5f), 6.0f, sv ? rgb(120, 124, 130) : rgb(60, 54, 50), rng.f(28, 56), Vec2(rng.f(-12, 12), rng.f(-44, -18))});
     }
     for (int k = 0; k < 40; k++) fx.push_back({FX_DEBRIS, n.pos, n.pos, -rng.f(0, 0.6f), rng.f(0.9f, 2.0f), rgb(70, 66, 62), rng.f(2, 6), Vec2(rng.f(-420, 420), rng.f(-520, -120))});
-    const float life = n.crown ? INFINITY : FALLOUT_LIFE * (sv ? UNUKE_FALLOUT : 1.0f) * hellCut;
-    fx.push_back({FX_FALLOUT, n.pos, n.pos, 0, life, sv ? UNUKE_GLOW : hy ? RELIC_GLOW : rgb(120, 255, 90), R * 0.95f});
-    fx.back().tag = ++fxTagSeq;
-    fallouts.push_back({n.pos, R * 0.95f, 0.0f, 0.0f, (sv ? UNUKE_FALLOUT : 1.0f) * hellCut, -1, false, life, fxTagSeq, false, n.crown});
+    // The Crown strike is a single clean flash: no persistent radiation and no fallout zone.
+    if (!n.crown) {
+        const float life = FALLOUT_LIFE * (sv ? UNUKE_FALLOUT : 1.0f) * hellCut;
+        fx.push_back({FX_FALLOUT, n.pos, n.pos, 0, life, sv ? UNUKE_GLOW : hy ? RELIC_GLOW : rgb(120, 255, 90), R * 0.95f});
+        fx.back().tag = ++fxTagSeq;
+        fallouts.push_back({n.pos, R * 0.95f, 0.0f, 0.0f, (sv ? UNUKE_FALLOUT : 1.0f) * hellCut, -1, false, life, fxTagSeq, false, false});
+    }
     emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
     emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
     emit(EV_SOUND, -1, SND_EXPLODE_L, n.pos);
@@ -4003,6 +4048,13 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
 // ------------------------------------------------------------ buildings
 void Sim::finishBuilding(Entity& b) {
     if (b.bt().role == BR_BRIDGE) { raiseBridge(b); return; }   // a bridge raised again from the water by a dozer
+    if (b.bt().role == BR_CBRIDGE) {   // a concrete bridge section is finished: open its water tiles as passable deck
+        b.constructed = true; b.progress = 1; b.hp = std::max(b.hp, b.maxHp);
+        updateConcreteDeck(b, true);
+        emit(EV_BUILD_DONE, b.owner, SND_BUILD_DONE, b.pos, b.bt().name);
+        updatePower();
+        return;
+    }
     b.constructed = true; b.progress = 1; b.hp = std::max(b.hp, b.maxHp);
     if (b.district >= 0) return;   // a town block raised again from its ruins: no fanfare (see updateDistrictBlock)
     if (b.bt().role == BR_RELICSILO) b.siloTimer = time + RELIC_SILO_ARM;
@@ -4083,6 +4135,7 @@ void Sim::updateBuilding(Entity& b) {
     if (b.heat > 0) b.heat = std::max(0.0f, b.heat - HEAT_COOL * SIM_DT);   // an indestructible structure's fire dies down
     if (b.bt().role == BR_WAYMAKER) { updateWaymaker(b); return; }
     if (b.bt().role == BR_BRIDGE) return;   // (a bridge just stands, or lies in the water waiting for a dozer)
+    if (b.bt().role == BR_STORM_BASE) { b.disabledUntil = -1; return; }   // Storm Island production base: static, indestructible, driven by updateStormIsland
     if (b.district >= 0) { updateDistrictBlock(b); return; }   // a block of a town round the lake: it mends and rebuilds itself, the town pays (see updateDistricts)
     if (!b.constructed) return;
     if (b.bt().role == BR_ISLANDNUKE) { b.disabledUntil = -1; updateIslandNuke(b); return; }   // (an island launcher keeps its clock and is never switched off; no upgrades, no guns)

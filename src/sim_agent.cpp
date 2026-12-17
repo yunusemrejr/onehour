@@ -10,7 +10,7 @@
 bool Sim::agentMayTake(int player, const Entity& b) const {
     if (!b.isBuilding()) return false;
     const BuildRole r = b.bt().role;
-    if (r == BR_HQ || r == BR_TECH || r == BR_WALL || r == BR_FWALL || r == BR_BUNKER) return false;   // (BR_BUNKER covers the Bunker from Hell)
+    if (r == BR_HQ || r == BR_TECH || r == BR_WALL || r == BR_FWALL || r == BR_BUNKER || r == BR_STORM_BASE) return false;   // (BR_BUNKER covers the Bunker from Hell)
     return spyMayTake(player, b);
 }
 

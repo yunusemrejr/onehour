@@ -198,6 +198,7 @@ void leaveMatchLearning() {
 }
 
 void Game::startGame() {
+    clearAutosave();
     Faction fac[MAX_PLAYERS]; bool ai[MAX_PLAYERS]; int diff[MAX_PLAYERS]; int team[MAX_PLAYERS];
     Rng r(seed);
     int n = 0;
@@ -297,7 +298,7 @@ void Game::update(float dt) {
     cleanSelection();
     if (g_sim.signal.enabled && !g_sim.gameOver) updateSignal();
     if (g_sim.gameOver && state == GS_PLAYING) {
-        state = GS_GAMEOVER; gameOverAt = wallTime;
+        state = GS_GAMEOVER; gameOverAt = wallTime; clearAutosave();
         if (!g_sim.signal.enabled && !g_brainPath.empty()) {
             g_ai.finish(g_sim.winnerTeam);
             g_brain.games++;
@@ -378,6 +379,7 @@ static float roofLift(const BuildType& b) {
     case BR_AIRFIELD: return 16; case BR_TECH: return 16; case BR_AATURRET: return 6; case BR_INCOME: return b.faction == F_CYBER ? 10 : 8; case BR_NUKE: return 16;
     case BR_NAVAL: return 18; case BR_ANTINUKE: return b.faction == F_CYBER ? 22 : 10; case BR_WALL: case BR_FWALL: return 10;
     case BR_HEALANT: return 18;   // (the mast)
+    case BR_STORM_BASE: return 12;
     case BR_STRONGHOLD: return b.w >= 4 ? 26 : (b.w >= 3 ? 12 : 24);   // castle keep / low bunker / watchtower
     default: return 0;
     }
@@ -929,12 +931,12 @@ void Game::buildButtonsRaw() {
             }
             return;
         }
-        if (role == BR_STORM_CORE) return;
+        if (role == BR_STORM_CORE || role == BR_STORM_BASE) return;
         if (role == BR_SPIRE) {
             const float wait = g_sim.crownWait(*b);
             add(BK_CROWN, 0, wait == 0, "Crown strike", wait < 0 ?
                 "Crown strike spent. The satellite and Haimasu line remain active." :
-                "Crown strike [N]   One launch shared by all armies. Hits allies too. Command Centers and J-bunkers lose 90% health. Permanent fallout.");
+                "Crown strike [N]   One launch shared by all armies. Hits allies too. Command Centers and J-bunkers lose 90% health. No persistent fallout; Bastion Walls and Data Centers are spared.");
             add(BK_RALLY, 0, true, "Rally", "Set the destination for new Haimasus.");
             return;
         }
@@ -2965,7 +2967,7 @@ void Game::renderWorld() {
     }
     else if (nukeMode && crownSpire.valid()) {
         g.text(clampi(mouseX + 12, 6, SCREEN_W - 288), std::max(34, mouseY - 4),
-               "CROWN  One launch. Permanent fallout.", rgb(255, 196, 98));
+               "CROWN  One launch. No persistent fallout.", rgb(255, 196, 98));
     }
     else if (nukeMode && (nukeGhost || nostopmeBunker.valid())) {
         g.text(mouseX + 12, mouseY - 4, nukeGhost ? "GHOST STRIKE (HITS EVERYONE IN THE CIRCLE, YOU TOO)" : "nostopme (HITS EVERYONE IN THE CIRCLE, YOU TOO)", rgb(255, 100, 70));
@@ -3234,7 +3236,7 @@ void Game::renderHud() {
                         if (f.permanent) permanent = true;
                         else ++zones;
                     }
-                    if (permanent) snprintf(buf, sizeof buf, "Crown fallout persists. Field shields units.");
+                    if (permanent) snprintf(buf, sizeof buf, "Crown strike leaves no persistent fallout.");
                     else if (zones) snprintf(buf, sizeof buf, "Decontamination field %d tiles: scrubbing %d fallout zone%s (the truck is taking damage)", (int)RADTRUCK_RADIUS, zones, zones == 1 ? "" : "s");
                     else snprintf(buf, sizeof buf, "Decontamination field %d tiles: drive into the fallout to scrub it, pull out before the truck melts", (int)RADTRUCK_RADIUS);
                     g.text(INFO_X + 86, hy + 70, buf, zones ? rgb(150, 240, 180) : hudDim());
@@ -3323,11 +3325,15 @@ void Game::renderHud() {
                     if (e->queue.empty()) {
                         g.text(INFO_X + 86, hy + 72, "Keep another building or surrender.", hudDim());
                         g.text(INFO_X + 86, hy + 85, g_sim.crownSpent ? "Crown strike spent for this match." :
-                               "One shared strike. Permanent fallout.", hudDim());
+                               "One shared strike. No persistent fallout.", hudDim());
                     }
                 }
-                if (bt.role == BR_STORM_CORE)
-                    g.text(INFO_X + 86, hy + 58, g_sim.stormCaptured ? "Patrol production ended" : "Send a spy to capture and end patrols.", accent);
+                if (bt.role == BR_STORM_CORE) {
+                    const char* st = e->owner < 0 ? "Neutral: four bases produce hostile units. Send a spy to take the core."
+                        : (e->owner == g_sim.humanPlayer ? "Ours: all four bases produce continuously for us." : "Enemy-held: its bases produce continuously for the enemy.");
+                    g.text(INFO_X + 86, hy + 58, st, accent);
+                    g.text(INFO_X + 86, hy + 72, "Capture the core to transfer every base, patrol and its production.", hudDim());
+                }
                 if (bt.power != 0) { snprintf(buf, sizeof buf, "Power %+d", bt.power); g.text(INFO_X + 86, hy + 58, buf, hudDim()); }
                 if (bt.role == BR_BUNKER && e->constructed) {
                     snprintf(buf, sizeof buf, "Garrison %d / %d soldiers   Dozers %d / %d", g_sim.garrisonInfantry(*e), BUNKER_INF_CAP, g_sim.garrisonDozers(*e), BUNKER_DOZER_CAP); g.text(INFO_X + 86, hy + 58, buf, rgb(240, 205, 90));
@@ -3363,7 +3369,7 @@ void Game::renderHud() {
                     if (!fit.empty()) { fit = "Fitted: " + fit; g.text(INFO_X + 86, hy + 108, fit.c_str(), accent); }
                     else { snprintf(buf, sizeof buf, "Income $%d / %ds   no upgrades fitted yet", (int)(BUNKER_INCOME * pl.econMul()), (int)BUNKER_INCOME_INTERVAL); g.text(INFO_X + 86, hy + 108, buf, rgb(240, 220, 130)); }
                 }
-                if (e->owner >= 0 && e->constructed && bt.role != BR_BUNKER && bt.role != BR_SPIRE && bt.role != BR_STORM_CORE) {   // structure upgrades of its army (a bunker's line shows its garrison)
+                if (e->owner >= 0 && e->constructed && bt.role != BR_BUNKER && bt.role != BR_SPIRE && bt.role != BR_STORM_CORE && bt.role != BR_STORM_BASE) {   // structure upgrades of its army (a bunker's line shows its garrison)
                     const Player& op = g_sim.players[e->owner];
                     std::string ups;
                     for (int u = 0; u < UPG_COUNT; u++) if (op.upg[u]) { if (!ups.empty()) ups += "  "; ups += UPGRADES[op.faction][u].name; }
@@ -3387,7 +3393,7 @@ void Game::renderHud() {
                     int ships = 0; for (auto& u : g_sim.ents) if (u.alive && u.isUnit() && u.owner == g_sim.humanPlayer && u.ut().naval) ships++;
                     snprintf(buf, sizeof buf, "%d ship%s afloat   (right-click the lake to set where new ships sail)", ships, ships == 1 ? "" : "s"); g.text(INFO_X + 86, hy + 84, buf, hudDim());
                 }
-                if (bt.role != BR_BUNKER && bt.role != BR_ANTINUKE && bt.role != BR_SPIRE && bt.role != BR_STORM_CORE) {   // the description, word-wrapped to the room there is (two lines unless the row below is taken)
+                if (bt.role != BR_BUNKER && bt.role != BR_ANTINUKE && bt.role != BR_SPIRE && bt.role != BR_STORM_CORE && bt.role != BR_STORM_BASE) {   // the description, word-wrapped to the room there is (two lines unless the row below is taken)
                     int maxW = (e->queue.empty() ? INFO_W - 96 : (INFO_W - 96) / 2);
                     std::vector<std::string> dl = wrapTip(g, bt.desc, maxW);
                     if (bt.role == BR_HQ) { const std::string d = bt.desc; dl = { d.substr(0, d.find('.') + 1) }; }   // one line: its first sentence, whole

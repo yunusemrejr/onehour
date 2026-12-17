@@ -1411,7 +1411,7 @@ void AiPlayer::think() {
         if (!e.alive || e.kind == EK_RESOURCE || !S.enemies(player, e.owner)) continue;
         int tx = clampi(tileOf(e.pos.x), 0, MAP_W - 1), ty = clampi(tileOf(e.pos.y), 0, MAP_H - 1);
         if (!S.explored(player, tx, ty) || !S.visibleTo(e, player)) continue;   // (stealthy enemies stay unknown until a spy drone finds them)
-        const bool islandGuard = e.owner == RIOT_PLAYER && std::any_of(std::begin(S.stormGuards), std::end(S.stormGuards), [&](Ref r) { return r == S.refOf(e); });
+        const bool islandGuard = e.owner == RIOT_PLAYER && e.stormUnit;
         if (e.owner == RIOT_PLAYER && (on(FEAT_RIOT) || islandGuard)) {   // local hazards are threats, not the opponent army the profile learns
             if (!e.isUnit()) continue;
             if (nearOwn(e.pos)) { threatCount++; float db = dist(e.pos, pl.basePos); if (db < threatDist) { threatDist = db; threat = &e; } }

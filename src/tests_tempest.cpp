@@ -81,10 +81,11 @@ bool spireTest(u64 seed, Faction faction) {
     Ref j = s.placeBuilding(B_K_HELLBUNKER, 1, tx + 5, ty, true);
     Ref wall = s.placeBuilding(B_K_FWALL, 1, tx + 9, ty, true);
     Ref ordinary = s.placeBuilding(B_K_BUNKER, 1, tx + 10, ty, true);
+    Ref tech = s.placeBuilding(B_K_TECH, 1, tx + 12, ty, true);
     Ref turret = s.placeBuilding(B_K_ANTINUKE, 1, tx - 6, ty, true);
     Ref flyer = s.spawnUnit(U_K_AIR, 1, target);
     Ref rival = findRole(1, BR_HQ);
-    Ref other = s.placeBuilding(B_K_SPIRE, 1, tx + 16, ty, true);
+    Ref other = s.placeBuilding(B_K_SPIRE, 1, tx + 18, ty, true);
     s.get(other)->siloTimer = 0;
     REQUIRE_T(s.crownWait(*s.get(other)) == 0);
     REQUIRE_T(s.cmdCrown(0, r, target) && !s.cmdCrown(0, r, target));
@@ -93,18 +94,13 @@ bool spireTest(u64 seed, Faction faction) {
     REQUIRE_T(s.nukes.back().uninterceptable && s.nukes.back().crown);
     REQUIRE_T(s.nukes.back().scale == std::max(SUB_NUKE_SCALE * 4, NUKEBOMBER_SCALE * 9) * 1.35f);
     advance(2 * SIM_HZ);
-    REQUIRE_T(!s.get(wall) && !s.get(turret) && !s.get(ordinary) && !s.get(flyer) && s.get(other));
+    REQUIRE_T(s.get(wall) && s.get(tech) && !s.get(turret) && !s.get(ordinary) && !s.get(flyer) && s.get(other));
+    REQUIRE_T(s.get(wall)->hp == s.get(wall)->maxHp && s.get(tech)->hp == s.get(tech)->maxHp);
     for (Ref survivor : {j, rival}) REQUIRE_T(s.get(survivor) && s.get(survivor)->hp > 0 && s.get(survivor)->hp < 0.12f * s.get(survivor)->maxHp);
-    REQUIRE_T(s.fallouts.size() && s.fallouts[0].permanent);
-    float power = s.fallouts[0].power, radius = s.fallouts[0].r;
-    s.placeBuilding(B_K_HEALANT, 1, tx + 10, ty, true);
-    s.spawnUnit(U_K_RADTRUCK, 1, target);
-    advance(12 * SIM_HZ);
-    REQUIRE_T(!s.fallouts.empty() && s.fallouts[0].power < power && s.fallouts[0].r == radius);
-    s.fallouts[0].t = 24 * 3600;
+    REQUIRE_T(s.fallouts.empty());   // the Crown strike leaves no persistent radiation
     s.time += 1200;
     advance(SIM_HZ);
-    REQUIRE_T(s.inFallout(target) && s.fallouts[0].power > 0 && !s.cmdCrown(0, r, target));
+    REQUIRE_T(!s.inFallout(target) && !s.cmdCrown(0, r, target));
     Sim::Nuke strike{};
     strike.crown = true; strike.scale = crownScale(); strike.owner = 1;
     strike.pos = s.get(s.stormCore)->pos;
@@ -112,12 +108,13 @@ bool spireTest(u64 seed, Faction faction) {
     REQUIRE_T(s.get(s.stormCore));
     strike.pos = s.get(r)->pos;
     s.nukeBlastPublic(strike);
-    REQUIRE_T(s.get(r) && s.get(hq));
+    REQUIRE_T(s.get(r) && s.get(hq) && s.get(wall) && s.get(tech));
+    REQUIRE_T(s.fallouts.empty());
     for (auto& e : s.ents) if (e.alive && e.owner == 0 && e.isBuilding() && e.bt().role != BR_SPIRE) s.destroy(e, false);
     s.spawnUnit(jeep, 0, pl.basePos);
     advance(2 * SIM_HZ);
     REQUIRE_T(!pl.alive && !s.get(r) && s.countUnits(0, jeep) == 0);
-    std::printf("tempesttest %s: construction, income, 10 Haimasus, satellite, charge, one strike, survivors, fallout and surrender passed\n", FACTION_NAME[faction]);
+    std::printf("tempesttest %s: construction, income, 10 Haimasus, satellite, charge, one strike, survivors, no fallout and surrender passed\n", FACTION_NAME[faction]);
     return true;
 }
 

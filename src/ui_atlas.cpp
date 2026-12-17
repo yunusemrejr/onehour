@@ -73,7 +73,8 @@ struct Desk {
         if (row == MR_START) return {rx + 126, top + size + 14, 366, 48};
         return {rx + (col ? 318 : 108), rows + row * rh, col ? 174 : 202, rh - 4};
     }
-    Rect quit = {rx, top + size + 14, 110, 48};
+    Rect cont = {rx, top + size + 14, 110, 24};
+    Rect quit = {rx, top + size + 38, 110, 24};
     Rect variant = {x, top - 46, size, 38};
     Rect mode(int i) const { return {x + i * (size / 2 + 2), y + 6, size / 2 - 2, 34}; }
     Rect home = {x, top + size + 14, size, 48};
@@ -210,6 +211,9 @@ void Game::menuEvent(const SDL_Event& e) {
             terrain(e.key.keysym.mod & KMOD_SHIFT ? -1 : 1);
         else if (k == SDLK_h)
             home(e.key.keysym.mod & KMOD_SHIFT ? -1 : 1);
+        else if (k == SDLK_c && autosaveExists()) {
+            if (loadAutosave()) g_audio.play(SND_CLICK, Vec2(), true);
+        }
         else if (k == SDLK_RETURN || k == SDLK_KP_ENTER)
             change(MR_START, 0, 1);
         else if (k == SDLK_LEFT || k == SDLK_RIGHT || k == SDLK_SPACE) {
@@ -219,6 +223,10 @@ void Game::menuEvent(const SDL_Event& e) {
     }
     if (e.type != SDL_MOUSEBUTTONDOWN || e.button.button != SDL_BUTTON_LEFT) return;
     int x = e.button.x, y = e.button.y;
+    if (d.cont.hit(x, y)) {
+        if (autosaveExists() && loadAutosave()) g_audio.play(SND_CLICK, Vec2(), true);
+        return;
+    }
     if (d.quit.hit(x, y)) {
         quitRequested = true;
         return;
@@ -393,12 +401,14 @@ void Game::renderMenu() {
         g.text(x, top + d.size - 18, "1 point/sec. Zone shifts every 90s.", paper, 2, false);
     } else
         g.text(x, top + d.size - 21, notes[menu.layout], paper, 1, false);
+    flat(d.cont, autosaveExists() ? (hover(d.cont) ? brass : paper) : chartBlue);
+    label(d.cont.x + 55, d.cont.y + 12, "Continue", autosaveExists() ? ink : mist, 1);
     flat(d.quit, hover(d.quit) ? rule : chartBlue);
-    label(d.quit.x + 55, d.quit.y + 24, "Quit", mist, 2);
+    label(d.quit.x + 55, d.quit.y + 12, "Quit", mist, 1);
     Rect start = d.choice(MR_START, 0);
     flat(start, hover(start) || menu.cursor == MR_START ? paper : brass);
     label(start.x + start.w / 2, start.y + 24, menu.signalRun ? "Start Signal Run" : "Start skirmish", ink, 2);
-    g.text(d.x, d.home.y + 59, "S  Mode     M  Map     H  Home", mist, 2, false);
+    g.text(d.x, d.home.y + 59, "C  Continue   S  Mode    M  Map    H  Home", mist, 2, false);
     g.text(x, d.home.y + 59, "Arrows  Choose   Tab  Level   Esc  Quit", mist, 2, false);
 }
 
@@ -565,10 +575,11 @@ void Game::renderAtlas() {
     // The field map keeps the permanent crater visible after the flash fades.
     const auto& quake = g_sim.quake;
     const char* hazard = nullptr;
-    if (known && stormIslandInland(tx, ty) > 0)
-        hazard = g_sim.stormCaptured ? "Storm Island   Patrols ended" : "Storm Island   Patrols active";
-    for (const auto& zone : g_sim.fallouts)
-        if (zone.permanent && dist(atlasCursor, zone.pos) <= zone.r) hazard = "Crown fallout   Permanent";
+    if (known && stormIslandInland(tx, ty) > 0) {
+        const Entity* sc = g_sim.get(g_sim.stormCore);
+        hazard = sc && sc->owner >= 0 ? (sc->owner == g_sim.humanPlayer ? "Storm Island   Ours: producing" : "Storm Island   Enemy: producing")
+                                      : "Storm Island   Neutral: producing";
+    }
     if (quake.phase && known && dist(atlasCursor, quake.center) <= quake.radius)
         hazard = quake.phase == 1 ? "Earthquake imminent" : "Aftershock imminent";
     if (hazard) g.text(x, y + (g_sim.signal.enabled ? 62 : 141), hazard, brass, 1, false);

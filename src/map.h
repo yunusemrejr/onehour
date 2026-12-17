@@ -39,6 +39,12 @@ static const float SECRET_ISLE_Y = (ISLE_X0 - 4) * 0.5f + 1.0f, SECRET_ISLE_RX =
 // the four historic islands and has room for a full forward base.
 static constexpr float STORM_ISLE_X = 33.0f, STORM_ISLE_Y = 33.0f;
 static constexpr float STORM_ISLE_RX = 23.0f, STORM_ISLE_RY = 22.0f;
+// Fixed tile positions of the Storm Core and its four production bases (top-left of each footprint).
+static constexpr int STORM_CORE_TX = 32, STORM_CORE_TY = 32;
+static constexpr int STORM_BARRACKS_TX = 21, STORM_BARRACKS_TY = 32;
+static constexpr int STORM_FACTORY_TX = 40, STORM_FACTORY_TY = 32;
+static constexpr int STORM_AIRBASE_TX = 31, STORM_AIRBASE_TY = 20;
+static constexpr int STORM_HARBOR_TX = 31, STORM_HARBOR_TY = 49;
 float stormIslandInland(int x, int y);
 // The canal: ten tiles of water (rows CANAL_Y0..CANAL_Y1) from each coast to the lake; at each mouth it splits round a delta island
 static const int CANAL_Y0 = MAP_H / 2 - 5, CANAL_Y1 = MAP_H / 2 + 4;
@@ -50,6 +56,7 @@ struct Map {
     u8 blocked[MAP_W * MAP_H];      // bit0 terrain, bit1 structure, bit2 resource pile
     u8 variant[MAP_W * MAP_H];      // visual variation
     u8 bridge[MAP_W * MAP_H];       // road laid over a river (drawn as a timber deck)
+    u8 cdeck[MAP_W * MAP_H];        // footprints reserved by player-built concrete bridge sections (0 = none)
     u16 waterComp[MAP_W * MAP_H];   // connected body of water a water tile belongs to (0 = not water), see waterSize
     u8 wallMark[MAP_W * MAP_H];     // WallMark: which tiles hold an ordinary wall segment (a Phantom Jeep drives over) or a Bastion Wall (it cannot); set with setStructure
     u8 hazard[MAP_W * MAP_H];       // extra ground path cost in quarter tiles per step: tiles next to a forest fire (written by Sim::updateFire)
@@ -108,7 +115,7 @@ struct Map {
         if (!inMap(x, y)) return false;
         int i = y * MAP_W + x;
         u8 t = tiles[i];
-        if (bridge[i] != 0 || (blocked[i] & ~1) != 0 || t == T_WATER) return false;   // (nothing is built on a bridge deck: it would plug the crossing)
+        if (bridge[i] != 0 || cdeck[i] != 0 || (blocked[i] & ~1) != 0 || t == T_WATER) return false;   // (nothing is built on a bridge deck: it would plug the crossing)
         if (t == T_TREE || t == T_ROCK) return clearable[i] != 0;
         return blocked[i] == 0;
     }

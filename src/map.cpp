@@ -143,6 +143,7 @@ void Map::generate(MapLayout requested) {
         variant[y * MAP_W + x] = (u8)(hash2(x, y, SEED + 99) * 255);
         blocked[y * MAP_W + x] = 0;
         bridge[y * MAP_W + x] = 0;
+        cdeck[y * MAP_W + x] = 0;
     }
     // The central lake: a big organic body of water, the arena of the warships. Its shore bulges into bays toward the four corners and pulls back
     // toward the supply piles on the axes; a sandy beach rings it and two islands and some rocky islets break the open water. The canal runs into it
@@ -462,6 +463,22 @@ void Map::generate(MapLayout requested) {
         if (stormIslandInland((int)x, (int)y) > 3.0f)
             paintDisc(*this, x, y, 1.3f, T_ROCK, [](u8 t) { return t == T_DIRT; });
     }
+    // A structured storm base: a paved core plaza, four production pads and straight access roads.
+    auto stormRect = [&](int x0, int y0, int x1, int y1, u8 tile) {
+        for (int y = y0; y <= y1; ++y) for (int x = x0; x <= x1; ++x) {
+            if (!inMap(x, y) || stormIslandInland(x, y) <= 0.2f) continue;
+            tiles[y * MAP_W + x] = tile;
+        }
+    };
+    stormRect(30, 30, 36, 36, T_ROAD);                                   // core plaza
+    stormRect(20, 31, 24, 35, T_DIRT);                                   // barracks pad
+    stormRect(39, 31, 44, 35, T_DIRT);                                   // factory pad
+    stormRect(30, 19, 35, 23, T_DIRT);                                   // airbase pad
+    stormRect(30, 48, 35, 52, T_DIRT);                                   // harbor pad
+    stormRect(24, 32, 30, 34, T_ROAD);                                   // west road
+    stormRect(36, 32, 40, 34, T_ROAD);                                   // east road
+    stormRect(32, 23, 34, 30, T_ROAD);                                   // north road
+    stormRect(32, 36, 34, 48, T_ROAD);                                   // south road to the harbor
     // Remove small-islet records covered by the storm island; keep the first
     // four stable because discovery refers to those fixed indices.
     seaIslands.erase(std::remove_if(seaIslands.begin() + 4, seaIslands.end() - 1,

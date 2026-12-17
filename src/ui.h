@@ -23,6 +23,9 @@ struct MenuSettings {
     int enemyCount() const { int n = 0; for (int i = 0; i < 3; i++) if (enemyFaction[i] != 3) n++; return n; }
 };
 
+bool autosaveExists();
+void clearAutosave();
+
 struct Message { std::string text; float time; Color color; };
 
 // Cosmetic, render-side effects: they never touch the simulation, pause with the game and are capped, so they stay cheap.
@@ -165,6 +168,8 @@ struct Game {
     Rng fxRng{ 0xFA11 };
 
     void startGame();
+    bool saveAutosave();             // write the current match to the atomic autosave slot (save.cpp)
+    bool loadAutosave();             // restore the last autosave into a running match
     void update(float dt);          // called each frame; runs fixed sim ticks
     void render();
     void handleEvent(const SDL_Event& e);

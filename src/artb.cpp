@@ -803,6 +803,43 @@ void artBuilding(Canvas& c, Canvas& mask, int type) {
     case BR_INCOME:   cy ? minerCyber(b)    : oilwell(b);         break;
     case BR_NUKE:     cy ? nukeCyber(b)     : nukeClanker(b);     break;
     case BR_WALL:     wallBase(b);                                   break;
+    case BR_STORM_BASE: {
+        const Color wall = rgb(74, 86, 84), roof = rgb(139, 149, 143), dark = rgb(46, 54, 54), brass = rgb(170, 142, 92);
+        b.pad(rgb(78, 86, 86), rgb(42, 48, 48), 0.07f, 5);
+        b.block(7, 11, b.W - 14, b.H - 24, 11, roof, wall, 4);
+        b.block(16, 20, b.W - 32, b.H - 43, 6, wall, dark, 3);
+        if (type == B_STORM_BARRACKS) {
+            b.a.rect(b.W * 0.5f - 8, 14, 16, 22, 1, wall, 1.2f, 0.4f);
+            b.a.rect(b.W * 0.5f - 3, 17, 6, 12, 1, dark, 1, 0.4f);
+            b.a.rect(12, 18, 8, 9, 1, dark, 1, 0.4f); b.a.rect(b.W - 20, 18, 8, 9, 1, dark, 1, 0.4f);
+        } else if (type == B_STORM_FACTORY) {
+            b.a.rect(12, 14, 12, 16, 1, wall, 1.2f, 0.4f); b.a.rect(b.W - 24, 14, 12, 16, 1, wall, 1.2f, 0.4f);
+            b.a.rect(20, 20, b.W - 40, b.H - 44, 1, dark, 1.2f, 0.5f);
+            b.a.rect(b.W * 0.5f - 4, 8, 8, 14, 1, brass, 1, 0.3f);
+        } else if (type == B_STORM_AIRBASE) {
+            b.a.circle(b.W * 0.5f, b.H * 0.5f - 12, b.W * 0.24f, dark, 1.4f, 0.45f);
+            b.a.circle(b.W * 0.5f, b.H * 0.5f - 12, b.W * 0.10f, roof, 1.2f, 0.45f);
+            b.a.line(b.W * 0.5f - 12, b.H * 0.5f - 12, b.W * 0.5f + 12, b.H * 0.5f - 12, 2, rgba(brass, 180));
+        } else {
+            b.a.rect(8, b.H - 20, b.W - 16, 8, 1, dark, 1.2f, 0.5f);
+            b.a.cap(b.W - 22, b.H - 14, b.W - 30, 16, 2.2f, brass, 1.2f, 0.4f);
+            b.a.circle(14, 24, 6, wall, 1.2f, 0.4f);
+        }
+        b.mark(b.W * 0.5f - 9, b.H - 24, 18, 4);
+        break; }
+    case BR_CBRIDGE: {
+        const Color deck = rgb(142, 146, 148), seam = rgb(94, 100, 104), rail = rgb(188, 192, 194), warn = rgb(214, 174, 62);
+        b.pad(deck, seam, 0.03f, 6);
+        for (int i = 0; i < 5; i++) b.a.rect(b.W * 0.14f, 12.0f + i * (b.H - 24) / 5.0f, b.W * 0.72f, 2.2f, 0.5f, seam, 0.8f, 0);
+        b.a.rect(4, 4, b.W - 8, 5, 1, rail, 1.2f, 0.35f);
+        b.a.rect(4, b.H - 9, b.W - 8, 5, 1, rail, 1.2f, 0.35f);
+        for (int i = 0; i < 4; i++) {
+            b.a.rect(6, 12.0f + i * (b.H - 24) / 4.0f, 3, 4, 0.5f, warn, 0.8f, 0);
+            b.a.rect(b.W - 9, 12.0f + i * (b.H - 24) / 4.0f, 3, 4, 0.5f, warn, 0.8f, 0);
+        }
+        b.a.rect(b.W * 0.5f - 5, 8, 10, b.H - 16, 0.5f, rgba(rail, 120), 0.8f, 0);
+        b.mark(4, 4, b.W - 8, 6); b.mark(4, b.H - 10, b.W - 8, 6);
+        break; }
     default: break;   // (the naval yards and anti-nuke defences are drawn by artNavalBuilding)
     }
     c.outline(rgb(8, 10, 14, 150));

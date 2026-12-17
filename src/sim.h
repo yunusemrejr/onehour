@@ -222,6 +222,7 @@ struct Entity {
     u8 tntLeft = 0;                   // TNT charges it carries
     float tntNext = 0;                // sim time the next charge is ready (while it carries fewer than PHANTOM_TNT_MAX / AGENT_TNT_MAX)
     float agentShotAt = -100;         // Special Agent Q: sim time it last fired (a shot makes it easier to notice, see Sim::agentNotice)
+    bool stormUnit = false;           // spawned by Storm Island: changes hands with the Storm Core
 
     bool isUnit() const { return kind == EK_UNIT; }
     bool isBuilding() const { return kind == EK_BUILDING; }
@@ -521,6 +522,8 @@ public:
     static bool relicEnt(const Entity& e) { return e.isBuilding() && e.bt().relic; }
     void breakBridge(Entity& b, int by);       // the deck falls into the water: nobody crosses, whoever stood on it is lost (ships still pass under)
     void raiseBridge(Entity& b);               // a dozer finished raising it again: the deck is open
+    void updateConcreteDeck(Entity& b, bool open);   // player concrete bridge: open/close its footprint (water becomes passable deck)
+    void collapseConcreteBridge(Entity& b);          // destroyed player bridge: restore water and drown anyone on the deck
     bool relicClaimable(const Entity& u, const Entity& b) const;   // plain infantry walking into a relic structure nobody holds
     bool relicBuildable(int player) const;     // the army holds a Relic Command: its dozers may raise relic structures
     bool cmdRelicNuke(int player, Vec2 pos, bool force = false, Ref from = NOREF);   // a Hydra Silo the army holds fires (RELIC_SILO_*)
@@ -557,17 +560,25 @@ public:
     bool riotSpawnSpot(int victim, Vec2& out);
     Entity* riotPickTarget(Riot& r, Vec2 from);
     int riotersAlive() const;
-    // Storm island: one indestructible capture point and a replenishing garrison.
+    // Storm island: an indestructible core, four production bases and a garrison; all change hands with the core.
+    static constexpr int STORM_BASE_SLOTS = 4;
     Ref stormCore = NOREF;
     Ref stormGuards[12] = {};
-    float stormReplacementAt[12] = {};
-    int stormGuardOwner = -1;
-    bool stormCaptured = false;
+    Ref stormBases[STORM_BASE_SLOTS] = {};
+    float stormProduceAt[STORM_BASE_SLOTS] = {};
+    int stormProduceIndex[STORM_BASE_SLOTS] = {};
+    int stormOwner = -2;              // last applied owner (-1 neutral, >=0 army, -2 uninitialised)
     float stormPatrolAt = 0;
     void initStormIsland();
     void updateStormIsland();
     static bool isStormCore(const Entity& b) {
         return b.isBuilding() && b.type == B_STORM_CORE;
+    }
+    static bool isStormBase(const Entity& b) {
+        return b.isBuilding() && b.bt().role == BR_STORM_BASE;
+    }
+    static bool isConcreteBridge(const Entity& b) {
+        return b.isBuilding() && b.bt().role == BR_CBRIDGE;
     }
 
     struct Fallout { Vec2 pos; float r; float t; float tick; float power = 1.0f; int owner = -1; bool enemyOnly = false; float life = FALLOUT_LIFE; int visTag = 0; bool toxic = false; bool permanent = false; };   // toxic: a laser commando's cloud (Sim::toxicCloud)   // life: seconds it lasts (an Underground Nuke's three times as long); visTag: the FX_FALLOUT haze it is drawn as
@@ -679,7 +690,7 @@ public:
     float deepNukeWait(int player) const;     // seconds until the soonest silo is ready (0 = ready, -1 = no silo)
     static bool hardened(const Entity& b);    // a finished bunker or Underground Nuke silo: doors/hatch first, plating, and only troops can finish it with conventional fire - warheads ignore the floor and can destroy it
     static bool wall(const Entity& b) { return b.isBuilding() && b.bt().role == BR_WALL; }
-    static bool invulnerable(const Entity& b) { return b.isBuilding() && (invulnerableRole(b.bt().role) || isStormCore(b) || (b.constructed && b.bt().role == BR_SPIRE)); }   // island launchers and Bastion Walls: never damaged, they only burn
+    static bool invulnerable(const Entity& b) { return b.isBuilding() && (invulnerableRole(b.bt().role) || isStormBase(b) || isStormCore(b) || (b.constructed && b.bt().role == BR_SPIRE)); }   // island launchers and Bastion Walls: never damaged, they only burn
     static bool swimmer(const Entity& e) { return e.isUnit() && !e.isAir() && e.ut().role == UR_SPY; }   // infiltrators paddle across water they cannot walk round (see SWIM_COST)
     static bool climber(const Entity& e) { return e.isUnit() && phantomType(e.type); }   // the Phantom Jeep drives over everything but Bastion Walls and non-wall structures (Map::climbPassable)
     static bool agentUnit(const Entity& e) { return e.isUnit() && agentType(e.type); }   // Special Agent Q leaps walls, rock and trees like a Phantom and swims (see sim_agent.cpp)
@@ -692,7 +703,7 @@ public:
     // computer army - an ally's structure (the human takes it over; the ally is not asked)
     bool allyTakeable(int player, const Entity& b) const { return b.isBuilding() && player >= 0 && b.owner >= 0 && b.owner != player && !players[player].isAI && !enemies(player, b.owner); }
     bool spyMayTake(int player, const Entity& b) const {
-        if (b.isBuilding() && (b.bt().role == BR_SPIRE || b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return false;
+        if (b.isBuilding() && (b.bt().role == BR_SPIRE || b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER || b.bt().role == BR_STORM_BASE)) return false;
         return enemies(player, b.owner) || neutralTakeable(b) || allyTakeable(player, b);
     }
     // ---- Special Agent Q (sim_agent.cpp)
@@ -831,6 +842,8 @@ public:
     int antiNukeLinked(const Entity& b) const;               // working Anti-Nuke Lasers of the same army standing close by (they share tracking: see ANTINUKE_LINK)
     float antiNukeShot(const Entity& b) const;               // its own chance of getting a warhead it engages
     void applyDamagePublic(Entity& tgt, float dmg, int attackerOwner, Ref attacker) { applyDamage(tgt, dmg, attackerOwner, attacker, nullptr); }   // (test scenes; no nuke flag: floors apply)
+    void afterLoad();   // rebuild runtime caches after an autosave is loaded (save.cpp)
+    void clearSaveTransient();   // clear private transient containers for a save snapshot (save.cpp)
     void nukeBlastPublic(const Nuke& n) { nukeBlast(n); }   // (test scenes: detonate a warhead directly)
     void boardQuiet(Entity& u, Entity& c) { board(u, c, true); }   // put a soldier aboard a carrier at once (test scenes; the game walks them in with cmdEnter)
     Vec2 navalExit(const Entity& yard) const;                // where a ship leaves the yard into the water

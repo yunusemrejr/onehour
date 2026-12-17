@@ -3210,6 +3210,8 @@ static bool fireShot(int ticks) {
 
 bool armyIslandTest(u64 seed);
 bool stormIslandTest(u64 seed);
+bool bridgeTest(u64 seed);
+bool saveTest(u64 seed);
 bool tempestTest(u64 seed);
 bool tempestGallery(const char* path);
 int main(int argc, char** argv) {
@@ -3220,7 +3222,7 @@ int main(int argc, char** argv) {
     int scale = 0; int reqW = 0, reqH = 0; bool software = false; bool headless = false;
     bool sampleFrames = false;
     const char* gallery = nullptr;
-    int selftestSecs = -1; const char* shot = nullptr; const char* sheetPath = nullptr; int ticks = 0; u64 seed = 12345; Faction faction = F_CYBER; int players = 4; int d0 = 3; bool swap = false; int viewPlayer = 0; bool allAi = false; int trainN = 0, evalN = 0, evalAiN = 0, evalDiffN = 0; bool autostart = false; int benchFrames = 0; int lateMin = 0;
+    int selftestSecs = -1; const char* shot = nullptr; const char* sheetPath = nullptr; int ticks = 0; u64 seed = 12345; Faction faction = F_CYBER; int players = 4; int d0 = 3; bool swap = false; int viewPlayer = 0; bool allAi = false; int trainN = 0, evalN = 0, evalAiN = 0, evalDiffN = 0; bool autostart = false; bool continueSave = false; int benchFrames = 0; int lateMin = 0;
     for (int i = 1; i < argc; i++) {   // the headless scene tests check one mechanic each in scenes that run for minutes: no riots in them (full matches - the game,
         std::string a = argv[i];         // --selftest, --fuzztest, --determinismtest, the AI evaluations - keep them; --civiltest switches them on where it tests them)
         if ((a.find("test") != std::string::npos || a.find("matrix") != std::string::npos || a == "--scenario") && a != "--selftest" && a != "--fuzztest" && a != "--determinismtest") Sim::riotsDefault = false;
@@ -3244,9 +3246,12 @@ int main(int argc, char** argv) {
             g_game.menu.home = int(pos-options)-1;
         }
         else if (a == "--signal") g_game.menu.signalRun = true;
+        else if (a == "--continue") continueSave = true;
         else if (a == "--signaltest") return signalTest() ? 0 : 1;
         else if (a == "--armyislandtest") return armyIslandTest(seed) ? 0 : 1;
         else if (a == "--stormislandtest") return stormIslandTest(seed) ? 0 : 1;
+        else if (a == "--bridgetest") return bridgeTest(seed) ? 0 : 1;
+        else if (a == "--savetest") return saveTest(seed) ? 0 : 1;
         else if (a == "--tempesttest") return tempestTest(seed) ? 0 : 1;
         else if (a == "--maptest") return mapLayoutsTest() ? 0 : 1;
         else if (a == "--gallery" && i+1 < argc) { gallery = argv[++i]; headless = software = true; }
@@ -4741,23 +4746,31 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (continueSave) { if (!g_game.loadAutosave()) { fprintf(stderr, "No usable autosave to continue.\n"); g_gfx.shutdown(); SDL_Quit(); return 1; } }
     if (autostart) { g_game.startGame(); if (allAi) { g_sim.players[0].isAI = true; g_ai.init(seed); } g_game.speed = 3.0f; }
     g_game.scienceBreaks = !getenv("ONEHOUR_NOSCIENCE");   // (the real game loop only: every ten real minutes of play a lesson, at any game speed)
     u64 freq = SDL_GetPerformanceFrequency();
     u64 last = SDL_GetPerformanceCounter();
     const bool fpsLog = getenv("ONEHOUR_FPSLOG") != nullptr;
+    float lastAutosave = g_game.wallTime;
     bool running = true;
     void leaveMatchLearning();   // (ui.cpp: the window closed mid-match - the opponent models keep what it showed)
     while (running) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
-            if (e.type == SDL_QUIT) running = false;
+            if (e.type == SDL_QUIT) { if (g_game.state == GS_PLAYING && !g_sim.gameOver) g_game.saveAutosave(); running = false; }
             else {
                 if (e.type == SDL_WINDOWEVENT && (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED || e.window.event == SDL_WINDOWEVENT_RESIZED)) g_gfx.onResize();
                 g_game.handleEvent(e);
             }
         }
-        if (g_game.quitRequested) running = false;
+        if (g_game.state == GS_PLAYING && !g_sim.gameOver && g_game.wallTime - lastAutosave >= 5.0f) {
+            if (g_game.saveAutosave()) lastAutosave = g_game.wallTime;
+        }
+        if (g_game.quitRequested) {
+            if (g_game.state == GS_PLAYING && !g_sim.gameOver) g_game.saveAutosave();
+            running = false;
+        }
         u64 now = SDL_GetPerformanceCounter();
         float dt = (float)((now - last) / (double)freq);
         last = now;

@@ -54,6 +54,7 @@ bool Sim::cmdCrown(int player, Ref spire, Vec2 at) {
 
 void Sim::crownHit(Entity& e, int owner) {
     if (isStormCore(e) || (e.isBuilding() && e.constructed && e.bt().role == BR_SPIRE)) return;
+    if (e.isBuilding() && (e.bt().role == BR_FWALL || e.bt().role == BR_TECH || e.bt().role == BR_STORM_BASE)) return;   // Bastion Walls and Data Centers / Arms Labs survive the Crown strike untouched
     if (bridgeEnt(e)) { if (e.constructed) breakBridge(e, owner); return; }
     if (districtBlock(e)) { if (e.constructed) collapseBlock(e, owner); else e.progress = 0; return; }
     if (e.isBuilding() && (isHq(e) || hellBunker(e.type))) {

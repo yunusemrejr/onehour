@@ -120,6 +120,8 @@ enum BuildRole { BR_HQ = 0, BR_POWER, BR_SUPPLY, BR_BARRACKS, BR_FACTORY, BR_AIR
                  BR_RELICSILO,   // Relic Hydra Silo: an old missile silo whose warhead splits into several over the target (RELIC_SILO_*)
                  BR_BRIDGE,      // a bridge over the canal: nobody's, broken by fire and raised again by any dozer (see BRIDGE_*)
                  BR_SPIRE, BR_STORM_CORE,
+                 BR_STORM_BASE, // Storm Island production base: indestructible, changes hands with the Storm Core and produces continuously
+                 BR_CBRIDGE,     // player-built concrete bridge section: expensive, fragile, can be laid on land or water step by step
                  BR_NONE };      // (no structure builds it: the Hotline Strike fighters)
 
 enum BuildTypeId {
@@ -150,6 +152,8 @@ enum BuildTypeId {
     B_C_HELLBUNKER, B_K_HELLBUNKER,   // Bunkers from Hell (see hellBunker)
     B_C_SPIRE, B_K_SPIRE,
     B_STORM_CORE,
+    B_STORM_BARRACKS, B_STORM_FACTORY, B_STORM_AIRBASE, B_STORM_HARBOR,
+    B_C_BRIDGE, B_K_BRIDGE,
     B_COUNT
 };
 
@@ -287,9 +291,9 @@ static const float DERRICK_PERIOD = 10.0f;
 static const float DEPOT_RADIUS = 7.0f;        // tiles round a Field Depot in which its holder's (and allies') units are mended
 static const float DEPOT_HEAL = 0.02f;         // fraction of full health a unit there gets back each second (never less than 6 points)
 inline bool wallRole(BuildRole r) { return r == BR_WALL || r == BR_FWALL; }   // 1x1 segments meant to be chained into a line (no gap rules)
-inline bool neutralRole(BuildRole r) { return r == BR_STORM_CORE || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_BRIDGE; }   // placed by the map generator: never raised by a dozer, never sold
+inline bool neutralRole(BuildRole r) { return r == BR_STORM_CORE || r == BR_STORM_BASE || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_BRIDGE; }   // placed by the map generator: never raised by a dozer, never sold
 inline bool invulnerableRole(BuildRole r) { return r == BR_FWALL; }   // nothing damages them and nobody takes them: they only burn (see Entity.heat) (the island launchers can be destroyed now)
-inline bool civilianRole(BuildRole r) { return r == BR_CIVIC || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_FWALL || r == BR_WAYMAKER || r == BR_BRIDGE; }   // no Rugged / Hyper / roof-gun upgrades
+inline bool civilianRole(BuildRole r) { return r == BR_CIVIC || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_FWALL || r == BR_WAYMAKER || r == BR_BRIDGE || r == BR_STORM_BASE || r == BR_STORM_CORE; }   // no Rugged / Hyper / roof-gun upgrades
 inline bool noArmyUpgrades(const BuildType& b) { return civilianRole(b.role) || b.relic; }   // (and the relic structures: their own plating, not the army's)
 // Waymaker: a dozer places it like a structure on trees, rocks or a ridge (never on water, a bridge, a structure or a supply pile) and it clears the
 // whole footprint into open, walkable ground by itself in WAYMAKER_TIME seconds: no dozer has to reach it, so a dozer can cut its own way into
@@ -816,6 +820,10 @@ static const float ISLAND_NUKE_NUKE = 0.30f;
 // ---- Bridges over the canal: nobody's, they never fall for good. Enough fire breaks the deck (the span drops into the water: whoever stands on it falls in,
 // ground units can no longer cross; ships still pass under), and any army's dozer raises it again in BUILDS[B_BRIDGE].buildTime seconds of work.
 static const int   BRIDGE_W = 3, BRIDGE_L = 12;   // a deck runs north-south: 3 tiles wide, 12 long (10 of water and a tile of each bank)
+// Player-built concrete bridge sections (BR_CBRIDGE): expensive, fragile, ordinary army structures (upgrades and all protections apply).
+static const int   CBRIDGE_COST = 4800;          // dollars per 3x3 section: a crossing is a major investment
+static const float CBRIDGE_HP = 1500.0f;         // deliberately fragile for its price
+static const float CBRIDGE_TIME = 18.0f;         // seconds of dozer work per section
 static const float BRIDGE_HELP_RANGE = 16.0f;     // tiles: an idle dozer this close to a broken bridge goes and raises it on its own
 // ---- Nuclear submarines (U_C_SUB / U_K_SUB): no army may have more than SUB_MAX. Surfaced, a submarine is a low hull that only something close sees
 // (SUB_SPOT tiles); dived (Entity.submerged), nothing finds it at all - no ship, no aircraft, no other submarine, no scan - and nothing can hurt it, warheads

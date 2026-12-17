@@ -57,6 +57,62 @@ void Sim::raiseBridge(Entity& b) {
     emit(EV_SOUND, -1, SND_BUILD_DONE, b.pos);
 }
 
+// Player-built concrete bridge sections (BR_CBRIDGE): open/close water tiles in their footprint. Unlike the neutral canal bridge a destroyed section
+// is gone for good (its tiles are reserved only while the structure stands, and its owner rebuilds from the shore).
+void Sim::updateConcreteDeck(Entity& b, bool open) {
+    if (!isConcreteBridge(b)) return;
+    for (int j = 0; j < b.bt().h; j++) for (int i = 0; i < b.bt().w; i++) {
+        int x = b.tx + i, y = b.ty + j;
+        if (!inMap(x, y)) continue;
+        int k = y * MAP_W + x;
+        g_map.cdeck[k] = 1;
+        if (g_map.tiles[k] != T_WATER) continue;
+        if (open) g_map.blocked[k] &= (u8)~1; else g_map.blocked[k] |= 1;
+    }
+    g_map.regionDirty = true;
+}
+
+void Sim::collapseConcreteBridge(Entity& b) {
+    if (!isConcreteBridge(b)) return;
+    const bool wasOpen = b.constructed;
+    for (int j = 0; j < b.bt().h; j++) for (int i = 0; i < b.bt().w; i++) {
+        int x = b.tx + i, y = b.ty + j;
+        if (!inMap(x, y)) continue;
+        int k = y * MAP_W + x;
+        g_map.cdeck[k] = 0;
+        if (g_map.tiles[k] == T_WATER) g_map.blocked[k] |= 1;
+    }
+    g_map.regionDirty = true;
+    if (!wasOpen) return;
+    const float x0 = b.tx * (float)TILE, y0 = b.ty * (float)TILE, x1 = x0 + b.bt().w * TILE, y1 = y0 + b.bt().h * TILE;
+    // whoever stands on the water part of the fallen deck goes into the sea (an infiltrator swims for it, anything else is lost)
+    for (size_t idx = 0; idx < ents.size(); ++idx) {
+        Entity& u = ents[idx];
+        if (!u.alive || !u.isUnit() || u.isAir() || u.ut().naval || u.carrier.valid() || u.fall > 0) continue;
+        if (u.pos.x < x0 || u.pos.x >= x1 || u.pos.y < y0 || u.pos.y >= y1) continue;
+        int tx = tileOf(u.pos.x), ty = tileOf(u.pos.y);
+        if (!inMap(tx, ty) || g_map.tiles[ty * MAP_W + tx] != T_WATER) continue;
+        if (swimmer(u) || agentUnit(u)) continue;   // infiltrators and Agent Q can swim to shore
+        fx.push_back({FX_RING, u.pos, u.pos, 0, 0.6f, rgb(220, 240, 255), 18.0f});
+        destroy(u, true);
+    }
+    for (size_t idx = 0; idx < ents.size(); ++idx) {
+        Entity& u = ents[idx];
+        if (!u.alive || !u.isUnit() || u.isAir() || u.ut().naval || u.path.empty()) continue;
+        for (size_t k = u.pathIdx; k < u.path.size(); k++) {
+            const Vec2& w = u.path[k];
+            if (w.x >= x0 - TILE && w.x < x1 + TILE && w.y >= y0 - TILE && w.y < y1 + TILE) { u.path.clear(); u.pathIdx = 0; u.repathTimer = 0; break; }
+        }
+    }
+    for (int k = 0; k < 10; k++) {
+        Vec2 p(x0 + rng.f(6, b.bt().w * TILE - 6), y0 + rng.f(6, b.bt().h * TILE - 6));
+        fx.push_back({FX_EXPLODE, p, p, -rng.f(0, 0.4f), 0.7f, rgb(255, 180, 70), rng.f(12, 22)});
+        fx.push_back({FX_SMOKE, p, p, -rng.f(0, 0.5f), 2.4f, rgb(70, 64, 58), rng.f(10, 20), Vec2(rng.f(-8, 8), rng.f(-26, -10))});
+    }
+    emit(EV_SOUND, -1, SND_COLLAPSE, b.pos);
+    emit(EV_SOUND, -1, SND_SPLASH, b.pos);
+}
+
 // ------------------------------------------------------------ the relic bases
 // A relic structure nobody holds is dormant and open: an army's infantry walk in and claim it (slower than a spy, RELIC_CLAIM), and from then on it
 // is theirs like any structure they built - until an enemy spy takes it or it is destroyed.

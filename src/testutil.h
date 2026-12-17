@@ -22,7 +22,7 @@ inline void flattenArena(Vec2 c, int hx, int hy) {
     int cx = tileOf(c.x), cy = tileOf(c.y);
     for (int y = std::max(1, cy - hy); y <= std::min(MAP_H - 2, cy + hy); y++) for (int x = std::max(1, cx - hx); x <= std::min(MAP_W - 2, cx + hx); x++) {
         int i = y * MAP_W + x;
-        g_map.tiles[i] = T_GRASS; g_map.blocked[i] &= ~1; g_map.bridge[i] = 0;
+        g_map.tiles[i] = T_GRASS; g_map.blocked[i] &= ~1; g_map.bridge[i] = 0; g_map.cdeck[i] = 0;
     }
     g_map.touch();
 }
