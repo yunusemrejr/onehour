@@ -21,16 +21,18 @@ BUILD_DIR ?= build
 OBJ := $(patsubst src/%.cpp,$(BUILD_DIR)/%.o,$(SRC))
 BIN := $(BUILD_DIR)/onehour
 
+.DELETE_ON_ERROR:
+
 all: $(BIN)
 
 $(BIN): $(OBJ)
-	$(CXX) $(CXXFLAGS) -o $@ $(OBJ) $(SDL_LIBS) $(LDFLAGS) -lm
+	trap 'rm -f $@.tmp.$$$$' EXIT; trap 'rm -f $@.tmp.$$$$; exit 130' INT; trap 'rm -f $@.tmp.$$$$; exit 143' TERM; $(CXX) $(CXXFLAGS) -o $@.tmp.$$$$ $(OBJ) $(SDL_LIBS) $(LDFLAGS) -lm && mv -f $@.tmp.$$$$ $@
 
 # Rebuild legacy objects once before relying on compiler-generated header dependencies.
 -include $(OBJ:.o=.d)
 
 $(BUILD_DIR)/%.o: src/%.cpp Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -c $< -o $@
+	trap 'rm -f $@.tmp.$$$$ $(@:.o=.d).tmp.$$$$' EXIT; trap 'rm -f $@.tmp.$$$$ $(@:.o=.d).tmp.$$$$; exit 130' INT; trap 'rm -f $@.tmp.$$$$ $(@:.o=.d).tmp.$$$$; exit 143' TERM; $(CXX) $(CXXFLAGS) $(SDL_CFLAGS) -MMD -MP -MF $(@:.o=.d).tmp.$$$$ -MT $@ -c $< -o $@.tmp.$$$$ && mv -f $(@:.o=.d).tmp.$$$$ $(@:.o=.d) && mv -f $@.tmp.$$$$ $@
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)

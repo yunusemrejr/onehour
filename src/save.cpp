@@ -51,7 +51,9 @@ struct Reader {
     }
     bool bytes(void* out, size_t k) {
         if (!ok || off + k > n) { ok = false; return false; }
-        if (k) std::memcpy(out, p + off, k); off += k; return true;
+        if (k) std::memcpy(out, p + off, k);
+        off += k;
+        return true;
     }
     template <class T> bool vpod(std::vector<T>& v, size_t maxCount = 4000000) {
         u32 cnt = 0; if (!pod(cnt) || cnt > maxCount) { ok = false; return false; }
