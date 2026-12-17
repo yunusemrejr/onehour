@@ -16,11 +16,27 @@ if ! ldconfig -p 2>/dev/null | grep -q 'libSDL2-2.0.so.0' && [ ! -e /usr/lib/x86
 fi
 
 mkdir -p build
-(
-  if command -v flock >/dev/null 2>&1; then flock 9; fi
-  find build -maxdepth 1 \( \( -name '*.o' -o -name '*.d' -o -name 'onehour' \) -size 0 -o -name '*.tmp.*' \) -delete
-  make -s -j"$(nproc)"
-) 9>build/.lock || { echo "build failed"; exit 1; }
+exec 9>build/.lock
+locked=0
+if command -v flock >/dev/null 2>&1; then
+  flock 9
+  locked=1
+fi
+find build -maxdepth 1 -type f \( -name '*.o' -o -name 'onehour' \) -size 0 -delete
+for d in build/*.d; do
+  if [ -f "$d" ] && [ ! -s "$d" ]; then
+    rm -f "$d" "${d%.d}.o"
+  fi
+done
+if [ "$locked" -eq 1 ]; then
+  find build -maxdepth 1 -type f -name '*.tmp.*' -delete
+fi
+if ! make -s -j"$(nproc)"; then
+  exec 9>&-
+  echo "build failed"
+  exit 1
+fi
+exec 9>&-
 
 # Prefer the platform's native windowing; SDL picks Wayland or X11 itself.
 exec ./build/onehour "$@"
