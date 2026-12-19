@@ -555,7 +555,7 @@ void AiPlayer::islandOps() {
                     }
                 }
                 Vec2 site;
-                return trimForHq(dr, base+BR_HQ, buildNear, 16, site, true);
+                return trimForHq(dr, base+BR_HQ, buildNear, 16, site);
             };
             bool lake = false;
             for (const auto& i : g_map.islands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.r, i.r)) { lake = true; break; }
@@ -572,7 +572,7 @@ void AiPlayer::islandOps() {
         for (auto& e : S.ents) if (e.alive && e.owner == player && e.isUnit() && e.ut().role == UR_DOZER &&
             !civicDozerType(e.type) && !e.carrier.valid() && e.fall <= 0 && !dozerReserved(S.refOf(e)) &&
             (e.order == O_IDLE || (e.order == O_BUILD && S.get(e.targetEnt) && S.get(e.targetEnt)->constructed)) &&
-            !g_map.sameGround(e.pos, home) && dist(e.pos, anchor->pos) < 30 * TILE) {
+            g_map.sameGround(e.pos, g_map.nearestFree(anchor->pos, 6)) && dist(e.pos, anchor->pos) < 30 * TILE) {
             builder = &e; break;
         }
         if (!builder) continue;
@@ -586,11 +586,7 @@ void AiPlayer::islandOps() {
             if (has || !S.buildAvailable(player, type) || pl.money < BUILDS[type].cost + 1400) continue;
             if (empireBuildAt(dr, type, anchor->pos, 14)) break;
             Vec2 cleared;
-            if (trimForHq(dr, type, anchor->pos, 26, cleared, true)) break;
-            if (dist(c.ground, anchor->pos) > 8 * TILE) {   // (a colony's open landing clearing may be nearer its centre than a distant foothold)
-                if (empireBuildAt(dr, type, c.ground, 18)) break;
-                if (trimForHq(dr, type, c.ground, 14, cleared, true)) break;
-            }
+            if (trimForHq(dr, type, anchor->pos, 10, cleared)) break;
         }
     }
     auto finish = [&](bool failed) {
