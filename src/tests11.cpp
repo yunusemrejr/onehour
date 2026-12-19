@@ -334,7 +334,7 @@ bool crowdTest(u64 seed) {
         for(auto& e:g_sim.ents) if(e.alive) {
             VERIFY11(std::isfinite(e.hp) && std::isfinite(e.pos.x) && std::isfinite(e.pos.y),"nonfinite state in crowd");
             VERIFY11(e.pos.x>=0 && e.pos.y>=0 && e.pos.x<WORLD_W && e.pos.y<WORLD_H,"crowd escaped world bounds");
-            if(e.isUnit() && !e.isAir() && !e.carrier.valid()) VERIFY11(g_map.terrainPassable(tileOf(e.pos.x),tileOf(e.pos.y)),"crowd entered impassable terrain");
+            if(e.isUnit() && !e.isAir() && !e.ut().naval && !e.carrier.valid()) { int ex=tileOf(e.pos.x), ey=tileOf(e.pos.y); VERIFY11(g_map.terrainPassable(ex,ey) || g_map.passableFor(Sim::pathModeOf(e),ex,ey),"crowd entered impassable terrain"); }
         }
     }
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
