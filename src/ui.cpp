@@ -365,6 +365,7 @@ void Game::scroll(float dt) {
         if (mouseY >= SCREEN_H - 1 - edge && mouseX >= INFO_X && mouseX < GRID_X) d.y += 1;
     }
     if (cam.x != camLast.x || cam.y != camLast.y) camVel = Vec2();   // a minimap click, jump key or cutscene moved the view: drop any glide
+    d.x = clampf(d.x, -1.0f, 1.0f); d.y = clampf(d.y, -1.0f, 1.0f);   // key + edge on the same axis still count once (max 720 px/s, never 1440)
     if (d.x != 0 && d.y != 0) d = d * 0.7071f;              // diagonal panning is not 40% faster than straight
     // eased pan: the camera picks up speed over a few frames and glides to a stop when the key or edge is released (dt-based, so the feel is
     // the same at 30, 60 or 144 fps instead of stepping a fixed number of pixels per frame)
