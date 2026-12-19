@@ -112,6 +112,25 @@ void antiNukeLaser(Model& m) {
     post(m, cx, cy + 2, 63.6f, 66.0f, 6.4f, OWNER).bev(0.4f);                                       // the drum wears the owner's colour
     m.cyl('z', cx, cy + 2, 66.4f, 5.0f, 0.4f, cGlow).m(EMIT);
     m.cyl('z', cx, cy + 2, 66.9f, 1.8f, 0.4f, sSilver).m(METAL);                                  // hot focus at the centre
+    // four corner sentry posts with cyan beacons, a targeting dish on the north edge and coolant conduits
+    for (int i = 0; i < 4; i++) {
+        const float px = (i & 1) ? 55.5f : 8.5f, py = (i & 2) ? 55.5f : 8.5f;
+        m.slab(px, py, 3.0f, 3.0f, 0.9f, 4.2f, cWall2).t(T_PANEL, 4).bev(0.4f);
+        m.cyl('z', px, py, 5.6f, 1.6f, 0.8f, cTrim).bev(0.2f);
+        m.ball(px, py, 6.9f, 0.8f, 0.8f, 0.8f, cGlow).m(EMIT);
+    }
+    m.slab(32, 5.8f, 4.2f, 2.4f, 0.9f, 2.8f, cWall2).t(T_PANEL, 5).bev(0.3f);
+    m.rod({ 32, 5.8f, 2.8f }, { 32, 5.8f, 15.2f }, 0.4f, cSteel).m(METAL);
+    m.dome(32, 5.8f, 16.2f, 3.8f, 3.8f, 1.4f, cTrim).bev(0.2f);
+    m.ball(32, 5.8f, 18.0f, 0.8f, 0.8f, 0.8f, cGlow).m(EMIT);
+    m.box(18.5f, 34, 12.4f, 3.6f, 0.35f, 0.35f, kHaz).t(T_HAZARD, 1.4f, cDark).bev(0.1f);
+    m.box(45.5f, 34, 12.4f, 3.6f, 0.35f, 0.35f, kHaz).t(T_HAZARD, 1.4f, cDark).bev(0.1f);
+    m.rod({ 23.2f, 38, 9.2f }, { 28.8f, 40, 12.0f }, 0.55f, cSteel).m(METAL);
+    m.rod({ 40.8f, 38, 9.2f }, { 35.2f, 40, 12.0f }, 0.55f, cSteel).m(METAL);
+    for (int k = 0; k < 4; k++) {   // heat-sink vanes on the pylon skirt
+        const float a = k * 1.5708f + 0.7854f;
+        m.box(cx + std::cos(a) * 5.4f, cy + 2 + std::sin(a) * 5.4f, 14.0f, 0.7f, 1.7f, 4.2f, cSteel).m(METAL).t(T_RIBS, 1.2f).bev(0.15f);
+    }
 }
 static void cAntiNuke(Model& m, int) { antiNukeLaser(m); }
 M3D_BUILD(B_C_ANTINUKE, cAntiNuke)
@@ -137,6 +156,20 @@ void antiNukeMissiles(Model& m) {
     m.box(20, 38.6f, zh(12) + 0.3f, 12, 3.0f, 0.3f, OWNER).bev(0.1f);                                 // owner's team mark on the slab
     m.box(56, 47, 1.9f, 2.5f, 2.6f, 1.9f, kSteel).t(T_RIBS, 1.2f).bev(0.2f);
     m.box(4.5f, 50, 2.4f, 2.2f, 2.6f, 2.4f, kWall).t(T_PANEL, 2).bev(0.2f);
+    // low blast wall behind the silo, a generator on the south-west pad and ammo crates to the south-east
+    blockAt(m, 2, 5, 48, 5.5f, 0.9f, zh(6), kConc).m(MATTE).t(T_PANEL, 8).bev(0.4f);
+    m.box(26, 10.6f, zh(6) + 0.4f, 20, 0.6f, 0.35f, kHaz).t(T_HAZARD, 2.0f, kDark).bev(0.08f);
+    blockAt(m, 2, 57, 11, 5.5f, 0.9f, zh(6), kSteel).t(T_RIBS, 1.5f).bev(0.3f);
+    m.box(7.5f, 62.6f, zh(6) + 0.3f, 4.0f, 0.3f, 0.7f, kGlow).m(EMIT);
+    m.rod({ 12.5f, 59.5f, 3.4f }, { 17, 57, 3.4f }, 0.55f, kSteel).m(METAL);
+    blockAt(m, 45, 57, 8, 5, 0.9f, zh(4), kWall).t(T_PANEL, 4).bev(0.3f);
+    blockAt(m, 54, 58, 5, 4, 0.9f, zh(3), kRust).t(T_PANEL, 3).bev(0.3f);
+    for (int i = 0; i < 4; i++) {   // corner bollards with amber lamps
+        const float px = (i & 1) ? 60.0f : 4.0f, py = (i & 2) ? 60.0f : 4.0f;
+        m.cyl('z', px, py, 0.9f + 4.5f, 1.3f, 4.5f, kConc).bev(0.25f);
+        m.ball(px, py, 6.3f, 0.75f, 0.75f, 0.75f, kGlow).m(EMIT);
+    }
+    for (int i = 0; i < 4; i++) m.cyl('z', mx[i], my[i], 26.0f, 1.48f, 0.5f, kHaz).bev(0.1f);   // hazard bands on the interceptors
 }
 static void kAntiNuke(Model& m, int) { antiNukeMissiles(m); }
 M3D_BUILD(B_K_ANTINUKE, kAntiNuke)

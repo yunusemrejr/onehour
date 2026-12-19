@@ -31,6 +31,19 @@ static void kPower(Model& m, int) {
     m.box(80, 52, 13.4f, 3.0f, 1.2f, 0.3f, kHaz).t(T_HAZARD, 1.6f, kDark).bev(0.1f);
     m.rod({ 69, 44, 8 }, { 73, 50, 8 }, 0.9f, kSteel).m(METAL);
     for (int i = 0; i < 3; i++) m.cyl('z', 9 + i * 5.4f, 58, 3.4f, 2.3f, 2.5f, i == 1 ? kRust : kWall).t(T_BAND, 0.8f, kDark).bev(0.3f);   // drums
+    // roof turbine vents and a ridge aerial
+    m.cyl('z', 58, 31, 24.2f, 3.0f, 1.4f, kSteel).m(METAL).t(T_GRILLE, 1.2f).bev(0.2f);
+    m.rod({ 73, 12, 0.9f }, { 73, 12, 31.0f }, 0.5f, kSteel).m(METAL);
+    m.ball(73, 12, 31.8f, 0.9f, 0.9f, 0.9f, C(0xFF5A3C)).m(EMIT);
+    // water tank and feed pump on the south-west yard, cabled to the hall
+    m.cyl('z', 27, 57, 5.4f, 4.2f, 4.5f, kWall).t(T_PANEL, 5).bev(0.5f);
+    m.cyl('z', 27, 57, 10.0f, 4.3f, 0.5f, kRust).bev(0.3f);
+    m.rod({ 27, 57, 4.0f }, { 34, 55, 4.0f }, 0.8f, kSteel).m(METAL);
+    m.box(38, 56, 2.5f, 2.2f, 3.0f, 1.6f, kSteel).bev(0.3f);
+    m.box(38, 56, 4.4f, 1.4f, 1.8f, 0.35f, kHaz).t(T_HAZARD, 1.4f, kDark).bev(0.1f);
+    // wall lanterns along the south face and a fuel dump on the east edge
+    for (float x : { 12.0f, 28.0f, 62.0f }) m.box(x, 50.6f, 14.8f, 1.3f, 0.4f, 0.5f, kGlow).m(EMIT);
+    for (int i = 0; i < 2; i++) m.cyl('z', 92.0f, 8 + i * 5.5f, 3.1f, 1.9f, 2.2f, i ? kRust : kWall).t(T_BAND, 0.7f, kDark).bev(0.2f);
 }
 M3D_BUILD(B_K_POWER, kPower)
 
@@ -68,5 +81,23 @@ static void cPower(Model& m, int) {
     m.box(88, 60, 30, 5.0f, 0.4f, 0.4f, cSteel).m(METAL); m.box(88, 60, 40, 4.0f, 0.4f, 0.4f, cSteel).m(METAL);
     m.ball(88, 60, 45, 1.0f, 1.0f, 1.0f, C(0xFF5A48)).m(EMIT);
     m.box(66, 61.5f, 1.2f, 10, 1.2f, 0.25f, C(0xE8C23E)).t(T_HAZARD, 2.2f, cDark).bev(0.1f);
+    // a vent stack and beacon on the containment dome, plus a pipe bridge across to the vessel
+    m.cyl('z', 28, 42, 25.0f, 1.4f, 3.2f, cSteel).m(METAL).bev(0.2f);
+    m.cyl('z', 28, 42, 28.4f, 2.0f, 0.35f, cTrim).bev(0.15f);
+    m.ball(28, 42, 29.2f, 0.9f, 0.9f, 0.9f, cGlow).m(EMIT);
+    m.rod({ 32, 26, 7.4f }, { 60, 30, 7.4f }, 0.9f, cSteel).m(METAL);
+    // north-east sensor tower with crossbars and a warning lamp
+    m.slab(85, 13, 4.6f, 4.6f, 0.9f, 2.2f, cWall2).t(T_PANEL, 5).bev(0.3f);
+    m.rod({ 85, 13, 2.8f }, { 85, 13, 26.0f }, 0.55f, cSteel).m(METAL);
+    m.box(85, 13, 20.5f, 5.0f, 0.5f, 0.4f, cSteel).m(METAL);
+    m.box(85, 13, 24.5f, 3.4f, 0.4f, 0.35f, cTrim).m(METAL);
+    m.ball(85, 13, 26.6f, 0.9f, 0.9f, 0.9f, cGlow).m(EMIT);
+    // perimeter bollard lights along the south edge and ribbed transformer fins
+    for (float x : { 5.0f, 33.0f, 61.0f }) {
+        m.cyl('z', x, 62.0f, 2.4f, 0.7f, 1.5f, cDark).m(METAL);
+        m.ball(x, 62.0f, 4.1f, 0.6f, 0.6f, 0.6f, cGlow).m(EMIT);
+    }
+    for (int i = 0; i < 3; i++) for (int k = -1; k <= 1; k++)
+        m.box(12.5f + i * 17.0f + k * 3.2f, 55.2f, 3.6f, 1.0f, 0.35f, 2.4f, cSteel).m(METAL).t(T_RIBS, 1.2f).bev(0.15f);
 }
 M3D_BUILD(B_C_POWER, cPower)

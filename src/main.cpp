@@ -3408,9 +3408,11 @@ int main(int argc, char** argv) {
         Gfx& g = g_gfx;
         g.beginFrame(rgb(74, 96, 58));
         if (const char* bl = getenv("ONEHOUR_BLD")) {   // every structure of one faction at 1x (ONEHOUR_BLD=0 cyber, 1 clanker); ONEHOUR_BLDSCALE zooms
-            int fac = atoi(bl) & 1; float sc = getenv("ONEHOUR_BLDSCALE") ? (float)atof(getenv("ONEHOUR_BLDSCALE")) : 1.0f;
+            const bool storm = getenv("ONEHOUR_STORM") != nullptr;
+            int fac = atoi(bl) & 1; float sc = getenv("ONEHOUR_BLDSCALE") ? (float)atof(getenv("ONEHOUR_BLDSCALE")) : (storm ? 2.05f : 0.95f);
             int first = fac == 0 ? B_C_HQ : B_K_HQ, only = getenv("ONEHOUR_BLDONLY") ? atoi(getenv("ONEHOUR_BLDONLY")) : -1;
-            float x = 10, y = getenv("ONEHOUR_STORM") ? 26 : 6, rowH = 0;
+            float x = storm ? 0 : 10, y = storm ? 10 : 6, rowH = 0;
+            int placedInRow = 0;
             std::vector<int> types;   // the faction's base structures, then its underground bunker, Naval Yard and anti-nuke defence (their ids sit after both blocks);
             if (getenv("ONEHOUR_STORM")) {   // the five Storm Island structures on one contact sheet
                 types = { B_STORM_CORE, B_STORM_BARRACKS, B_STORM_FACTORY, B_STORM_AIRBASE, B_STORM_HARBOR };
@@ -3426,14 +3428,23 @@ int main(int argc, char** argv) {
             for (int i = 0; i < (int)types.size(); i++) {
                 if (only >= 0 && i != only) continue;
                 int t = types[i]; const BuildType& bt = BUILDS[t];
-                float w = (bt.w * TILE + 20) * sc, h = (bt.h * TILE + 44) * sc;
-                if (x + w > SCREEN_W - 4) { x = 10; y += rowH + 4; rowH = 0; }
+                int lsc = storm ? 2 : 1; const char* nm = bt.name;
+                float bw = (bt.w * TILE + 20) * sc, h = (bt.h * TILE + (storm ? 56 : 44)) * sc;
+                float w = storm ? bw : std::max(bw, (float)g.textW(nm, lsc) + 12.0f);   // room for the label under narrow 1x1 buildings
+                if (placedInRow >= (storm ? 3 : 999) || x + w > SCREEN_W - 4) { x = storm ? 0 : 10; y += rowH + (storm ? 2 : 4); rowH = 0; placedInRow = 0; }
+                if (storm) {
+                    x = placedInRow * (SCREEN_W / 3.0f) + (SCREEN_W / 3.0f - bw) * 0.5f;
+                    if (only < 0 && i >= 3) x += SCREEN_W / 6.0f;   // the two-building second row sits centred under the first
+                }
                 float cx = x + (BART_PAD_L + bt.w * TILE * 0.5f) * sc - 6 * sc, cy = y + (BART_PAD_T + bt.h * TILE * 0.5f) * sc - 6 * sc;
                 g.draw(g.building[t], cx, cy, 0, sc);
                 if (g.buildingTeam[t].tex) g.draw(g.buildingTeam[t], cx, cy, 0, sc, PLAYER_COLOR[i & 3]);
                 if (bt.role == BR_TURRET) g.draw(g.turretHead[fac == 0 ? 0 : 1], cx, cy, 0.6f, sc);
                 if (bt.role == BR_AATURRET) g.draw(g.turretHead[fac == 0 ? 2 : 3], cx, cy, 0.6f, sc);
-                x += w; rowH = std::max(rowH, h);
+                int lx = std::max(2, (int)(x + (bw - g.textW(nm, lsc)) * 0.5f)), ly = (int)(y + bt.h * TILE * sc + (storm ? 26 : 20));
+                if (storm) { g.fill(lx, ly + 16, g.textW(nm, lsc), 3, PLAYER_COLOR[i & 3]); }   // owner-colour strip under the label
+                g.text(lx, ly, nm, rgb(238, 242, 230), lsc);
+                x += w; rowH = std::max(rowH, h); placedInRow++;
             }
             g_game.screenshot(sheetPath);
             printf("wrote %s\n", sheetPath);

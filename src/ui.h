@@ -44,6 +44,8 @@ struct Game {
     GameState state = GS_MENU;
     MenuSettings menu;
     Vec2 cam;                       // top-left world px
+    Vec2 camVel;                    // camera pan velocity (px/s): eased so edge/key scrolling glides instead of snapping
+    Vec2 camLast;                   // where the last scroll pass left the camera (a jump made elsewhere drops the glide, so the view never drifts)
     std::vector<Ref> selection;
     std::vector<Ref> groups[10];
     bool dragging = false; Vec2 dragStart, dragNow;

@@ -252,6 +252,7 @@ void Game::startGame() {
     accumulator = 0;
     Vec2 b = g_sim.players[0].basePos;
     cam = Vec2(clampf(b.x - SCREEN_W / 2, 0, WORLD_W - SCREEN_W), clampf(b.y - VIEW_H / 2, 0, WORLD_H - VIEW_H));
+    camVel = Vec2(); camLast = cam;
     state = GS_PLAYING;
     initWeather();
     if (menu.signalRun)
@@ -351,7 +352,6 @@ void Game::cleanSelection() {
 
 void Game::scroll(float dt) {
     const u8* k = SDL_GetKeyboardState(nullptr);
-    float sp = 720 * dt;
     Vec2 d;
     if (k[SDL_SCANCODE_LEFT]) d.x -= 1;
     if (k[SDL_SCANCODE_RIGHT]) d.x += 1;
@@ -359,14 +359,23 @@ void Game::scroll(float dt) {
     if (k[SDL_SCANCODE_DOWN]) d.y += 1;
     if (mouseInWindow && !midDrag && !dragging) {
         const int edge = 6;
-        if (mouseX <= edge) d.x -= 1;
+        if (mouseX <= edge) d.x -= 1;                      // (an edge arrow in the HUD is ignored: only the map edge scrolls)
         if (mouseX >= SCREEN_W - 1 - edge) d.x += 1;
         if (mouseY <= edge) d.y -= 1;
         if (mouseY >= SCREEN_H - 1 - edge && mouseX >= INFO_X && mouseX < GRID_X) d.y += 1;
     }
-    cam += d * sp;
+    if (cam.x != camLast.x || cam.y != camLast.y) camVel = Vec2();   // a minimap click, jump key or cutscene moved the view: drop any glide
+    if (d.x != 0 && d.y != 0) d = d * 0.7071f;              // diagonal panning is not 40% faster than straight
+    // eased pan: the camera picks up speed over a few frames and glides to a stop when the key or edge is released (dt-based, so the feel is
+    // the same at 30, 60 or 144 fps instead of stepping a fixed number of pixels per frame)
+    const Vec2 target = d * 720.0f;
+    const float ease = clampf(dt * 14.0f, 0.0f, 1.0f);
+    camVel += (target - camVel) * ease;
+    if (target.len2() == 0.0f && camVel.len2() < 1.0f) camVel = Vec2();
+    cam += camVel * dt;
     cam.x = clampf(cam.x, 0, WORLD_W - SCREEN_W);
     cam.y = clampf(cam.y, 0, WORLD_H - VIEW_H);
+    camLast = cam;
 }
 
 // ------------------------------------------------------------ selection helpers
