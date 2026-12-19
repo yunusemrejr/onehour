@@ -103,9 +103,28 @@ static bool mapTest16() {
     CHECK16(isleOpen > 1000, "the second island has too little open ground to build on");
     CHECK16(gapWest >= 12, "the second island lies too close to the main island");
     CHECK16(std::abs(gapWest - gapEast) <= 8, "the second island is not out in the middle of the sea");
-    int islets = 0;
-    for (size_t k = 4; k < g_map.seaIslands.size(); k++) islets++;   // (after the two jungle islands and the two secret islands)
-    CHECK16(islets >= 12, "too few islets in the sea");
+    int islets = 0, bigIslets = 0, smallIslets = 0;
+    float maxIsletR = 0.0f, minIsletR = 1e9f;
+    int isletRock = 0, isletSand = 0, isletGreen = 0, isletTree = 0, isletPool = 0;
+    for (size_t k = 4; k < g_map.seaIslands.size(); k++) {   // (after the two jungle islands and the two secret islands)
+        const Map::SeaIsland& is = g_map.seaIslands[k];
+        islets++;
+        const float rr = std::max(is.rx, is.ry);
+        maxIsletR = std::max(maxIsletR, rr); minIsletR = std::min(minIsletR, rr);
+        if (rr >= 4.2f) bigIslets++;
+        if (rr <= 2.0f) smallIslets++;
+        for (int y = std::max(0, (int)(is.cy - is.ry - 1)); y <= std::min(MAP_H - 1, (int)(is.cy + is.ry + 1)); y++)
+            for (int x = std::max(0, (int)(is.cx - is.rx - 1)); x <= std::min(MAP_W - 1, (int)(is.cx + is.rx + 1)); x++) {
+                if (std::hypot((x + 0.5f - is.cx) / std::max(1.0f, is.rx), (y + 0.5f - is.cy) / std::max(1.0f, is.ry)) > 1.02f) continue;
+                u8 t = g_map.tile(x, y);
+                isletRock += t == T_ROCK; isletSand += t == T_SAND;
+                isletGreen += t == T_GRASS || t == T_GRASS2; isletTree += t == T_TREE; isletPool += t == T_WATER;
+            }
+    }
+    CHECK16(islets >= 70, "too few islets in the sea");
+    CHECK16(bigIslets >= 20 && smallIslets >= 12, "islets lack size variety (some should be large, some tiny)");
+    CHECK16(maxIsletR >= 5.0f && minIsletR <= 1.5f, "islet sizes are too uniform");
+    CHECK16(isletRock > 200 && isletSand > 300 && isletGreen > 300 && isletTree > 60 && isletPool > 20, "islets lack variety of terrain (rock, sand, scrub, trees, lagoons)");
     // the bases and their piles stand on dry land; the main island's piles are all reachable from a base, the second island's from none
     std::vector<u8> reach = floodFrom16(tileCenter(g_map.starts[0].tx, g_map.starts[0].ty + 6));
     for (auto& s : g_map.starts) {

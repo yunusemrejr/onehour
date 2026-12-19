@@ -72,6 +72,10 @@ static int barracksOf(Faction f) {
     for (int t = 0; t < B_COUNT; t++) if (BUILDS[t].faction == f && BUILDS[t].role == BR_BARRACKS) return t;
     return -1;
 }
+static int turretOf(Faction f) {
+    for (int t = 0; t < B_COUNT; t++) if (BUILDS[t].faction == f && BUILDS[t].role == BR_TURRET) return t;
+    return -1;
+}
 
 // a finished structure of player 0, hurt to 'frac' of its health and not hit lately
 static Ref hurtAt(int type, Vec2 nearP, float frac) {
@@ -305,6 +309,44 @@ static bool stopClears(Faction me, Faction foe, u64 seed) {
     return true;
 }
 
+// point 6: a dozer building inside a fresh radiation zone drops its work and walks out; the unfinished site is kept and resumed once the
+// air is clear again (it used to stand in the fallout and keep hammering)
+static bool falloutEvac(Faction me, Faction foe, u64 seed) {
+    freshScene(me, foe, seed);
+    Vec2 mid = openField();
+    int bk = barracksOf(me);
+    Ref dz = dozerAt(me, mid);
+    CHECK(dz.valid(), "no spot for the dozer");
+    Ref site = buildAt(dz, bk, offTile(mid, -4, 0));
+    CHECK(site.valid(), "the dozer could not start a build");
+    CHECK(runUntil(8.0f, [&] { return progressed(site); }), "the dozer never started its build");
+    Vec2 z = g_sim.get(dz)->pos;
+    g_sim.fallouts.push_back({ z, 6.0f * TILE, 0.0f, 0.0f, 1.0f, -1, false, 120.0f, 0 });
+    CHECK(runUntil(6.0f, [&] { Entity* d = g_sim.get(dz); return d && orderOf(dz) != (int)O_BUILD && !g_sim.inFallout(d->pos, TILE * 0.5f); }),
+          "a dozer kept building inside a radiation zone instead of walking out");
+    CHECK(queueFront(dz) == site, "the dozer did not keep its unfinished site when it fled the radiation");
+    g_sim.fallouts.clear();
+    CHECK(runUntil(4.0f, [&] { return onSite(dz, site); }), "the dozer did not go back to its kept site once the radiation had cleared");
+    printf("dozertest %s: a dozer flees fallout and resumes its kept site ok\n", FACTION_NAME[me]);
+    return true;
+}
+
+// point 7: a key structure that is being hit right now is normally left alone, but when it is close to collapse a dozer runs out to save it
+static bool emergencyRepair(Faction me, Faction foe, u64 seed) {
+    freshScene(me, foe, seed);
+    Vec2 mid = openField();
+    int tur = turretOf(me);
+    CHECK(tur >= 0, "no turret for this faction");
+    Ref dmg = hurtAt(tur, offTile(mid, 4, 0), 0.15f);
+    CHECK(dmg.valid(), "no spot for the damaged turret");
+    g_sim.get(dmg)->lastDamaged = g_sim.time;   // under fire right now
+    Ref dz = dozerAt(me, mid);
+    CHECK(dz.valid(), "no spot for the dozer");
+    CHECK(runUntil(1.5f, [&] { return onSite(dz, dmg); }), "a dozer would not rush to a key structure under fire that is about to collapse");
+    printf("dozertest %s: a dozer rushes to save a near-dead key structure under fire ok\n", FACTION_NAME[me]);
+    return true;
+}
+
 bool dozerTest(u64 seed) {
     g_map.generate();
     g_ok = true;
@@ -318,6 +360,8 @@ bool dozerTest(u64 seed) {
         if (!manualHold(me, foe, s + 31, true)) return false;
         if (!keptSites(me, foe, s + 40)) return false;
         if (!stopClears(me, foe, s + 50)) return false;
+        if (!falloutEvac(me, foe, s + 60)) return false;
+        if (!emergencyRepair(me, foe, s + 70)) return false;
     }
     printf("dozertest: ok\n");
     return g_ok;

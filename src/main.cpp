@@ -3410,9 +3410,11 @@ int main(int argc, char** argv) {
         if (const char* bl = getenv("ONEHOUR_BLD")) {   // every structure of one faction at 1x (ONEHOUR_BLD=0 cyber, 1 clanker); ONEHOUR_BLDSCALE zooms
             int fac = atoi(bl) & 1; float sc = getenv("ONEHOUR_BLDSCALE") ? (float)atof(getenv("ONEHOUR_BLDSCALE")) : 1.0f;
             int first = fac == 0 ? B_C_HQ : B_K_HQ, only = getenv("ONEHOUR_BLDONLY") ? atoi(getenv("ONEHOUR_BLDONLY")) : -1;
-            float x = 10, y = 6, rowH = 0;
+            float x = 10, y = getenv("ONEHOUR_STORM") ? 26 : 6, rowH = 0;
             std::vector<int> types;   // the faction's base structures, then its underground bunker, Naval Yard and anti-nuke defence (their ids sit after both blocks);
-            if (getenv("ONEHOUR_FORTS")) {
+            if (getenv("ONEHOUR_STORM")) {   // the five Storm Island structures on one contact sheet
+                types = { B_STORM_CORE, B_STORM_BARRACKS, B_STORM_FACTORY, B_STORM_AIRBASE, B_STORM_HARBOR };
+            } else if (getenv("ONEHOUR_FORTS")) {
                 types = { B_C_CASTLE, B_C_CIVBUNKER, B_C_WATCHTOWER, B_C_COTTAGE, B_C_WORKSHOP, B_C_FORTRESS };
             } else if (getenv("ONEHOUR_CIVIC")) {   // ONEHOUR_CIVIC=1: the civilian town and the Underground Nuke silo instead
                 for (int k = 0; k < CV_COUNT; k++) types.push_back((fac == 0 ? (int)B_C_HOUSE : (int)B_K_HOUSE) + k);
@@ -4037,6 +4039,7 @@ int main(int argc, char** argv) {
                 if (mode == "storm" || mode == "coast") {
                     g_sim.players[p].revealUntil = g_sim.time + 120;
                     g_game.selection = {g_sim.stormCore};
+                    if (getenv("ONEHOUR_NOSEL")) g_game.selection.clear();   // (clean Storm Island screenshots without the info panel)
                     focus = g_sim.get(g_sim.stormCore)->pos;
                     if (mode == "coast") focus.x += (STORM_ISLE_RX - 3) * TILE;
                 } else {
@@ -4715,6 +4718,7 @@ int main(int argc, char** argv) {
             int fact = 0, clicks = 0; float secs = 0; sscanf(sci, "%d,%d,%f", &fact, &clicks, &secs);
             g_game.openScience(fact); g_game.scienceClicks = clicks; g_game.scienceOpenedAt = g_game.wallTime - secs;
         }
+        if (getenv("ONEHOUR_NOSEL")) g_game.selection.clear();   // (clean showcase shot with no selection panel)
         g_game.render();
         if (const char* mode = getenv("ONEHOUR_TEMPEST")) if (std::string(mode) == "gallery" && !tempestGallery(shot)) return 1;
         if (!g_game.screenshot(shot)) {

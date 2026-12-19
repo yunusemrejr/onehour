@@ -394,25 +394,74 @@ void Map::generate(MapLayout requested) {
             if (trail) trailTiles.push_back({ x, y });
         }
     }
-    // Islets scattered round the sea: sand cays with a few trees, bare rock stacks. Kept well off the islands' coasts and the edge of the map, and few
-    // (the open sea far from any land is baked at half resolution: every islet costs a little memory)
+    // Islets scattered round the sea: from lone rock stacks and low sandbars to cliff-ringed cays, sheltered lagoons and wooded islets large
+    // enough to build on. Kept off the main islands' coasts and the edge of the map, but scattered right across the open water between them.
+    // (The open sea far from any land is baked at half resolution: every islet costs a little memory.)
     {
         Rng ir(SEED + 4401);
         std::vector<Island> got;
-        for (int attempt = 0; attempt < 4000 && got.size() < 12; attempt++) {
-            float x = ir.f(14.0f, MAP_W - 14.0f), y = ir.f(14.0f, MAP_H - 14.0f), r = ir.f(1.6f, 3.8f);
-            if (mainIslandInland((int)x, (int)y) > -12.0f || seaIslandInland((int)x, (int)y) > -12.0f || secretIslandInland((int)x, (int)y) > -12.0f || stormIslandInland((int)x, (int)y) > -12.0f) continue;
+        auto scatterTrees = [&](float x, float y, float r, float clearR) {
+            for (int k = 0; k < (int)(r * 1.5f); k++) {
+                float a = ir.f(0.0f, 6.2832f), d = ir.f(clearR, std::max(clearR + 0.4f, r - 1.2f));
+                int tx = (int)(x + std::cos(a) * d), ty = (int)(y + std::sin(a) * d);
+                if (!inMap(tx, ty)) continue;
+                u8& t = tiles[ty * MAP_W + tx];
+                if (t == T_GRASS || t == T_GRASS2) t = T_TREE;
+            }
+        };
+        auto scatterRocks = [&](float x, float y, float r, int n, float lo, float hi) {
+            for (int k = 0; k < n; k++) {
+                float a = ir.f(0.0f, 6.2832f), d = ir.f(lo, hi);
+                paintDisc(*this, x + std::cos(a) * d, y + std::sin(a) * d, ir.f(0.7f, std::min(1.8f, r * 0.4f)), T_ROCK);
+            }
+        };
+        auto paintCay = [&](float x, float y, float r, float kind, bool keepClearing) {
+            if ((r < 1.9f || kind < 0.17f)) {   // a bare rock stack, sometimes with a smaller companion
+                paintDisc(*this, x, y, std::max(1.0f, r * 0.85f), T_ROCK);
+                float a = ir.f(0.0f, 6.2832f), d = std::max(1.5f, r * 0.9f);
+                paintDisc(*this, x + std::cos(a) * d, y + std::sin(a) * d, ir.f(0.6f, 1.2f), T_ROCK);
+                return;
+            }
+            if (kind < 0.38f && r < 4.6f) {   // a cliff-ringed cay: sand and scrub inside a broken basalt rim
+                paintDisc(*this, x, y, r, T_SAND);
+                paintDisc(*this, x + ir.f(-0.4f, 0.4f), y + ir.f(-0.4f, 0.4f), r - 1.2f, fbm(x * 0.3f, y * 0.3f, SEED + 4410) > 0.5f ? T_GRASS : T_GRASS2);
+                scatterRocks(x, y, r, 4 + (int)(r * 1.3f), r - 1.1f, r + 0.1f);
+                scatterTrees(x, y, r, 2.0f);
+                return;
+            }
+            if (kind < 0.55f && r > 3.3f) {   // a lagoon atoll: a sandy ring round a shallow pool and a scrub islet
+                paintDisc(*this, x, y, r, T_SAND);
+                paintDisc(*this, x, y, r - 1.15f, T_GRASS);
+                paintDisc(*this, x + ir.f(-0.5f, 0.5f), y + ir.f(-0.5f, 0.5f), std::max(1.1f, r * 0.48f), T_WATER, [](u8 t) { return t != T_WATER; });
+                paintDisc(*this, x, y, std::max(0.6f, r * 0.16f), T_SAND);
+                scatterTrees(x, y, r, r * 0.58f);
+                scatterRocks(x, y, r, 2, r - 0.6f, r + 0.1f);
+                return;
+            }
+            // a sandy cay: ash beach, mixed scrub, a worn middle and a fringe of trees
+            paintDisc(*this, x, y, r, T_SAND);
+            paintDisc(*this, x + ir.f(-0.4f, 0.4f), y + ir.f(-0.4f, 0.4f), r - 1.25f, T_GRASS);
+            for (int k = 0; k < (int)(r * r * 0.6f); k++) {
+                float a = ir.f(0.0f, 6.2832f), d = ir.f(0.0f, r - 1.4f);
+                int tx = (int)(x + std::cos(a) * d), ty = (int)(y + std::sin(a) * d);
+                if (inMap(tx, ty) && tiles[ty * MAP_W + tx] == T_GRASS && fbm(tx * 0.24f, ty * 0.24f, SEED + 4411) > 0.5f) tiles[ty * MAP_W + tx] = T_GRASS2;
+            }
+            if (r > 4.1f) {
+                paintDisc(*this, x, y, r * 0.32f, T_DIRT, [](u8 t) { return t == T_GRASS || t == T_GRASS2; });
+                if (!keepClearing) paintDisc(*this, x, y, 1.2f, T_GRASS2);
+            }
+            scatterTrees(x, y, r, keepClearing ? r * 0.45f : (r > 3.0f ? 2.2f : 1.4f));
+            if (r > 2.6f) scatterRocks(x, y, r, 2, r - 0.8f, r + 0.1f);
+        };
+        for (int attempt = 0; attempt < 6000 && got.size() < 22; attempt++) {
+            float x = ir.f(12.0f, MAP_W - 12.0f), y = ir.f(12.0f, MAP_H - 12.0f);
+            float roll = ir.f(), r = roll < 0.24f ? ir.f(4.4f, 6.6f) : (roll < 0.58f ? ir.f(2.8f, 4.6f) : ir.f(1.5f, 2.8f));
+            if (mainIslandInland((int)x, (int)y) > -10.5f || seaIslandInland((int)x, (int)y) > -10.5f || secretIslandInland((int)x, (int)y) > -10.5f || stormIslandInland((int)x, (int)y) > -10.5f) continue;
             bool near = false;
-            for (auto& o2 : got) if (std::hypot(o2.cx - x, o2.cy - y) < 40.0f) near = true;
+            for (auto& o2 : got) if (std::hypot(o2.cx - x, o2.cy - y) < 30.0f + r * 0.5f) near = true;
             if (near) continue;
             got.push_back({ x, y, r });
-            if (r < 2.2f || ir.f() < 0.25f) { paintDisc(*this, x, y, r * 0.8f, T_ROCK); continue; }   // a bare stack
-            paintDisc(*this, x, y, r, T_SAND);
-            paintDisc(*this, x + ir.f(-0.4f, 0.4f), y + ir.f(-0.4f, 0.4f), r - 1.3f, T_GRASS);
-            for (int k = 0; k < (int)(r * 1.2f); k++) {
-                int tx = (int)(x + ir.f(-r + 1.6f, r - 1.6f)), ty = (int)(y + ir.f(-r + 1.6f, r - 1.6f));
-                if (inMap(tx, ty) && tiles[ty * MAP_W + tx] == T_GRASS) tiles[ty * MAP_W + tx] = T_TREE;
-            }
+            paintCay(x, y, r, ir.f(), r > 4.2f);
         }
         // ... and many more small ones in the gaps between them: cays, sandbars and rock stacks all over the open sea. Two cays in every quarter of
         // the map are big enough to stand a prize on (a lighthouse or an oil derrick: see the landmarks below), with a clearing kept in the middle.
@@ -424,10 +473,10 @@ void Map::generate(MapLayout requested) {
             return true;
         };
         for (int q = 0; q < 4; q++) for (int k = 0; k < 2; k++) for (int attempt = 0; attempt < 600; attempt++) {
-            float x = jr.f(18.0f, MAP_W * 0.5f - 6.0f), y = jr.f(18.0f, MAP_H * 0.5f - 6.0f), r = jr.f(4.3f, 5.2f);
+            float x = jr.f(16.0f, MAP_W * 0.5f - 6.0f), y = jr.f(16.0f, MAP_H * 0.5f - 6.0f), r = jr.f(4.3f, 5.6f);
             if (q & 1) x = MAP_W - x;
             if (q & 2) y = MAP_H - y;
-            if (!farEnough(x, y, 11.0f, 15.0f)) continue;
+            if (!farEnough(x, y, 10.0f, 13.0f)) continue;
             got.push_back({ x, y, r });
             paintDisc(*this, x, y, r, T_SAND);
             paintDisc(*this, x, y, r - 1.4f, T_GRASS);
@@ -437,24 +486,59 @@ void Map::generate(MapLayout requested) {
                 int tx = (int)(x + std::cos(a) * d), ty = (int)(y + std::sin(a) * d);
                 if (inMap(tx, ty) && tiles[ty * MAP_W + tx] == T_GRASS && std::hypot(tx + 0.5f - x, ty + 0.5f - y) > 2.4f) tiles[ty * MAP_W + tx] = T_TREE;
             }
+            for (int n = 0; n < 3; n++) {   // a few rock teeth on the rim keep the prize cays from reading as plain discs
+                float a = jr.f(0.0f, 6.2832f), d = r - 0.5f;
+                paintDisc(*this, x + std::cos(a) * d, y + std::sin(a) * d, jr.f(0.8f, 1.3f), T_ROCK);
+            }
             isletPrizes.push_back({ (int)x - 1, (int)y - 1, ((q + k) & 1) ? 7 : 8 });   // (derricks and lighthouses alternate round the map)
             break;
         }
-        for (int attempt = 0; attempt < 9000 && got.size() < 58; attempt++) {
-            float x = jr.f(10.0f, MAP_W - 10.0f), y = jr.f(10.0f, MAP_H - 10.0f), r = jr.f(1.2f, 3.4f);
-            if (!farEnough(x, y, 8.0f, 11.0f)) continue;
+        for (int attempt = 0; attempt < 16000 && got.size() < 78; attempt++) {
+            float x = jr.f(9.0f, MAP_W - 9.0f), y = jr.f(9.0f, MAP_H - 9.0f);
+            float r = jr.f() < 0.16f ? jr.f(4.0f, 5.6f) : jr.f(1.1f, 3.6f);
+            if (!farEnough(x, y, 7.0f, 8.5f)) continue;
             got.push_back({ x, y, r });
             const float kind = jr.f();
-            if (r < 1.8f || kind < 0.22f) { paintDisc(*this, x, y, std::max(1.0f, r * 0.75f), T_ROCK); continue; }   // a bare stack
-            if (kind < 0.42f) {   // a sandbar: a long low strip of sand, nothing on it
+            if (r < 1.7f || kind < 0.20f) {   // a bare rock stack
+                paintDisc(*this, x, y, std::max(1.0f, r * 0.75f), T_ROCK);
+                continue;
+            }
+            if (kind < 0.36f) {   // a sandbar: a long low strip of sand, with a rock or two at its ends
                 const float a = jr.f(0.0f, 3.1416f);
                 for (int n = -2; n <= 2; n++) paintDisc(*this, x + std::cos(a) * n * r * 0.55f, y + std::sin(a) * n * r * 0.55f, r * (0.62f - 0.1f * std::abs(n)), T_SAND);
+                if (r > 2.2f) paintDisc(*this, x + std::cos(a) * r * 1.15f, y + std::sin(a) * r * 1.15f, 0.9f, T_ROCK);
+                continue;
+            }
+            if (kind < 0.47f && r > 2.4f) {   // a coral atoll: a small lagoon inside a sandy rim
+                paintDisc(*this, x, y, r, T_SAND);
+                paintDisc(*this, x, y, r - 1.1f, T_GRASS2);
+                paintDisc(*this, x + jr.f(-0.3f, 0.3f), y + jr.f(-0.3f, 0.3f), r * 0.46f, T_WATER, [](u8 t) { return t != T_WATER; });
+                paintDisc(*this, x + jr.f(-1.0f, 1.0f), y - r * 0.55f, 0.9f, T_ROCK);
+                continue;
+            }
+            if (kind < 0.58f) {   // a ruined outpost cay: a worn clearing inside a broken rock wall
+                paintDisc(*this, x, y, r, T_SAND);
+                paintDisc(*this, x, y, r - 1.0f, T_DIRT);
+                const float a = jr.f(0.0f, 6.2832f);
+                for (int n = -1; n <= 1; n++) paintDisc(*this, x + std::cos(a) * (r - 0.7f) + std::cos(a + 1.57f) * n * r * 0.55f, y + std::sin(a) * (r - 0.7f) + std::sin(a + 1.57f) * n * r * 0.55f, 0.85f, T_ROCK);
+                if (r > 2.5f) {
+                    int tx = (int)(x + jr.f(-r * 0.3f, r * 0.3f)), ty = (int)(y + jr.f(-r * 0.3f, r * 0.3f));
+                    if (inMap(tx, ty) && tiles[ty * MAP_W + tx] == T_DIRT) tiles[ty * MAP_W + tx] = T_TREE;
+                }
+                continue;
+            }
+            if (kind < 0.68f) {   // a basalt skerry with a straggling crown of scrub
+                paintDisc(*this, x, y, r, T_ROCK);
+                paintDisc(*this, x + jr.f(-0.4f, 0.4f), y + jr.f(-0.4f, 0.4f), r - 1.25f, T_GRASS2);
+                if (r > 3.4f) paintDisc(*this, x, y, r * 0.32f, T_DIRT, [](u8 t) { return t == T_GRASS2; });
                 continue;
             }
             paintDisc(*this, x, y, r, T_SAND);
             paintDisc(*this, x + jr.f(-0.4f, 0.4f), y + jr.f(-0.4f, 0.4f), r - 1.2f, T_GRASS);
+            if (r > 3.0f) paintDisc(*this, x, y, r * 0.34f, T_DIRT, [](u8 t) { return t == T_GRASS; });
             for (int n = 0; n < (int)(r * 1.3f); n++) {
-                int tx = (int)(x + jr.f(-r + 1.5f, r - 1.5f)), ty = (int)(y + jr.f(-r + 1.5f, r - 1.5f));
+                float a = jr.f(0.0f, 6.2832f), d = jr.f(r > 3.0f ? r * 0.42f : 1.4f, std::max(1.6f, r - 1.4f));
+                int tx = (int)(x + std::cos(a) * d), ty = (int)(y + std::sin(a) * d);
                 if (inMap(tx, ty) && tiles[ty * MAP_W + tx] == T_GRASS) tiles[ty * MAP_W + tx] = T_TREE;
             }
         }
@@ -486,6 +570,43 @@ void Map::generate(MapLayout requested) {
         else if (inland < 4.8f && cliffArc > 0.05f && n > 0.44f) t = T_ROCK;
         else if (inland < 3.2f && n > 0.68f) t = T_DIRT;
     }
+    // Worn service ground and old eruptive fissures break up the open basalt: ash trenches, lava-vein outcrops and the remains of a
+    // curtain wall that once ringed the core. Painted before the pads and roads so those always win and the base corridors stay open.
+    for (int y = 6; y < 61; ++y) for (int x = 6; x < 61; ++x) {
+        if (stormIslandInland(x, y) < 5.0f) continue;
+        float vein = fbm(x * 0.17f + 11.0f, y * 0.17f + 3.0f, SEED + 8318);
+        if (vein > 0.64f && hash2(x, y, SEED + 8319) > 0.45f) { tiles[y * MAP_W + x] = T_ROCK; continue; }
+        float wash = fbm(x * 0.13f + 40.0f, y * 0.13f + 21.0f, SEED + 8320);
+        if (wash > 0.60f && hash2(x, y, SEED + 8321) > 0.72f) tiles[y * MAP_W + x] = T_DIRT;
+    }
+    // A broken curtain wall round the core: squat basalt bastion blocks on the diagonals, with firing gaps.
+    for (int side = 0; side < 4; ++side) {
+        const float sx = (side == 0 || side == 3) ? -1.0f : 1.0f, sy = (side < 2) ? -1.0f : 1.0f;
+        for (int k = -1; k <= 1; ++k) {
+            if (k == 0) continue;   // the middle of each face stays open
+            int bx = (int)(STORM_ISLE_X + sx * 11.0f + (side < 2 ? k * 1.6f : 0.0f));
+            int by = (int)(STORM_ISLE_Y + sy * 11.0f + (side >= 2 ? k * 1.6f : 0.0f));
+            for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+                int x = bx + dx, y = by + dy;
+                if (!inMap(x, y) || stormIslandInland(x, y) < 6.0f) continue;
+                if (std::abs(dx) + std::abs(dy) == 2 && hash2(x, y, SEED + 8322) < 0.4f) continue;
+                tiles[y * MAP_W + x] = T_ROCK;
+            }
+        }
+    }
+    // Sentry emplacements between the production pads: low dirt revetments with a rock parapet.
+    static const float posts[][2] = { {-14.f, -8.f}, {14.f, -8.f}, {-16.f, 9.f}, {16.f, 9.f}, {-8.f, 16.f}, {8.f, 16.f}, {-8.f, -16.f}, {8.f, -16.f} };
+    for (const auto& p : posts) {
+        int px = (int)(STORM_ISLE_X + p[0]), py = (int)(STORM_ISLE_Y + p[1]);
+        for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) {
+            int x = px + dx, y = py + dy;
+            if (!inMap(x, y) || stormIslandInland(x, y) < 6.0f) continue;
+            if (std::abs(dx) == 2 && std::abs(dy) == 2) continue;
+            if ((std::abs(dx) == 2 || std::abs(dy) == 2) && (dx == 0 || dy == 0)) continue;   // an open side facing home
+            tiles[y * MAP_W + x] = T_DIRT;
+            if (std::abs(dx) + std::abs(dy) == 3) tiles[y * MAP_W + x] = T_ROCK;
+        }
+    }
     // Three broken basalt terrace arcs fanning out from the core plaza: low ruins of the volcano's old rim, with gaps for the roads.
     // (The pads and straight access roads are painted over them below, so the base corridors stay open.)
     for (int q = 0; q < 3; ++q) {
@@ -503,8 +624,6 @@ void Map::generate(MapLayout requested) {
     // Sea stacks and skerries off the storm coast: dark columns in the surf, kept clear of the harbour channel.
     static const float stacks[][2] = { { 8.0f, 25.0f }, { 9.0f, 43.0f }, { 22.0f, 8.0f }, { 56.0f, 21.0f }, { 57.0f, 44.0f }, { 43.0f, 57.0f } };
     for (const auto& st : stacks) {
-        int sx = (int)(STORM_ISLE_X + st[0] - STORM_ISLE_X), sy = (int)st[1];
-        (void)sx;
         int ix = (int)st[0], iy = (int)st[1];
         if (!inMap(ix, iy) || stormIslandInland(ix, iy) > -0.8f) continue;
         paintDisc(*this, st[0], st[1], 1.1f, T_ROCK);
@@ -538,6 +657,12 @@ void Map::generate(MapLayout requested) {
     stormRect(36, 32, 40, 34, T_ROAD);                                   // east road
     stormRect(32, 23, 34, 30, T_ROAD);                                   // north road
     stormRect(32, 36, 34, 48, T_ROAD);                                   // south road to the harbor
+    stormRect(32, 53, 34, 56, T_ROAD);                                   // harbor slipway down to the shore
+    stormRect(32, 14, 34, 18, T_ROAD);                                   // airbase taxi strip toward the north cliff
+    stormRect(26, 32, 29, 34, T_ROAD); stormRect(35, 32, 38, 34, T_ROAD); // widening at the core approaches
+    stormRect(31, 26, 35, 28, T_ROAD); stormRect(31, 46, 35, 47, T_ROAD); // junction aprons
+    stormRect(23, 36, 27, 38, T_DIRT); stormRect(37, 36, 41, 38, T_DIRT); // service yards beside the core road
+    stormRect(29, 12, 36, 14, T_DIRT); stormRect(29, 54, 36, 57, T_DIRT); // northern and southern shore aprons
     // Remove small-islet records covered by the storm island; keep the first
     // four stable because discovery refers to those fixed indices.
     seaIslands.erase(std::remove_if(seaIslands.begin() + 4, seaIslands.end() - 1,

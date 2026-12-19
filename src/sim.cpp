@@ -3172,7 +3172,7 @@ bool Sim::dodgeDanger(Entity& e) {
     }
     // radiation: walk out of it (aircraft fly over it unharmed; an Anti-Radiation Truck is there on purpose, so it does not, and neither
     // does anything standing in a decontamination field: that air is being scrubbed)
-    if (!e.isAir() && e.ut().role != UR_DECON && (e.order == O_IDLE || e.order == O_GUARDPOS || e.order == O_GUARDAREA) && inFallout(e.pos, TILE * 0.5f)) {
+    if (!e.isAir() && e.ut().role != UR_DECON && (e.order == O_IDLE || e.order == O_GUARDPOS || e.order == O_GUARDAREA || (e.order == O_BUILD && e.ut().role == UR_DOZER)) && inFallout(e.pos, TILE * 0.5f)) {
         for (auto& t : ents) if (t.alive && t.isUnit() && t.ut().role == UR_DECON && !t.carrier.valid() && t.disabledUntil <= time && dist(e.pos, t.pos) <= RADTRUCK_RADIUS * TILE) return false;
         for (auto& f : fallouts) {
             if (dist(e.pos, f.pos) > f.r + TILE * 0.5f) continue;
@@ -3420,7 +3420,14 @@ int Sim::repairCrew(const Entity& b, const Entity* except) const {
 Entity* Sim::repairJob(Entity& dz, float maxDist) {
     Entity* best = nullptr; float bs = 1e18f;
     for (auto& b : ents) {
-        if (!b.alive || !b.isBuilding() || !b.constructed || !dozerMayWork(dz, b) || (b.hp >= b.maxHp * 0.995f && b.hatch >= b.hatchMax) || time - b.lastDamaged < 4.0f || inFallout(b.pos)) continue;
+        if (!b.alive || !b.isBuilding() || !b.constructed || !dozerMayWork(dz, b) || (b.hp >= b.maxHp * 0.995f && b.hatch >= b.hatchMax) || inFallout(b.pos)) continue;
+        BuildRole r = b.bt().role;
+        const bool key = r == BR_TURRET || r == BR_AATURRET || r == BR_HQ || r == BR_POWER || r == BR_TECH;
+        const bool underFire = time - b.lastDamaged < 4.0f;
+        // structures under fire are usually left alone (a dozer on an open wall is easy prey), but a key one about to fall is worth
+        // running out to: at under a fifth of its health a turret, HQ, power plant or lab gets mended even while it is being hit
+        const bool emergency = underFire && key && b.hp < b.maxHp * 0.22f;
+        if (underFire && !emergency) continue;
         float d = dist(b.pos, dz.pos);
         if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;   // (a town's blocks and a bridge only by a dozer that is close by)
         if (!canReachSite(dz, b)) continue;   // (an island launcher out in the lake, a structure across a broken bridge: it could only stand on the shore)
@@ -3429,9 +3436,10 @@ Entity* Sim::repairJob(Entity& dz, float maxDist) {
         int crew = repairCrew(b, &dz), cap = repairCrewCap(b);
         if (hurt < 0.5f) cap = std::min(cap, 1 + (hurt > 0.25f ? 1 : 0));   // a scratch needs one dozer
         if (crew >= cap) continue;
-        BuildRole r = b.bt().role;
-        float weight = (r == BR_TURRET || r == BR_AATURRET) ? 1.4f : (r == BR_HQ || r == BR_POWER || r == BR_TECH) ? 1.25f : 1.0f;
-        float score = d / TILE - hurt * 14.0f * weight + crew * 10.0f;   // each dozer already there counts as ten tiles further away
+        float weight = (r == BR_TURRET || r == BR_AATURRET) ? 1.4f : (r == BR_HQ || r == BR_POWER || r == BR_TECH) ? 1.3f : 1.0f;
+        // urgency grows faster than the damage itself: a structure close to collapse outranks a lightly scratched one at the same range,
+        // and an emergency under fire pays a small detour penalty so a quiet repair in reach is seen to first
+        float score = d / TILE - hurt * 14.0f * weight * (1.0f + hurt) + crew * 10.0f + (underFire ? 3.0f : 0.0f);   // each dozer already there counts as ten tiles further away
         if (score < bs) { bs = score; best = &b; }
     }
     return best;
