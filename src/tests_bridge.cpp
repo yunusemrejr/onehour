@@ -96,7 +96,6 @@ bool bridgeTest(u64 seed) {
     Entity* built = g_sim.get(site);
     if (!check(built && built->constructed, "dozer did not finish the bridge section")) {
         Entity* dz = g_sim.get(dozer);
-        fprintf(stderr, "  site alive=%d prog=%.3f hp=%.1f pos=(%.0f,%.0f) tx=%d ty=%d\n", built && built->alive, built ? built->progress : -1.f, built ? built->hp : -1.f, built ? built->pos.x : -1.f, built ? built->pos.y : -1.f, ax, ay);
         if (dz) fprintf(stderr, "  dozer alive=%d order=%d target=%d pos=(%.0f,%.0f) timer=%.2f path=%zu idx=%zu reach=%d may=%d\n", dz->alive, (int)dz->order, dz->targetEnt.idx, dz->pos.x, dz->pos.y, dz->actionTimer, dz->path.size(), dz->pathIdx, (int)g_sim.canReachSite(*dz, *built), (int)g_sim.dozerMayWork(*dz, *built));
         return false;
     }
@@ -248,6 +247,103 @@ bool bridgeTest(u64 seed) {
         if (inMap(ttx, tty) && g_map.cdeck[tty * MAP_W + ttx]) onDeck = true;
     }
     if (!check(arrived && onDeck, "ground unit did not cross the AI-built bridge to the far shore")) return false;
+    // Nuclear Warfare / Find and Destroy must see ground prey across the open concrete bridge and send a human-player hunter over the deck.
+    if (Entity* old = g_sim.get(crossRef)) g_sim.destroy(*old, false);
+    p0.isAI = false;
+    // Find a valid standing tile on the far side (open land, or the far end of the deck if the island is crowded).
+    Vec2 bridgeEnd = remote; bool haveBridgeEnd = false; float bestEndD = 1e30f;
+    const int rtx = tileOf(remote.x), rty = tileOf(remote.y);
+    for (int r = 0; r <= 4; ++r)
+        for (int dy = -r; dy <= r; ++dy) for (int dx = -r; dx <= r; ++dx) {
+            if (std::abs(dx) != r && std::abs(dy) != r) continue;
+            const int x = rtx + dx, y = rty + dy;
+            if (!inMap(x, y) || !g_map.cdeck[y * MAP_W + x]) continue;
+            const Vec2 c = tileCenter(x, y);
+            const float d = dist(c, remote);
+            if (d < bestEndD) { bestEndD = d; bridgeEnd = c; haveBridgeEnd = true; }
+        }
+    // The 5x5 synthetic island is smaller than the hunter's gun reach; extend its far side a few tiles inland so the
+    // hunter has to finish crossing the deck and step onto the far landmass before it can engage.
+    const Vec2 awayDir = (remote - start).norm();
+    std::vector<int> extIdx; std::vector<u8> extTile, extBlocked;
+    for (int k = 3; k <= 8; ++k) {
+        const Vec2 p = remote + awayDir * ((float)k * TILE);
+        const int cx = tileOf(p.x), cy = tileOf(p.y);
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+            const int x = cx + dx, y = cy + dy;
+            if (!inMap(x, y) || g_map.tile(x, y) != T_WATER || g_map.cdeck[y * MAP_W + x]) continue;
+            const int i = y * MAP_W + x;
+            if (std::find(extIdx.begin(), extIdx.end(), i) != extIdx.end()) continue;
+            extIdx.push_back(i); extTile.push_back(g_map.tiles[i]); extBlocked.push_back(g_map.blocked[i]);
+            g_map.tiles[i] = T_SAND; g_map.blocked[i] = 0; g_map.landComp[i] = 0;
+        }
+    }
+    g_map.touch();
+    Vec2 preyAt{}; bool havePreySpot = false; float bestPreyD = -1.0f;
+    for (int r = 0; r <= 10; ++r)
+        for (int dy = -r; dy <= r; ++dy) for (int dx = -r; dx <= r; ++dx) {
+            if (std::abs(dx) != r && std::abs(dy) != r) continue;
+            const int x = rtx + dx, y = rty + dy;
+            if (!inMap(x, y) || !g_map.passable(x, y) || g_map.tile(x, y) == T_WATER || g_map.cdeck[y * MAP_W + x]) continue;
+            const Vec2 c = tileCenter(x, y);
+            if ((c.x - remote.x) * awayDir.x + (c.y - remote.y) * awayDir.y <= 0) continue;
+            // farthest far-side land from the bridge end: beyond gun reach from the deck, so it must land
+            const float d = dist(c, haveBridgeEnd ? bridgeEnd : start);
+            if (d > bestPreyD) { bestPreyD = d; preyAt = c; havePreySpot = true; }
+        }
+    if (!check(havePreySpot, "no far-side tile to stage the nuclear-warfare prey")) return false;
+    Ref preyRef = g_sim.spawnUnit(U_C_INF1, 1, preyAt);
+    Entity* preySpawn = g_sim.get(preyRef);
+    if (!check(preySpawn != nullptr, "could not spawn nuclear-warfare prey")) return false;
+    preySpawn->pos = preySpawn->prevPos = preyAt; preySpawn->order = O_IDLE; preySpawn->path.clear();
+    if (enemyHq) g_sim.destroy(*enemyHq, false);   // the far-side prey is now the only huntable enemy (and keeps the enemy army alive)
+    Ref hunterRef = g_sim.spawnUnit(U_C_INF1, 0, start);
+    if (Entity* h = g_sim.get(hunterRef)) { h->pos = h->prevPos = start; h->order = O_IDLE; h->path.clear(); h->hp = h->maxHp = 5000.0f; }
+    // Hold off the other automatic war powers and the home garrison so the test observes the hunter's own bridge crossing.
+    for (auto& e : g_sim.ents) if (e.alive && e.owner == 0 && e.isBuilding()) {
+        e.actionTimer = e.bomberTimer = e.siloTimer = e.hqTridentAt = e.hqMissileAt = e.hqDefenseAt = 1e9f;
+        e.dropTimer = e.strikeTimer = e.fleetTimer = e.heliTimer = e.nostopmeReadyAt = 1e9f;
+        e.cooldown = e.cooldown2 = 1e9f;
+        for (float& c : e.gunCd) c = 1e9f;
+        for (float& c : e.hqCd) c = 1e9f;
+        for (float& c : e.hqSniperCd) c = 1e9f;
+        for (float& c : e.lzCd) c = 1e9f;
+    }
+    g_sim.projs.clear();
+    const int savedMoney = p0.money;
+    p0.powerReady = 1e9f; p0.dropReady = 1e9f; p0.money = 0;
+    for (auto& gh : g_sim.ghosts) gh.strikeReadyAt = 1e9f;
+    g_sim.cmdNuclearWarfare(0, true);
+    bool hunted = false, nuclearDeck = false, nuclearLand = false, engaged = false;
+    for (int step = 0; step < 3600; ++step) {
+        g_sim.step(); g_sim.events.clear();
+        Entity* h = g_sim.get(hunterRef); Entity* t = g_sim.get(preyRef);
+        if (h && h->alive) {
+            if (h->huntRef.valid() && h->huntRef.idx == preyRef.idx) hunted = true;
+            const int hx = tileOf(h->pos.x), hy = tileOf(h->pos.y);
+            if (inMap(hx, hy) && g_map.cdeck[hy * MAP_W + hx]) nuclearDeck = true;
+            if (inMap(hx, hy) && g_map.tile(hx, hy) != T_WATER && !g_map.cdeck[hy * MAP_W + hx] && (h->pos.x - remote.x) * awayDir.x + (h->pos.y - remote.y) * awayDir.y > 0) nuclearLand = true;
+            if (t && t->alive && (t->hp < t->maxHp || h->engaged == preyRef)) engaged = true;
+        }
+        if (hunted && nuclearDeck && nuclearLand && engaged) break;
+    }
+    if (!check(hunted && nuclearDeck && nuclearLand && engaged, "Nuclear Warfare hunter did not see, cross and engage prey across the concrete bridge")) {
+        Entity* h = g_sim.get(hunterRef); Entity* t = g_sim.get(preyRef);
+        fprintf(stderr, "  nuclear: hunted=%d deck=%d land=%d engaged=%d hunter=(%.0f,%.0f) start=(%.0f,%.0f) remote=(%.0f,%.0f) preyAt=(%.0f,%.0f) d=%.1fT order=%d target=(%.0f,%.0f) prey=(%.0f,%.0f)\n", (int)hunted, (int)nuclearDeck, (int)nuclearLand, (int)engaged, h?h->pos.x:-1, h?h->pos.y:-1, start.x, start.y, remote.x, remote.y, preyAt.x, preyAt.y, dist(start, preyAt)/TILE, h?(int)h->order:-1, h?h->target.x:-1, h?h->target.y:-1, t?t->pos.x:-1, t?t->pos.y:-1);
+        return false;
+    }
+    g_sim.cmdNuclearWarfare(0, false);
+    // Stop the scripted hunter and leave the enemy dummy alive on its own island, then put the temporary far-side land back.
+    if (Entity* h = g_sim.get(hunterRef)) g_sim.destroy(*h, false);
+    if (Entity* t = g_sim.get(preyRef)) {
+        t->pos = t->prevPos = g_map.nearestFree(remote, 4, PM_WALK);
+        t->order = O_IDLE; t->targetEnt = NOREF; t->huntRef = NOREF; t->guardPos = t->pos; t->path.clear();
+        t->hp = t->maxHp = 1000000.0f;
+    }
+    for (size_t i = 0; i < extIdx.size(); ++i) { g_map.tiles[extIdx[i]] = extTile[i]; g_map.blocked[extIdx[i]] = extBlocked[i]; g_map.landComp[extIdx[i]] = 0; }
+    g_map.touch();
+    p0.money = savedMoney;
+    p0.isAI = true;
     // Both dozer types must be able to cross rock, water and an ordinary wall (full-height synthetic barriers force every route over them)
     for (int di = 0; di < 2; ++di) {
         const int uz = di == 0 ? U_C_DOZER : U_C_CIVDOZER;
@@ -290,6 +386,7 @@ bool bridgeTest(u64 seed) {
         if (!check(g_map.findPath(tileCenter(tx, ty), tileCenter(tx + 8, ty), climbPath, MAP_W * MAP_H, PM_CLIMB), "climbing route not found for dozer")) return false;
         if (!check(g_sim.cmdBuild(dz, bt, tx + 8, ty), "could not order dozer to build across the barriers")) return false;
         bool crossedRock = false, crossedWater = false, crossedWall = false, built = false;
+        int sRock = -1, sWater = -1, sWall = -1, sAt = -1;
         for (int step = 0; step < 3600; ++step) {
             g_sim.step(); g_sim.events.clear();
             Entity* d = g_sim.get(dz);
@@ -300,9 +397,9 @@ bool bridgeTest(u64 seed) {
                 break;
             }
             const int px = tileOf(d->pos.x);
-            if (px == tx + 2) crossedRock = true;
-            if (px == tx + 4) crossedWater = true;
-            if (px == tx + 6) crossedWall = true;
+            if (px == tx + 2) { if (!crossedRock) sRock = step; crossedRock = true; }
+            if (px == tx + 4) { if (!crossedWater) sWater = step; crossedWater = true; }
+            if (px == tx + 6) { if (!crossedWall) sWall = step; crossedWall = true; }
             bool found = false;
             for (auto& e : g_sim.ents) if (e.alive && e.isBuilding() && e.owner == 0 && e.type == bt && e.constructed &&
                 tileOf(e.pos.x) >= tx + 7 && tileOf(e.pos.x) <= tx + 11 && tileOf(e.pos.y) >= ty - 1 && tileOf(e.pos.y) <= ty + 4) found = true;
@@ -320,7 +417,7 @@ bool bridgeTest(u64 seed) {
             } }
         g_map.touch();
     }
-    std::puts("concrete bridge: cost, land/water placement, step-by-step connection, timed build, built-in laser/anti-nuke/nuke cap, collapse and autonomous AI bridge crossing pass");
+    std::puts("concrete bridge: cost, land/water placement, step-by-step connection, timed build, built-in laser/anti-nuke/nuke cap, collapse, autonomous AI crossing and Nuclear Warfare hunter crossing pass");
     std::puts("dozer traversal: both military and civilian dozers swim, climb rock, climb an ordinary wall and complete a building across them");
     return true;
 }

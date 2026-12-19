@@ -236,7 +236,10 @@ void Sim::updateHunts() {
                     if (prey.size() > 1) continue;
                 }
                 if (q.air ? (!wp.air || torpedo) : torpedo ? !q.naval : (!wp.ground && w != W_CONVERT)) continue;   // what its gun can hit
-                if (!air && (naval ? (q.sea == 0 || q.sea != hs) : (hl == 0 || q.land != hl))) continue;               // where it can go
+                if (!air) {
+                    if (naval) { if (q.sea == 0 || q.sea != hs) continue; }
+                    else if (!g_map.sameGround(g_map.nearestFree(h.pos, 1), g_map.nearestFree(t.pos, 2))) continue;   // (regions include an open concrete bridge deck)
+                }
                 if (h.ut().sniper && (!t.isUnit() || t.ut().kind != UK_INF || t.ut().sniper)) continue;
                 const float capacity = clampf(t.hp / 600.0f, 1.0f, 12.0f);
                 const float load = assigned[q.idx] / capacity;
@@ -365,7 +368,10 @@ void Sim::updateProtect() {
                 const Entity& t = ents[ii];
                 const bool tAir = t.isAir(), tNaval = t.isUnit() && t.ut().naval;
                 if (tAir ? (!wp.air || torpedo) : torpedo ? !tNaval : !wp.ground) continue;
-                if (!air && (naval ? g_map.compAt(tNaval ? t.pos : g_map.nearestWater(t.pos, 6)) != hs : (hl == 0 || g_map.landNear(t.pos, 2) != hl))) continue;
+                if (!air) {
+                    if (naval) { if (g_map.compAt(tNaval ? t.pos : g_map.nearestWater(t.pos, 6)) != hs) continue; }
+                    else if (!g_map.sameGround(g_map.nearestFree(h.pos, 1), g_map.nearestFree(t.pos, 2))) continue;
+                }
                 if (h.ut().sniper && (!t.isUnit() || t.ut().kind != UK_INF || t.ut().sniper)) continue;
                 const float capacity = clampf(t.hp / 600.0f, 1.0f, 12.0f);
                 const auto group = attacks.find(ii);
