@@ -66,7 +66,8 @@ void AiPlayer::empireHqFounding(bool threatened) {
     auto pick = [&]() {
         if (usableDozer(job.dozer)) return job.dozer;
         if (const Entity* d = idleDozer()) return S.refOf(*d);
-        for (const auto& e : S.ents) if (e.alive && usableDozer(S.refOf(e)) && !dozerReserved(S.refOf(e))) return S.refOf(e);
+        const Vec2 homeGround = g_map.nearestFree(pl.basePos, 8);
+        for (const auto& e : S.ents) if (e.alive && usableDozer(S.refOf(e)) && !dozerReserved(S.refOf(e)) && g_map.sameGround(e.pos, homeGround)) return S.refOf(e);
         return NOREF;
     };
     auto claim = [&]() { job.dozer = pick(); return job.dozer.valid(); };   // (reserved from here on)

@@ -165,7 +165,7 @@ void AiPlayer::fireOps(const std::vector<Ref>& army, const std::vector<Entity*>&
 bool AiPlayer::layWaymaker(Ref dozer, int tx, int ty, int reserve, bool urgent) {
     Sim& S = g_sim;
     const Player& pl = S.players[player];
-    const int cap = pl.difficulty >= 3 ? 8 : pl.difficulty == 2 ? 5 : 2;
+    const int cap = (pl.difficulty >= 3 ? 8 : pl.difficulty == 2 ? 5 : 2) + (int)colonies.size() * 2;   // (each new colony needs room cleared near its own relics and jungle)
     waymakerTimes.erase(std::remove_if(waymakerTimes.begin(), waymakerTimes.end(), [&](float t) { return S.time - t >= 60; }), waymakerTimes.end());
     const int type = pl.faction == F_CYBER ? B_C_WAYMAKER : B_K_WAYMAKER;
     if ((int)waymakerTimes.size() >= cap || (!urgent && S.time < nextWaymaker) || pl.money < reserve + BUILDS[type].cost || !S.waymakerFits(player, tx, ty, 3, 3)) return false;

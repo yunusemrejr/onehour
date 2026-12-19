@@ -344,7 +344,9 @@ static int dozerBuildRank(const Entity& e, int player, bool civic) {
 
 Entity* AiPlayer::idleDozer(bool civic) {
     Entity* best = nullptr; int bestRank = 99;
+    const Vec2 home = g_map.nearestFree(g_sim.players[player].basePos, 8);
     for (auto& e : g_sim.ents) {
+        if (!g_map.sameGround(e.pos, home)) continue;   // (dozers landed on islands stay there for the colony builder)
         int rank = dozerBuildRank(e, player, civic);
         if (rank < bestRank && !dozerReserved(g_sim.refOf(e))) { bestRank = rank; best = &e; if (rank == 0) break; }
     }
@@ -507,7 +509,7 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
             bool onApron = false;
             for (const Apron& a : aprons) if (x <= a.x1 && x + b.w - 1 >= a.x0 && y <= a.y1 && y + b.h - 1 >= a.y0) { onApron = true; break; }
             if (onApron) continue;
-            if (iProduce) {   // (and a new production structure needs its own apron free)
+            if (iProduce && !groundCheck) {   // (and a new production structure needs its own apron free; an island HQ may use a freshly cleared patch and clear more later)
                 bool clear = true;
                 for (int j = y + b.h; j <= y + b.h + 1 && clear; j++) for (int i = x - 1; i <= x + b.w; i++) if (!g_map.passable(i, j)) { clear = false; break; }
                 if (!clear) continue;

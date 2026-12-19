@@ -248,6 +248,79 @@ bool bridgeTest(u64 seed) {
         if (inMap(ttx, tty) && g_map.cdeck[tty * MAP_W + ttx]) onDeck = true;
     }
     if (!check(arrived && onDeck, "ground unit did not cross the AI-built bridge to the far shore")) return false;
+    // Both dozer types must be able to cross rock, water and an ordinary wall (full-height synthetic barriers force every route over them)
+    for (int di = 0; di < 2; ++di) {
+        const int uz = di == 0 ? U_C_DOZER : U_C_CIVDOZER;
+        const int bt = di == 0 ? B_C_BARRACKS : B_C_HOUSE;
+        int tx = -1, ty = -1;
+        for (int y = 100; y < MAP_H - 25 && tx < 0; ++y) for (int x = 90; x < MAP_W - 30; ++x) {
+            if (!g_sim.canPlace(0, bt, x + 8, y)) continue;
+            bool clear = true;
+            for (int yy = y; yy < y + 4 && clear; ++yy) for (int xx = x; xx < x + 12; ++xx)
+                if (xx >= MAP_W || yy >= MAP_H || !g_map.passable(xx, yy) || g_map.tiles[yy * MAP_W + xx] == T_WATER) { clear = false; break; }
+            if (!clear) continue;
+            Vec2 mid = tileCenter(x + 5, y + 2);
+            for (auto& e : g_sim.ents) if (e.alive && e.isBuilding() && dist(e.pos, mid) < 14.0f * TILE) { clear = false; break; }
+            if (clear) for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && dist(e.pos, mid) < 10.0f * TILE) { clear = false; break; }
+            if (clear) { tx = x; ty = y; break; }
+        }
+        if (!check(tx >= 0, "no open land to stage the dozer traversal test")) return false;
+        // save the three barrier columns, then paint full-height rock (x+2), water (x+4) and a rock wall with one ordinary wall gap (x+6)
+        std::vector<u8> saveT, saveB;
+        for (int xx : {tx + 2, tx + 4, tx + 6}) for (int y = 0; y < MAP_H; ++y) {
+            saveT.push_back(g_map.tiles[y * MAP_W + xx]); saveB.push_back(g_map.blocked[y * MAP_W + xx]);
+        }
+        for (int y = 0; y < MAP_H; ++y) {
+            int ir = y * MAP_W + tx + 2, iw = y * MAP_W + tx + 4, iwall = y * MAP_W + tx + 6;
+            g_map.tiles[ir] = T_ROCK; g_map.blocked[ir] |= 1;
+            g_map.tiles[iw] = T_WATER; g_map.blocked[iw] |= 1;
+            if (y != ty) { g_map.tiles[iwall] = T_ROCK; g_map.blocked[iwall] |= 1; }
+            else { g_map.tiles[iwall] = T_GRASS; g_map.blocked[iwall] &= ~1; }
+        }
+        g_map.touch();
+        Ref wall = g_sim.placeBuilding(B_K_WALL, 0, tx + 6, ty, true);
+        if (!check(g_sim.get(wall), "could not place the wall for the dozer traversal test")) return false;
+        g_map.touch();
+        Ref dz = g_sim.spawnUnit(uz, 0, tileCenter(tx, ty));
+        Entity* dze = g_sim.get(dz);
+        if (!check(dze && Sim::pathModeOf(*dze) == PM_CLIMB, "dozer type does not use the climbing path mode")) return false;
+        g_sim.players[0].money = 100000.0f;
+        // pathfinder itself must find a climbing route over all three barriers, while walking must fail
+        std::vector<Vec2> climbPath;
+        if (!check(g_map.findPath(tileCenter(tx, ty), tileCenter(tx + 8, ty), climbPath, MAP_W * MAP_H, PM_CLIMB), "climbing route not found for dozer")) return false;
+        if (!check(g_sim.cmdBuild(dz, bt, tx + 8, ty), "could not order dozer to build across the barriers")) return false;
+        bool crossedRock = false, crossedWater = false, crossedWall = false, built = false;
+        for (int step = 0; step < 3600; ++step) {
+            g_sim.step(); g_sim.events.clear();
+            Entity* d = g_sim.get(dz);
+            if (!d || !d->alive) {
+                fprintf(stderr, "  death at step %d: ref valid=%d\n", step, d != nullptr);
+                for (auto& e : g_sim.ents) if (e.alive && e.isBuilding() && e.owner == 0 && std::hypot(e.pos.x - tileCenter(tx + 8, ty).x, e.pos.y - tileCenter(tx + 8, ty).y) < 12 * TILE)
+                    fprintf(stderr, "    nearby own bld type=%d constructed=%d prog=%.2f hp=%.0f pos=(%.0f,%.0f)\n", e.type, (int)e.constructed, e.progress, e.hp, e.pos.x, e.pos.y);
+                break;
+            }
+            const int px = tileOf(d->pos.x);
+            if (px == tx + 2) crossedRock = true;
+            if (px == tx + 4) crossedWater = true;
+            if (px == tx + 6) crossedWall = true;
+            bool found = false;
+            for (auto& e : g_sim.ents) if (e.alive && e.isBuilding() && e.owner == 0 && e.type == bt && e.constructed &&
+                tileOf(e.pos.x) >= tx + 7 && tileOf(e.pos.x) <= tx + 11 && tileOf(e.pos.y) >= ty - 1 && tileOf(e.pos.y) <= ty + 4) found = true;
+            if (found) { built = true; break; }
+        }
+        if (!check(crossedRock && crossedWater && crossedWall && built, "dozer did not swim/climb rock, water and wall and finish its building")) {
+            Entity* d = g_sim.get(dz);
+            fprintf(stderr, "  dozer di=%d rock=%d water=%d wall=%d built=%d alive=%d order=%d pos=(%.0f,%.0f) tile=(%d,%d) path=%zu idx=%zu target=%d\n", di, (int)crossedRock, (int)crossedWater, (int)crossedWall, (int)built, d?d->alive:0, d?(int)d->order:-1, d?d->pos.x:-1.f, d?d->pos.y:-1.f, d?tileOf(d->pos.x):-1, d?tileOf(d->pos.y):-1, d?d->path.size():0, d?d->pathIdx:0, d?d->targetEnt.idx:-1);
+            return false;
+        }
+        if (Entity* d = g_sim.get(dz)) g_sim.destroy(*d, false);
+        if (Entity* w = g_sim.get(wall)) g_sim.destroy(*w, false);
+        {   int k = 0; for (int xx : {tx + 2, tx + 4, tx + 6}) for (int y = 0; y < MAP_H; ++y) {
+                g_map.tiles[y * MAP_W + xx] = saveT[k]; g_map.blocked[y * MAP_W + xx] = saveB[k]; ++k;
+            } }
+        g_map.touch();
+    }
     std::puts("concrete bridge: cost, land/water placement, step-by-step connection, timed build, built-in laser/anti-nuke/nuke cap, collapse and autonomous AI bridge crossing pass");
+    std::puts("dozer traversal: both military and civilian dozers swim, climb rock, climb an ordinary wall and complete a building across them");
     return true;
 }

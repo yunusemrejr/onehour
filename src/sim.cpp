@@ -3424,6 +3424,7 @@ Entity* Sim::repairJob(Entity& dz, float maxDist) {
         float d = dist(b.pos, dz.pos);
         if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;   // (a town's blocks and a bridge only by a dozer that is close by)
         if (!canReachSite(dz, b)) continue;   // (an island launcher out in the lake, a structure across a broken bridge: it could only stand on the shore)
+        if (!bridgeEnt(b) && !g_map.sameGround(dz.pos, g_map.nearestFree(b.pos, 6))) continue;
         float hurt = 1.0f - b.hp / b.maxHp;
         int crew = repairCrew(b, &dz), cap = repairCrewCap(b);
         if (hurt < 0.5f) cap = std::min(cap, 1 + (hurt > 0.25f ? 1 : 0));   // a scratch needs one dozer
@@ -3471,6 +3472,7 @@ Entity* Sim::siteJob(Entity& dz, float maxDist) {
         float d = dist(b.pos, dz.pos);
         if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;   // (a town's ruins and a broken bridge only by a dozer that is close by)
         if (!canReachSite(dz, b)) continue;   // (across water from it: it would only stand on the shore)
+        if (!bridgeEnt(b) && !g_map.sameGround(dz.pos, g_map.nearestFree(b.pos, 6))) continue;   // (a dozer on an island does not swim off to help a base on another ground)
         int crew = repairCrew(b, &dz);
         if (crew >= DOZER_SITE_CREW) continue;
         float score = d / TILE + crew * 12.0f - b.progress * 6.0f;   // (a nearly finished one is worth a short detour)

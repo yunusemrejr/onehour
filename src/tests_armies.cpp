@@ -239,7 +239,8 @@ bool armyIslandTest(u64 seed) {
         if (g_map.seaIslands.size() < 2) return false;
         Vec2 center = isle == 2 ? Vec2(g_map.islands[0].cx * TILE, g_map.islands[0].cy * TILE)
                                 : Vec2(g_map.seaIslands[isle].cx * TILE, g_map.seaIslands[isle].cy * TILE);
-        Vec2 landing = g_map.nearestFree(center, 20);
+        // Land on the island's open northern trail, outside the abandoned relic base's ramparts and gun range.
+        Vec2 landing = g_map.nearestFree(isle == 2 ? center : center + Vec2(0, -22 * TILE), 10);
         Ref dozer = g_sim.spawnUnit(firstUnitOf(factions[1]), 1, landing);
         Entity* d = g_sim.get(dozer);
         if (!d || g_map.sameGround(d->pos, g_sim.players[1].basePos)) {

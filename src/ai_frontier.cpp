@@ -540,25 +540,26 @@ void AiPlayer::islandOps() {
             landed.push_back(S.refOf(e));
         for (Ref dr : landed) {
             const Vec2 at = S.get(dr)->pos;
-            auto found = [&](Vec2 center, float rx, float ry) {
+            auto found = [&](Vec2 center, float rx, float ry, bool sea = false) {
                 Vec2 delta = (at - center) * (1.0f / TILE);
                 if (delta.x*delta.x/(rx*rx) + delta.y*delta.y/(ry*ry) > 1.06f) return false;
                 if (island.active && dist(center, island.ground) < TILE) return true;
                 for (const Colony& c : colonies) if (dist(center, c.ground) < TILE) return true;
-                if (siteRisk(at) > 2500) return true;
+                const Vec2 buildNear = sea ? center : at;   // (a sea island landing belongs beside its central clearing, not in the edge jungle)
                 for (int type : {base+BR_HQ, bunker}) {
+                    if (sea && type == base+BR_HQ) continue;   // (a sea rock is anchored by a low bunker on its clearing, leaving room for its base)
                     if (!S.buildAvailable(player, type) || pl.money < BUILDS[type].cost + 1000) continue;
-                    if (empireBuildAt(dr, type, at, 14)) {
+                    if (empireBuildAt(dr, type, buildNear, type == base+BR_HQ ? 10 : 24)) {
                         colonies.push_back({center, S.get(dr)->targetEnt});
                         return true;
                     }
                 }
                 Vec2 site;
-                return trimForHq(dr, base+BR_HQ, at, 16, site, true);
+                return trimForHq(dr, base+BR_HQ, buildNear, 16, site, true);
             };
             bool lake = false;
             for (const auto& i : g_map.islands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.r, i.r)) { lake = true; break; }
-            if (!lake) for (const auto& i : g_map.seaIslands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.rx, i.ry)) break;
+            if (!lake) for (const auto& i : g_map.seaIslands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.rx, i.ry, true)) break;
         }
     }
     // Colonies continue growing after their landing mission has finished. A
@@ -569,8 +570,9 @@ void AiPlayer::islandOps() {
         if (!anchor || !anchor->constructed) continue;
         Entity* builder = nullptr;
         for (auto& e : S.ents) if (e.alive && e.owner == player && e.isUnit() && e.ut().role == UR_DOZER &&
-            !civicDozerType(e.type) && !e.carrier.valid() && e.fall <= 0 && e.order == O_IDLE && !dozerReserved(S.refOf(e)) &&
-            dist(e.pos, c.ground) < 30 * TILE && g_map.sameGround(e.pos, g_map.nearestFree(anchor->pos, 6))) {
+            !civicDozerType(e.type) && !e.carrier.valid() && e.fall <= 0 && !dozerReserved(S.refOf(e)) &&
+            (e.order == O_IDLE || (e.order == O_BUILD && S.get(e.targetEnt) && S.get(e.targetEnt)->constructed)) &&
+            !g_map.sameGround(e.pos, home) && dist(e.pos, anchor->pos) < 30 * TILE) {
             builder = &e; break;
         }
         if (!builder) continue;
@@ -582,9 +584,13 @@ void AiPlayer::islandOps() {
             for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.type == type &&
                 dist(e.pos, c.ground) < 18 * TILE && g_map.sameGround(g_map.nearestFree(e.pos, 5), builder->pos)) { has = true; break; }
             if (has || !S.buildAvailable(player, type) || pl.money < BUILDS[type].cost + 1400) continue;
-            if (empireBuildAt(dr, type, c.ground, 14)) break;
+            if (empireBuildAt(dr, type, anchor->pos, 14)) break;
             Vec2 cleared;
-            if (trimForHq(dr, type, c.ground, 10, cleared)) break;
+            if (trimForHq(dr, type, anchor->pos, 26, cleared, true)) break;
+            if (dist(c.ground, anchor->pos) > 8 * TILE) {   // (a colony's open landing clearing may be nearer its centre than a distant foothold)
+                if (empireBuildAt(dr, type, c.ground, 18)) break;
+                if (trimForHq(dr, type, c.ground, 14, cleared, true)) break;
+            }
         }
     }
     auto finish = [&](bool failed) {
@@ -709,7 +715,7 @@ void AiPlayer::islandOps() {
     const Ref dz = island.dozer;
     const Vec2 at = island.landing;
     auto build = [&](int type, int reserve) {
-        if (pl.money < BUILDS[type].cost + reserve || !empireBuildAt(dz, type, at, 8)) return false;
+        if (pl.money < BUILDS[type].cost + reserve || !empireBuildAt(dz, type, at, type == base + BR_HQ ? 24 : 8)) return false;
         if (const Entity* u = S.get(dz)) if (const Entity* b = S.get(u->targetEnt)) empireTrace("ISLAND BUILD", b->pos, type);
         return true;
     };
