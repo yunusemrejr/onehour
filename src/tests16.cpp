@@ -209,7 +209,7 @@ static bool carrierTest16(u64 seed) {
         CHECK16(UNITS[carT].requires_ == firstBuildOf(me) + BR_TECH, "the carrier does not need the tech structure");
         CHECK16(UNITS[jetT].temp == 1 && UNITS[jetT].builtBy == BR_NONE, "a carrier jet can be built or commanded");
         // out at sea west of the main island, with an enemy warship and a gunship coming at it
-        Vec2 sea = g_map.nearestWater(Vec2((ISLE_X0 - 26) * TILE, WORLD_H * 0.5f), 10, true, g_map.oceanComp);
+        Vec2 sea = g_map.nearestWater(Vec2((MAP_W - 24) * TILE, (MAP_H - 24) * TILE), 12, true, g_map.oceanComp);
         Ref car = g_sim.spawnUnit(carT, 0, sea);
         CHECK16(g_sim.get(car) && g_sim.get(car)->deck.size() == CARRIER_WING, "a new carrier does not have its whole wing on deck");
         Ref foeShip = g_sim.spawnUnit(foe == F_CYBER ? U_C_DESTROYER : U_K_DESTROYER, 1, g_map.nearestWater(sea + Vec2(0, 14 * TILE), 10, true, g_map.oceanComp));

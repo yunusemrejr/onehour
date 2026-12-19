@@ -27,7 +27,7 @@ static void usage() {
            "  --home CORNER    nw, ne, sw, se or random\n"
            "  --inputtest      run the UI suite with sampled rendering during long waits\n"
            "  --maptest        check all layouts and starting positions\n"
-           "  --tempesttest, --stormislandtest, --armyislandtest   Crown, quakes, alliances, Storm Island, colonies and learning\n"
+           "  --tempesttest, --stormislandtest, --armyislandtest   quakes, alliances, Storm Island, colonies and learning\n"
            "  --gallery DIR    render the setup, game and overlay states to BMPs\n"
            "  --selftest [T]   run an AI-only game headless for T seconds of sim time and report\n"
            "  --shot FILE      render a frame to FILE (BMP) after --ticks and exit (headless)\n"
@@ -120,7 +120,7 @@ static bool selfTest(int seconds, u64 seed, int players, int d0, bool swap) {
             if (!(e.pos.x == e.pos.x) || !(e.pos.y == e.pos.y)) { fprintf(stderr, "NaN position at tick %d\n", t); return false; }
             if (e.pos.x < 0 || e.pos.y < 0 || e.pos.x > WORLD_W || e.pos.y > WORLD_H) { fprintf(stderr, "entity out of world at tick %d (%s %s owner %d at %.0f,%.0f order %d)\n", t, e.isUnit() ? "unit" : "other", e.isUnit() ? e.ut().name : (e.isBuilding() ? e.bt().name : "resource"), e.owner, e.pos.x, e.pos.y, (int)e.order); return false; }
             // (an infiltrator may be out on the water: it swims)
-            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e) || agentType(e.type)))) { fprintf(stderr, "ground unit on impassable terrain at tick %d (%s idx %d P%d order %d at %.1f,%.1f prev %.1f,%.1f fall %.2f)\n", t, e.ut().name, (int)(&e - &g_sim.ents[0]), e.owner, (int)e.order, e.pos.x, e.pos.y, e.prevPos.x, e.prevPos.y, e.fall); return false; }
+            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e) || agentType(e.type) || Sim::amphibiousDozer(e)))) { fprintf(stderr, "ground unit on impassable terrain at tick %d (%s idx %d P%d order %d at %.1f,%.1f prev %.1f,%.1f fall %.2f)\n", t, e.ut().name, (int)(&e - &g_sim.ents[0]), e.owner, (int)e.order, e.pos.x, e.pos.y, e.prevPos.x, e.prevPos.y, e.fall); return false; }
             if (e.hp > e.maxHp + 0.01f) { fprintf(stderr, "hp above max at tick %d\n", t); return false; }
             // a fixed-wing aircraft away from its airfield never flies slower than its stall speed (it circles instead of hovering)
             size_t ix = (size_t)(&e - &g_sim.ents[0]);
@@ -2922,7 +2922,7 @@ static bool fuzzTest(u64 seed, int seconds) {
             if (!e.alive) continue;
             if (!(e.pos.x == e.pos.x) || !(e.pos.y == e.pos.y)) { fprintf(stderr, "fuzz: NaN position at tick %d (%s)\n", t, e.isUnit() ? e.ut().name : "?"); return false; }
             if (e.pos.x < 0 || e.pos.y < 0 || e.pos.x > WORLD_W || e.pos.y > WORLD_H) { fprintf(stderr, "fuzz: entity out of world at tick %d (%s %.0f,%.0f)\n", t, e.isUnit() ? e.ut().name : "building", e.pos.x, e.pos.y); return false; }
-            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e) || agentType(e.type)))) { fprintf(stderr, "fuzz: ground unit on impassable terrain at tick %d (%s)\n", t, e.ut().name); return false; }
+            if (e.isUnit() && !e.isAir() && e.fall <= 0 && !e.carrier.valid() && (e.ut().naval ? !g_map.navTile(tileOf(e.pos.x), tileOf(e.pos.y)) : !(g_map.terrainPassable(tileOf(e.pos.x), tileOf(e.pos.y)) || (Sim::swimmer(e) && g_map.swimTile(tileOf(e.pos.x), tileOf(e.pos.y))) || Sim::climber(e) || agentType(e.type) || Sim::amphibiousDozer(e)))) { fprintf(stderr, "fuzz: ground unit on impassable terrain at tick %d (%s)\n", t, e.ut().name); return false; }
             if (e.hp > e.maxHp + 0.01f) { fprintf(stderr, "fuzz: hp above max at tick %d\n", t); return false; }
             if (e.isUnit() && e.ammo < 0) { fprintf(stderr, "fuzz: negative ammo\n"); return false; }
             if (e.kind != EK_RESOURCE && g_sim.players[e.owner >= 0 ? e.owner : 0].money < -1) { fprintf(stderr, "fuzz: negative money at tick %d\n", t); return false; }
@@ -4032,7 +4032,6 @@ int main(int argc, char** argv) {
             }
             if (const char* scene = getenv("ONEHOUR_TEMPEST")) {
                 const int p = g_sim.humanPlayer;
-                const bool cyber = g_sim.players[p].faction == F_CYBER;
                 const std::string mode(scene);
                 Vec2 focus;
                 if (mode == "storm" || mode == "coast") {
@@ -4041,26 +4040,7 @@ int main(int argc, char** argv) {
                     focus = g_sim.get(g_sim.stormCore)->pos;
                     if (mode == "coast") focus.x += (STORM_ISLE_RX - 3) * TILE;
                 } else {
-                    const int type = cyber ? B_C_SPIRE : B_K_SPIRE;
-                    const Vec2 base = g_sim.players[p].basePos;
-                    Ref spire;
-                    for (int r = 6; r <= 30 && !spire.valid(); ++r)
-                        for (int dy = -r; dy <= r && !spire.valid(); ++dy) for (int dx = -r; dx <= r; ++dx) {
-                            const int x = tileOf(base.x) + dx, y = tileOf(base.y) + dy;
-                            if (std::max(std::abs(dx), std::abs(dy)) == r && g_sim.canPlace(p, type, x, y)) {
-                                spire = g_sim.placeBuilding(type, p, x, y, true); break;
-                            }
-                        }
-                    if (!spire.valid()) return 1;
-                    focus = g_sim.get(spire)->pos;
-                    g_game.selection = {spire};
-                    for (int i = 0; i < 4; ++i) {
-                        Ref u = g_sim.spawnUnit(cyber ? U_C_HAIMASU : U_K_HAIMASU, p, g_map.nearestFree(focus + Vec2(-92 + i * 62, 116), 8));
-                        g_sim.get(u)->angle = -0.4f + i * 0.7f;
-                        if (mode == "jeep" && !i) g_game.selection = {u};
-                    }
-                    if (mode == "ready" || mode == "spent") g_sim.get(spire)->siloTimer = 0;
-                    if (mode == "spent") g_sim.cmdCrown(p, spire, g_sim.players[1].basePos);
+                    focus = g_sim.players[p].basePos;
                     if (mode == "quake") g_sim.quake = {focus, g_sim.time + 7, 11 * TILE, 1};
                     if (mode == "chart") {
                         g_sim.quake = {focus, g_sim.time + 7, 11 * TILE, 1};

@@ -16,7 +16,6 @@ enum IconId : int {
     ICO_GUNSHIPS, ICO_SATELLITE, ICO_HUNT,       // Gunship Call (tech structure), a bunker's Satellite Scan, Find and Destroy (Command Center)
     ICO_PROTECT,                                 // Protect Us (Command Center)
     ICO_PLANT,                                   // Plant TNT (Phantom Jeep)
-    ICO_CROWN,                                   // Crown Spire warhead
     ICO_COUNT
 };
 

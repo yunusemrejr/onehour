@@ -116,15 +116,16 @@ static bool huntTest(u64 seed) {
     // Keep a live production line behind the original column. Reinforcements
     // should join the hunt without a second click against a fortified HQ.
     Vec2 site = openGroundNear(hb, 4);
-    Ref spire = g_sim.placeBuilding(B_C_SPIRE, 0, tileOf(site.x)-2, tileOf(site.y)-2, true);
-    CHECKC(g_sim.get(spire), "could not place the reinforcement line");
+    Ref line = g_sim.placeBuilding(B_C_BARRACKS, 0, tileOf(site.x)-1, tileOf(site.y)-1, true);
+    CHECKC(g_sim.get(line), "could not place the reinforcement line");
+    g_sim.players[0].money = std::max(g_sim.players[0].money, 50000);
     g_sim.cmdFindDestroy(0, true);
     CHECKC(g_sim.players[0].hunting, "Find and Destroy did not switch on");
     g_sim.cmdFindDestroy(1, true);
     CHECKC(!g_sim.players[1].hunting, "a computer army may use Find and Destroy");
     float t0 = g_sim.time;
     while (g_sim.players[0].hunting && g_sim.time - t0 < 600.0f) {
-        if (g_sim.get(spire)->queue.empty()) CHECKC(g_sim.cmdTrain(spire, U_C_HAIMASU), "reinforcements could not train");
+        if (g_sim.get(line)->queue.empty()) CHECKC(g_sim.cmdTrain(line, U_C_INF1), "reinforcements could not train");
         runC(5);
     }
     int left = 0;

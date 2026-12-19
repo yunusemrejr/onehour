@@ -32,7 +32,7 @@ static std::vector<Entity*> ofType23(int type) {
 
 // ---- the map: the canal joins the lake to the sea; bridges and relic structures stand where the map says, nobody's
 static bool mapTest23() {
-    VERIFY23(MAP_W == 384 && MAP_H == 384 && ISLE_W == 240, "the map is not a 240-tile island in a 384 sea");
+    VERIFY23(MAP_W == 384 && MAP_H == 384 && ISLE_W == 256, "the map is not a 256-tile island in a 384 sea");
     VERIFY23(g_map.lakeComp == g_map.oceanComp, "the canal does not join the lake to the ocean");
     int fresh = 0, sea = 0;
     for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) { if (g_map.freshWater(x, y)) fresh++; else if (g_map.openSea(x, y)) sea++; }

@@ -98,7 +98,7 @@ static bool swimCaptureTest() {
 
 // ---- the lake grew: about twice the 146 map's 2,419 water tiles
 static bool lakeTest() {
-    CHECK13(ISLE_W == 240 && MAP_W == 384 && MAP_H == 384, "the main island is not 240 tiles in a 384x384 sea");
+    CHECK13(ISLE_W == 256 && MAP_W == 384 && MAP_H == 384, "the main island is not 240 tiles in a 384x384 sea");
     // the lake: the fresh water inside the main island's coast (the canal joins it to the ocean, so the lake's body of water is the whole sea)
     int lake = 0;
     for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) if (g_map.freshWater(x, y)) lake++;
@@ -175,7 +175,7 @@ static bool patrolTest() {
     // one is built at a Naval Yard, sails, and shoots a helicopter and a soldier on the shore
     Ref yard = NOREF;
     for (int k = 0; k < 400 && !yard.valid(); k++) {
-        float an = k * 0.37f, r = (g_map.islands[0].r + 30.0f + (k % 7)) * TILE;
+        float an = k * 0.37f, r = (g_map.islands[0].r + 34.0f + (k % 14)) * TILE;
         Vec2 at = Vec2(WORLD_W * 0.5f + std::cos(an) * r, WORLD_H * 0.5f + std::sin(an) * r);
         int tx = tileOf(at.x) - 1, ty = tileOf(at.y) - 1;
         if (g_sim.canPlace(0, B_C_NAVAL, tx, ty)) yard = g_sim.placeBuilding(B_C_NAVAL, 0, tx, ty, true);

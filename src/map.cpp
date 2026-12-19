@@ -92,8 +92,11 @@ float seaIslandInland(int x, int y) {
     float cx = (x + 0.5f) > MAP_W * 0.5f ? SEA_ISLE_X : SEA_ISLE_XW;
     float dx = std::fabs(x + 0.5f - cx) / SEA_ISLE_RX, dy = std::fabs(y + 0.5f - MAP_H * 0.5f) / SEA_ISLE_RY;
     float e = std::cbrt(dx * dx * dx + dy * dy * dy);
+    // two broad bays and a pair of headlands keep the silhouette from reading as a plain oval, while the top stays flat enough to build on
+    float ang = std::atan2(y + 0.5f - MAP_H * 0.5f, x + 0.5f - cx);
+    float lobe = 0.032f * std::cos(3.0f * ang + 0.6f) + 0.020f * std::sin(5.0f * ang + 1.1f);
     float wob = (fbm(x * 0.08f + 11, y * 0.08f + 23, SEED + 420) - 0.5f) * 0.18f + (fbm(x * 0.21f + 5, y * 0.21f + 77, SEED + 421) - 0.5f) * 0.05f;
-    return (1.0f + wob - e) * SEA_ISLE_RX;
+    return (1.0f + wob + lobe - e) * SEA_ISLE_RX;
 }
 // ... and for the two secret islands
 static float secretIslandInland(int x, int y) {
@@ -101,8 +104,10 @@ static float secretIslandInland(int x, int y) {
     float cy = (y + 0.5f) > MAP_H * 0.5f ? MAP_H - SECRET_ISLE_Y : SECRET_ISLE_Y;
     float dx = std::fabs(x + 0.5f - MAP_W * 0.5f) / SECRET_ISLE_RX, dy = std::fabs(y + 0.5f - cy) / SECRET_ISLE_RY;
     float e = std::sqrt(dx * dx + dy * dy);
-    float wob = (fbm(x * 0.13f + 51, y * 0.13f + 17, SEED + 430) - 0.5f) * 0.28f;
-    return (1.0f + wob - e) * SECRET_ISLE_RY;
+    float ang = std::atan2(y + 0.5f - cy, x + 0.5f - MAP_W * 0.5f);
+    float lobe = 0.07f * std::cos(2.0f * ang + 0.4f) + 0.045f * std::sin(4.0f * ang - 0.7f);
+    float wob = (fbm(x * 0.13f + 51, y * 0.13f + 17, SEED + 430) - 0.5f) * 0.30f;
+    return (1.0f + wob + lobe - e) * SECRET_ISLE_RY;
 }
 
 float stormIslandInland(int x, int y) {
@@ -110,7 +115,12 @@ float stormIslandInland(int x, int y) {
     const float dy = (y + 0.5f - STORM_ISLE_Y) / STORM_ISLE_RY;
     const float distance = std::sqrt(dx * dx + dy * dy);
     if (distance > 1.35f) return (1.0f - distance) * STORM_ISLE_RX;
-    const float coast = 1.0f + 0.06f * (fbm(x * 0.13f, y * 0.13f, 8301) - 0.5f);
+    // volcanic silhouette: alternating basalt headlands and carved coves, plus a sheltered cove beside the harbour; the maximum radius
+    // stays just inside the old enclosed sea ring so the offshore guard boats still spawn in open water.
+    const float ang = std::atan2(dy, dx);
+    const float coves = 0.075f * std::pow(0.5f + 0.5f * std::cos(3.0f * ang + 2.15f), 2.2f)
+                      + 0.045f * std::pow(0.5f + 0.5f * std::cos(5.0f * ang - 0.55f), 3.0f);
+    const float coast = 1.035f + 0.035f * (fbm(x * 0.13f, y * 0.13f, 8301) - 0.5f) - coves;
     return (coast - distance) * STORM_ISLE_RX;
 }
 
@@ -286,7 +296,7 @@ void Map::generate(MapLayout requested) {
     // Two islands in the lake (painted after the canal). The big one in the middle: a sandy shore round a grassy top with a stand of trees, two
     // Island Nuke Launchers and an old watchtower. The small one lies off the east shore (well out in the water, not a wade away) with its own launchers.
     // Nothing drives to either: infantry and dozers are airlifted or shipped in, so they are prizes for whoever holds the water and the sky.
-    const float bigR = 7.0f * std::sqrt(ISL), smallR = 4.4f * std::sqrt(ISL), sx2 = C + 16.5f * ISL, sy2 = C + 2.5f * ISL;
+    const float bigR = 7.0f * std::sqrt(ISL), smallR = 4.2f * std::sqrt(ISL), sx2 = C + 15.6f * ISL, sy2 = C + 2.5f * ISL;
     islands = { { C, C, bigR }, { sx2, sy2, smallR } };
     paintDisc(*this, C, C, bigR, T_SAND); paintDisc(*this, C, C, bigR - 1.1f, T_GRASS);
     paintDisc(*this, C - 2.6f, C + 3.2f, 4.4f, T_SAND, [](u8 t) { return t == T_WATER; }); paintDisc(*this, C - 2.4f, C + 2.6f, 3.4f, T_GRASS);   // a lobe to the south-west
@@ -346,6 +356,9 @@ void Map::generate(MapLayout requested) {
                 float hill = std::hypot((x + 0.5f - SX) / 5.0f, (std::fabs(y + 0.5f - SY) - RY * 0.62f) / 4.0f);
                 if (hill < 1.0f && fbm(x * 0.3f, y * 0.3f, SEED + 455) > 0.38f) t = T_ROCK;
             }
+            if (t != T_WATER && (seaIslandInland(x + 1, y) <= 0 || seaIslandInland(x - 1, y) <= 0 ||
+                                 seaIslandInland(x, y + 1) <= 0 || seaIslandInland(x, y - 1) <= 0))
+                t = fbm(x * 0.19f + 4, y * 0.19f + 8, SEED + 451) > 0.62f ? T_ROCK : T_SAND;
             tiles[y * MAP_W + x] = t;
         }
         // the trail: from the clearing north and south to the beaches (worn earth, one tile wide, wandering a little)
@@ -354,6 +367,15 @@ void Map::generate(MapLayout requested) {
             int ix = (int)tx, iy = (int)ty;
             if (!inMap(ix, iy) || tiles[iy * MAP_W + ix] == T_WATER) break;
             for (int k = 0; k <= 1; k++) if (inMap(ix + k, iy) && tiles[iy * MAP_W + ix + k] != T_WATER && tiles[iy * MAP_W + ix + k] != T_SAND) { tiles[iy * MAP_W + ix + k] = T_DIRT; trailTiles.push_back({ ix + k, iy }); }
+        }
+        // any land tile touching the sea on this island is a sandy or rocky beach, never grass or dirt
+        for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) {
+            u8& t = tiles[y * MAP_W + x];
+            if (t == T_WATER || t == T_SAND || t == T_ROCK) continue;
+            bool coast = false;
+            const int nx[4] = { 1, -1, 0, 0 }, ny[4] = { 0, 0, 1, -1 };
+            for (int k = 0; k < 4; k++) if (inMap(x + nx[k], y + ny[k]) && tiles[(y + ny[k]) * MAP_W + x + nx[k]] == T_WATER) coast = true;
+            if (coast) t = fbm(x * 0.19f + 4, y * 0.19f + 8, SEED + 451) > 0.62f ? T_ROCK : T_SAND;
         }
     }
     for (int side = 0; side < 2; side++) {
@@ -450,6 +472,43 @@ void Map::generate(MapLayout requested) {
         else if (inland < 1.5f) tile = T_SAND;
         else if (inland < 4.3f && fbm(x * 0.21f, y * 0.21f, SEED + 8302) > 0.55f) tile = T_ROCK;
         else tile = T_DIRT;
+    }
+    // Sculpted basalt coastline: dark cliff bands on the north-west and south-east arcs, pale ash beaches in the coves, and a shallow
+    // tide-shelf ringing the shore.
+    for (int y = 4; y < 63; ++y) for (int x = 4; x < 64; ++x) {
+        float inland = stormIslandInland(x, y);
+        if (inland <= 0.0f || inland > 5.2f) continue;
+        float ang = std::atan2(y + 0.5f - STORM_ISLE_Y, x + 0.5f - STORM_ISLE_X);
+        float cliffArc = std::cos(2.0f * (ang - 0.7f));
+        float n = fbm(x * 0.33f + 5.0f, y * 0.33f + 9.0f, SEED + 8304);
+        u8& t = tiles[y * MAP_W + x];
+        if (inland < 1.15f + 0.5f * fbm(x * 0.22f, y * 0.22f, SEED + 8303)) t = T_SAND;
+        else if (inland < 4.8f && cliffArc > 0.05f && n > 0.44f) t = T_ROCK;
+        else if (inland < 3.2f && n > 0.68f) t = T_DIRT;
+    }
+    // Three broken basalt terrace arcs fanning out from the core plaza: low ruins of the volcano's old rim, with gaps for the roads.
+    // (The pads and straight access roads are painted over them below, so the base corridors stay open.)
+    for (int q = 0; q < 3; ++q) {
+        const float a0 = [&]{ return q == 0 ? 0.22f : q == 1 ? 2.35f : 4.35f; }();
+        for (float a = a0; a < a0 + 1.15f; a += 0.032f) {
+            for (float rr = 14.6f; rr <= 15.8f; rr += 0.55f) {
+                float x = STORM_ISLE_X + std::cos(a) * rr, y = STORM_ISLE_Y + std::sin(a) * rr * 0.92f;
+                int ix = (int)x, iy = (int)y;
+                if (!inMap(ix, iy) || stormIslandInland(ix, iy) < 4.5f) continue;
+                if (fbm(ix * 0.4f + q * 3.0f, iy * 0.4f, SEED + 8310) < 0.32f) continue;
+                if (tiles[iy * MAP_W + ix] == T_DIRT) tiles[iy * MAP_W + ix] = T_ROCK;
+            }
+        }
+    }
+    // Sea stacks and skerries off the storm coast: dark columns in the surf, kept clear of the harbour channel.
+    static const float stacks[][2] = { { 8.0f, 25.0f }, { 9.0f, 43.0f }, { 22.0f, 8.0f }, { 56.0f, 21.0f }, { 57.0f, 44.0f }, { 43.0f, 57.0f } };
+    for (const auto& st : stacks) {
+        int sx = (int)(STORM_ISLE_X + st[0] - STORM_ISLE_X), sy = (int)st[1];
+        (void)sx;
+        int ix = (int)st[0], iy = (int)st[1];
+        if (!inMap(ix, iy) || stormIslandInland(ix, iy) > -0.8f) continue;
+        paintDisc(*this, st[0], st[1], 1.1f, T_ROCK);
+        paintDisc(*this, st[0] + 1.4f, st[1] - 0.8f, 0.7f, T_ROCK);
     }
     // Scattered basalt outcrops are small, independently clearable deposits.
     // The center and broad corridors remain open for a real forward base.

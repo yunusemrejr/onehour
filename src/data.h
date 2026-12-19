@@ -92,7 +92,6 @@ enum UnitTypeId {
     U_C_PHANTOM, U_K_PHANTOM,       // the Phantom Jeep: one per army at a time (factory + tech structure), hand-driven, seen only by aircraft and snipers (see PHANTOM_*)
     U_C_GHOSTSUB, U_K_GHOSTSUB, U_C_GHOSTJET, U_K_GHOSTJET, U_C_GHOST2, U_K_GHOST2,
     U_C_AGENT, U_K_AGENT,           // Special Agent Q: trained by a Command Center, no limit, nearly impossible to notice (see AGENT_* and Sim::agentNotice)
-    U_C_HAIMASU, U_K_HAIMASU,
     U_C_DIVER, U_K_DIVER,
     U_COUNT
 };
@@ -119,9 +118,9 @@ enum BuildRole { BR_HQ = 0, BR_POWER, BR_SUPPLY, BR_BARRACKS, BR_FACTORY, BR_AIR
                  BR_RELICPAD,    // Relic Airstrip: a VTOL hangar that builds the Thunderhawk gunship
                  BR_RELICSILO,   // Relic Hydra Silo: an old missile silo whose warhead splits into several over the target (RELIC_SILO_*)
                  BR_BRIDGE,      // a bridge over the canal: nobody's, broken by fire and raised again by any dozer (see BRIDGE_*)
-                 BR_SPIRE, BR_STORM_CORE,
+                 BR_STORM_CORE,
                  BR_STORM_BASE, // Storm Island production base: indestructible, changes hands with the Storm Core and produces continuously
-                 BR_CBRIDGE,     // player-built concrete bridge section: expensive, fragile, can be laid on land or water step by step
+                 BR_CBRIDGE,     // player-built concrete bridge section: expensive, armoured and defended, laid on land or water step by step
                  BR_NONE };      // (no structure builds it: the Hotline Strike fighters)
 
 enum BuildTypeId {
@@ -150,7 +149,6 @@ enum BuildTypeId {
     B_N_LIGHTHOUSE,               // Lighthouse: sees far out over land and sea
     B_N_DEPOT,                    // Field Depot: mends the holder's units round it
     B_C_HELLBUNKER, B_K_HELLBUNKER,   // Bunkers from Hell (see hellBunker)
-    B_C_SPIRE, B_K_SPIRE,
     B_STORM_CORE,
     B_STORM_BARRACKS, B_STORM_FACTORY, B_STORM_AIRBASE, B_STORM_HARBOR,
     B_C_BRIDGE, B_K_BRIDGE,
@@ -284,7 +282,6 @@ inline bool strongholdRole(BuildRole r) { return r == BR_STRONGHOLD; }
 // A prize landmark: a stronghold with a reward for whoever holds it. Unlike the old castles it changes hands: an enemy's infantry may walk into one
 // that stands empty and take it, so a prize has to be kept garrisoned.
 inline bool prizeType(int t) { return t == B_N_DERRICK || t == B_N_LIGHTHOUSE || t == B_N_DEPOT; }
-inline bool haimasuType(int t) { return t == U_C_HAIMASU || t == U_K_HAIMASU; }
 inline bool hellBunker(int t) { return t == B_C_HELLBUNKER || t == B_K_HELLBUNKER; }   // the Bunker from Hell (both armies build the same one)
 static const int DERRICK_PAY = 110;            // $ an Oil Derrick pays its holder every DERRICK_PERIOD seconds
 static const float DERRICK_PERIOD = 10.0f;
@@ -820,10 +817,19 @@ static const float ISLAND_NUKE_NUKE = 0.30f;
 // ---- Bridges over the canal: nobody's, they never fall for good. Enough fire breaks the deck (the span drops into the water: whoever stands on it falls in,
 // ground units can no longer cross; ships still pass under), and any army's dozer raises it again in BUILDS[B_BRIDGE].buildTime seconds of work.
 static const int   BRIDGE_W = 3, BRIDGE_L = 12;   // a deck runs north-south: 3 tiles wide, 12 long (10 of water and a tile of each bank)
-// Player-built concrete bridge sections (BR_CBRIDGE): expensive, fragile, ordinary army structures (upgrades and all protections apply).
+// Player-built concrete bridge sections (BR_CBRIDGE): expensive, armoured, and fitted with their own laser defence (sentry laser and
+// point-defence / anti-warhead fire) so a crossing is a robust investment and not a single-nuke liability.
 static const int   CBRIDGE_COST = 4800;          // dollars per 3x3 section: a crossing is a major investment
-static const float CBRIDGE_HP = 1500.0f;         // deliberately fragile for its price
+static const float CBRIDGE_HP = 9000.0f;         // heavy reinforced deck and piers
 static const float CBRIDGE_TIME = 18.0f;         // seconds of dozer work per section
+static const float CBRIDGE_ARMOR = 0.42f;        // fraction of conventional damage a concrete bridge section takes
+static const float CBRIDGE_NUKE_CAP = 0.16f;     // hard ceiling: one warhead takes at most this share of its max health
+static const float CBRIDGE_PD_COVER = 9.0f;      // tiles covered by a section's built-in laser defence
+static const float CBRIDGE_PD_CHANCE = 0.55f;    // chance to burn down an incoming rocket / shell / bomb
+static const float CBRIDGE_PD_NUKE_MUL = 0.48f;  // warhead interception multiplier for the bridge's defence laser
+static const float CBRIDGE_PD_RELOAD = 2.4f;     // seconds before the same section's point defence can fire again
+static const float CBRIDGE_PD_AA = 340.0f;       // damage its laser does to an aircraft it catches
+static const int   W_BRIDGE_LASER = 90;          // WEAPONS index of a concrete bridge's built-in sentry laser
 static const float BRIDGE_HELP_RANGE = 16.0f;     // tiles: an idle dozer this close to a broken bridge goes and raises it on its own
 // ---- Nuclear submarines (U_C_SUB / U_K_SUB): no army may have more than SUB_MAX. Surfaced, a submarine is a low hull that only something close sees
 // (SUB_SPOT tiles); dived (Entity.submerged), nothing finds it at all - no ship, no aircraft, no other submarine, no scan - and nothing can hurt it, warheads
@@ -941,7 +947,5 @@ static const float AGENT_TNT_SHARE = 0.04f;       // ... this share of the struc
 static const float AGENT_TNT_REVEAL = 1.0f;       // s the planting shows it to the structure's army
 
 
-static constexpr float CROWN_CHARGE = 15 * 60.0f;
-static constexpr int CROWN_HOUSES = 20;
-static constexpr int W_HAIMASU = 90;
-inline float crownScale() { return std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f; }
+// the radius of the heaviest non-ramp warheads (Ghost strikes, Bunker from Hell and the old super-scale blasts)
+inline float heavyStrikeScale() { return std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f; }

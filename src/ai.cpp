@@ -480,7 +480,7 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
     // built on one - a wall or a factory in that gap sealed a War Factory's output in for the rest of a match
     struct Apron { int x0, y0, x1, y1; };
     std::vector<Apron> aprons;
-    auto producer = [](BuildRole r) { return r == BR_HQ || r == BR_BARRACKS || r == BR_FACTORY || r == BR_SUPPLY || r == BR_SPIRE || r == BR_RELICFOUNDRY; };
+    auto producer = [](BuildRole r) { return r == BR_HQ || r == BR_BARRACKS || r == BR_FACTORY || r == BR_SUPPLY || r == BR_RELICFOUNDRY; };
     for (auto& o : g_sim.ents) {
         if (!o.alive || !o.isBuilding()) continue;
         if (o.bt().role == BR_BUNKER) bunkersAt.push_back({o.pos, o.owner == player});
@@ -844,13 +844,20 @@ Entity* AiPlayer::pickAttackTarget(const Vec2* from) {
     Entity* lastResort = nullptr; float lastResortScore = 1e18f;
     Vec2 base = g_sim.players[player].basePos;
     const int home = g_map.landNear(base, 2);
+    const Vec2 homeGround = g_map.nearestFree(base, 8, PM_WALK);   // (the basePos itself is inside the HQ footprint, not free ground)
+    // A target on another landmass is reachable when a standing bridge connects its ground to ours: ground regions include open bridge decks.
+    auto groundReach = [&](const Entity& e) {
+        const int rad = e.isBuilding() ? std::max(e.bt().w, e.bt().h) / 2 + 1 : 2;
+        if (home && g_map.landNear(e.pos, rad) == home) return true;
+        return g_map.sameGround(homeGround, g_map.nearestFree(e.pos, rad + 1, PM_WALK));
+    };
     const int focus = on(FEAT_TEAM) ? teamFocus() : -1;
     // the guns round a candidate and the strength near it only ever add to its score: they are worked out last, and only for a candidate that the
     // cheaper terms leave in the running (the same choice as scoring every candidate in full, at a fraction of the cost)
     for (auto& e : g_sim.ents) {
         if (!e.alive || e.kind == EK_RESOURCE || !g_sim.enemies(player, e.owner)) continue;
         if (Sim::invulnerable(e)) continue;   // an island launcher or a Bastion Wall is taken by a spy, never by a wave
-        if (home && g_map.landNear(e.pos, e.isBuilding() ? std::max(e.bt().w, e.bt().h) / 2 + 1 : 2) != home) continue;   // (on another island: the wave walks, it cannot get there - the fleet and the air force can)
+        if (!groundReach(e)) continue;   // (on another island / across water with no standing bridge: the fleet and the air force can still reach it)
         if (Sim::districtRuin(e) || e.owner == RIOT_PLAYER) continue;   // (a razed town block is rubble; rioters are met on the way, never an objective)
         if (!(g_sim.explored(player, clampi(tileOf(e.pos.x), 0, MAP_W - 1), clampi(tileOf(e.pos.y), 0, MAP_H - 1)) && g_sim.visibleTo(e, player))) continue;
         float s = dist(e.pos, from ? *from : (hasFront ? humanFront : base)) / TILE;   // (with a teammate's push under way, near their front rather than near home)
@@ -1384,8 +1391,10 @@ void AiPlayer::think() {
             case BR_WAYMAKER: break;   // (gone again in a few seconds)
             case BR_HEALANT: masts++; break;
             case BR_RELICCOMMAND: case BR_RELICFOUNDRY: case BR_RELICPAD: case BR_RELICSILO: break;   // (the relic structures it holds: relicOps)
-            case BR_SPIRE: case BR_STORM_CORE: break;  // Special outposts are handled by empire/frontier.
+            case BR_STORM_CORE: break;  // Special outposts are handled by empire/frontier.
             case BR_BRIDGE: break;
+            case BR_STORM_BASE: break;
+            case BR_CBRIDGE: break;
             case BR_NONE: break;
             }
         }

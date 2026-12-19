@@ -774,23 +774,6 @@ void artBuilding(Canvas& c, Canvas& mask, int type) {
         b.a.circle(b.W * .5f, b.H * .5f - 21, 4, base, 1, .4f);
         b.mark(b.W * .5f - 8, b.H - 20, 16, 3);
         break; }
-    case BR_SPIRE: {
-        const Color wall = rgb(72, 84, 90), metal = rgb(120, 137, 145);
-        const Color pale = cy ? rgb(213, 222, 224) : rgb(185, 184, 162), brass = rgb(168, 130, 66);
-        b.pad(rgb(92, 98, 98), rgb(50, 57, 58), 0.08f, 6);
-        b.block(10, 13, b.W - 20, b.H - 26, 6, metal, wall, 5);
-        b.block(24, 27, b.W - 48, b.H - 54, 16, pale, wall, 6);
-        b.block(39, 42, b.W - 78, b.H - 84, 23, metal, wall, 5);
-        b.block(53, 55, b.W - 106, b.H - 110, 30, pale, wall, 5);
-        for (int k = 0; k < 2; k++) {
-            float x = k ? b.W - 45.0f : 32.0f;
-            b.block(x, 43, 13, b.H - 86.0f, 24, metal, wall, 2);
-            b.a.rect(x + 3, 24, 7, b.H - 100.0f, 1, brass, 1, .4f);
-        }
-        b.a.circle(b.W * .5f, b.H * .5f - 31, 13, wall, 1.5f, .5f);
-        b.a.ring(b.W * .5f, b.H * .5f - 31, 10, 2, brass, 1, .3f);
-        b.mark(b.W * .5f - 11, b.H - 32, 22, 3);
-        break; }
     case BR_HQ:       cy ? hqCyber(b)       : hqClanker(b);       break;
     case BR_POWER:    cy ? powerCyber(b)    : powerClanker(b);    break;
     case BR_SUPPLY:   cy ? supplyCyber(b)   : supplyClanker(b);   break;
@@ -828,17 +811,48 @@ void artBuilding(Canvas& c, Canvas& mask, int type) {
         b.mark(b.W * 0.5f - 9, b.H - 24, 18, 4);
         break; }
     case BR_CBRIDGE: {
-        const Color deck = rgb(142, 146, 148), seam = rgb(94, 100, 104), rail = rgb(188, 192, 194), warn = rgb(214, 174, 62);
-        b.pad(deck, seam, 0.03f, 6);
-        for (int i = 0; i < 5; i++) b.a.rect(b.W * 0.14f, 12.0f + i * (b.H - 24) / 5.0f, b.W * 0.72f, 2.2f, 0.5f, seam, 0.8f, 0);
-        b.a.rect(4, 4, b.W - 8, 5, 1, rail, 1.2f, 0.35f);
-        b.a.rect(4, b.H - 9, b.W - 8, 5, 1, rail, 1.2f, 0.35f);
-        for (int i = 0; i < 4; i++) {
-            b.a.rect(6, 12.0f + i * (b.H - 24) / 4.0f, 3, 4, 0.5f, warn, 0.8f, 0);
-            b.a.rect(b.W - 9, 12.0f + i * (b.H - 24) / 4.0f, 3, 4, 0.5f, warn, 0.8f, 0);
+        // A thick cast-concrete span section: raised slab with piers, kerbs and a roof sentry-laser mount that matches the canal bridge model.
+        const Color deck = rgb(152, 156, 156), deckTop = rgb(174, 178, 178), seam = rgb(88, 94, 100), rail = rgb(190, 195, 196),
+                    pier = rgb(112, 116, 114), steel = rgb(74, 84, 94), laser = rgb(112, 232, 244), warn = rgb(224, 178, 58);
+        b.a.shadowRect(4, 8, b.W - 8, b.H - 8, 5, 5, 5, 120);                 // deep drop shadow over the water
+        for (int k = 0; k < 4; k++) {                                          // support piers under the slab corners
+            float px = (k & 1) ? b.W - 14.0f : 6.0f, py = (k & 2) ? b.H - 15.0f : 7.0f;
+            b.a.rect(px, py, 8, 9, 1.2f, pier, 1.2f, 0.45f);
+            b.a.rect(px + 1.4f, py + 1.2f, 5.2f, 2.2f, 0.5f, rgba(deckTop, 150), 0.6f, 0);
         }
-        b.a.rect(b.W * 0.5f - 5, 8, 10, b.H - 16, 0.5f, rgba(rail, 120), 0.8f, 0);
-        b.mark(4, 4, b.W - 8, 6); b.mark(4, b.H - 10, b.W - 8, 6);
+        Roof slab = b.block(3, 12, b.W - 6, b.H - 15, 7, deckTop, seam, 3.0f);
+        b.a.rect(slab.x + 5, slab.y + 7, slab.w - 10, slab.h - 14, 1.8f, deck, 1.4f, 0.35f);   // recessed road deck
+        for (int i = 0; i < 4; i++) b.a.line(slab.x + 8, slab.y + 15 + i * (slab.h - 30) / 3.0f, slab.x + slab.w - 8, slab.y + 15 + i * (slab.h - 30) / 3.0f, 0.7f, rgba(seam, 130));   // expansion joints
+        b.a.line(slab.x + slab.w * 0.5f, slab.y + 8, slab.x + slab.w * 0.5f, slab.y + slab.h - 8, 1.0f, rgba(rgb(226, 222, 204), 125));   // centre line
+        // kerbs and railings on the two crossing edges (the section tiles along its road axis)
+        for (int side = 0; side < 2; side++) {
+            const float ry = side ? slab.y + slab.h - 4.0f : slab.y + 1.0f;
+            b.a.rect(slab.x + 2, ry, slab.w - 4, 3.2f, 1.0f, rail, 1.2f, 0.4f);          // kerb
+            b.a.rect(slab.x + 6, ry + 0.7f, slab.w - 12, 1.6f, 0.6f, rgba(steel, 190), 0.7f, 0.1f);   // rail
+            for (int i = 0; i < 5; i++) b.a.rect(slab.x + 6 + i * (slab.w - 14) / 4.0f, ry - 0.6f, 2.2f, 4.4f, 0.5f, steel, 0.8f, 0.3f);   // rail posts
+            for (int i = 0; i < 3; i++) b.a.rect(slab.x + 16 + i * 24.0f, ry + (side ? -4.8f : 5.2f), 5.0f, 2.0f, 0.5f, warn, 0.8f, 0.2f);   // yellow hazard blocks
+        }
+        // roof sentry-laser mount: armoured turret ring, geared yoke and twin emitter lens
+        const float cx = b.W * 0.5f, cy = b.H * 0.5f - 1.0f;
+        b.a.shadowRect(cx - 13, cy - 9, 26, 20, 3, 3, 5, 110);
+        b.block(cx - 11, cy + 2, 22, 15, 6, rgb(126, 134, 138), rgb(66, 74, 80), 2.2f);
+        b.a.circle(cx, cy - 2, 11.5f, rgb(66, 76, 84), 1.8f, 0.5f);
+        b.a.ring(cx, cy - 2, 9.0f, 1.2f, steel, 0.8f, 0.15f);
+        b.a.circle(cx, cy - 2, 7.0f, rgb(112, 122, 130), 1.4f, 0.55f);
+        b.a.rect(cx - 3.6f, cy - 17, 7.2f, 15.0f, 1.2f, steel, 1.2f, 0.45f);            // emitter housing
+        b.a.rect(cx - 1.2f, cy - 19.5f, 2.4f, 6.0f, 0.5f, laser, 1.0f, 0.4f);           // glowing lens
+        b.a.glow(cx, cy - 17.0f, 11.0f, rgba(laser, 105));
+        b.a.line(cx - 4.2f, cy - 12.5f, cx + 4.2f, cy - 12.5f, 1.2f, rgba(laser, 175)); // charge rail
+        b.a.circle(cx, cy - 2, 2.4f, rgb(214, 220, 222), 0.8f, 0.4f);
+        b.antenna(cx + 9.5f, cy + 3.0f, 14.0f, rgb(255, 110, 86));
+        b.light(cx - 9.5f, cy + 3.0f, 1.3f, laser, 130);
+        // per-section team plate and corner bollards
+        b.mark(cx - 8, slab.y + 3, 16, 4);
+        for (int k = 0; k < 4; k++) {
+            const float bx = (k & 1) ? slab.x + slab.w - 5.5f : slab.x + 2.5f, by = (k & 2) ? slab.y + slab.h - 8.5f : slab.y + 2.5f;
+            b.a.circle(bx, by, 2.6f, steel, 1.0f, 0.45f);
+            b.a.dot(bx, by, 1.0f, warn);
+        }
         break; }
     default: break;   // (the naval yards and anti-nuke defences are drawn by artNavalBuilding)
     }

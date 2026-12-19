@@ -689,8 +689,7 @@ void Game::renderStatus() {
     g.fill(SCREEN_W - 84, 4, 76, 23, mouseX >= SCREEN_W - 84 && mouseY < 31 ? rule : chartBlue);
     label(SCREEN_W - 46, 16, "F3  Map", brass);
     if (g_sim.revealed(g_sim.humanPlayer)) {
-        if (pl.crownBuilt) snprintf(buf, sizeof buf, "Crown satellite online");
-        else snprintf(buf, sizeof buf, "%s  %ds", SCANS[pl.faction].name, int(std::ceil(pl.revealUntil - g_sim.time)));
+        snprintf(buf, sizeof buf, "%s  %ds", SCANS[pl.faction].name, int(std::ceil(pl.revealUntil - g_sim.time)));
         int tw = g.textW(buf);
         int y = g_sim.signal.enabled ? 114 : 36;
         g.fill(SCREEN_W - tw - 23, y, tw + 15, 19, ink);

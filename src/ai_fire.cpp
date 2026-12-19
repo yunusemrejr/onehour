@@ -162,13 +162,13 @@ void AiPlayer::fireOps(const std::vector<Ref>& army, const std::vector<Entity*>&
     if (aiDebugF()) printf("[ai %d] t=%.0f TORCH OUT to (%d,%d), score %.1f, wind %.2f\n", player, S.time, bx, by, bestScore, S.windSpeed);
 }
 
-bool AiPlayer::layWaymaker(Ref dozer, int tx, int ty, int reserve) {
+bool AiPlayer::layWaymaker(Ref dozer, int tx, int ty, int reserve, bool urgent) {
     Sim& S = g_sim;
     const Player& pl = S.players[player];
     const int cap = pl.difficulty >= 3 ? 8 : pl.difficulty == 2 ? 5 : 2;
     waymakerTimes.erase(std::remove_if(waymakerTimes.begin(), waymakerTimes.end(), [&](float t) { return S.time - t >= 60; }), waymakerTimes.end());
     const int type = pl.faction == F_CYBER ? B_C_WAYMAKER : B_K_WAYMAKER;
-    if ((int)waymakerTimes.size() >= cap || S.time < nextWaymaker || pl.money < reserve + BUILDS[type].cost || !S.waymakerFits(player, tx, ty, 3, 3)) return false;
+    if ((int)waymakerTimes.size() >= cap || (!urgent && S.time < nextWaymaker) || pl.money < reserve + BUILDS[type].cost || !S.waymakerFits(player, tx, ty, 3, 3)) return false;
     if (!S.cmdBuild(dozer, type, tx, ty)) return false;
     waymakerTimes.push_back(S.time); nextWaymaker = S.time + (pl.difficulty == 1 ? 30 : 6);
     empireTrace("WAYMAKER", tileCenter(tx + 1, ty + 1), type);
@@ -176,9 +176,9 @@ bool AiPlayer::layWaymaker(Ref dozer, int tx, int ty, int reserve) {
 }
 
 // Clears timber and rock off the best footprint near 'near' that only they spoil; 'site' is that footprint's centre
-bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site) {
+bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site, bool urgent) {
     Sim& S = g_sim;
-    if (S.time < nextWaymaker) return false;
+    if (!urgent && S.time < nextWaymaker) return false;
     const Entity* d = S.get(dozer);
     if (!d) return false;
     const BuildType& b = BUILDS[type];
@@ -209,7 +209,7 @@ bool AiPlayer::trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site
         }
         if (bestPatch) { best = score; wx = px; wy = py; chosen = c; }
     }
-    if (wx < 0 || !layWaymaker(dozer, wx, wy, 0)) return false;
+    if (wx < 0 || !layWaymaker(dozer, wx, wy, 0, urgent)) return false;
     site = chosen;
     return true;
 }

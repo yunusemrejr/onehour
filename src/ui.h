@@ -67,7 +67,6 @@ struct Game {
     bool nukeRelic = false;         // ... for a Hydra Silo's missile (five warheads)
     bool nukeSub = false;           // ... for a submarine's missile
     bool nukeGhost = false;         // ... for the Ghost Strike (both Ghost warheads at one spot)
-    Ref crownSpire;
     Ref nostopmeBunker;             // nukeMode for this Bunker from Hell's nostopme warhead
     float ghostStrikeWait() const;  // seconds until the human's Ghost Strike is ready (0 ready, -1 no pair)
     bool relicPage = false;         // the dozer bar shows the relic structures (an army holding a Relic Command)

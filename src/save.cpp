@@ -12,8 +12,8 @@
 #include <vector>
 
 namespace {
-constexpr char MAGIC[8] = { 'O', 'H', 'S', 'A', 'V', 'E', '0', '2' };
-constexpr u32 SAVE_VERSION = 2;
+constexpr char MAGIC[8] = { 'O', 'H', 'S', 'A', 'V', 'E', '0', '3' };
+constexpr u32 SAVE_VERSION = 3;
 
 struct SaveMeta {
     u64 seed = 1;

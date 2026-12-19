@@ -33,6 +33,7 @@ struct Bq {
 struct Synth {
     std::vector<float> buf;
     Rng rng;
+    bool finished = false;
     explicit Synth(float seconds, u64 seed = 0xC0FFEE) : rng(seed) { buf.assign((size_t)(seconds * AUDIO_RATE) + 1, 0.0f); }
     int n() const { return (int)buf.size(); }
     float total() const { return buf.size() / (float)AUDIO_RATE; }
@@ -152,6 +153,44 @@ struct Synth {
         float m = 0; for (auto v : buf) m = std::max(m, std::abs(v));
         if (m > 1e-5f) for (auto& v : buf) v *= peak / m;
     }
+    // Early reflections: a handful of decaying taps give a clip its own small room even before the mixer's reverb send.
+    void room(float mix, float spread = 1.0f) {
+        static const float T[4] = { 0.0093f, 0.0171f, 0.0281f, 0.0397f };
+        static const float G[4] = { 0.44f, 0.30f, 0.20f, 0.13f };
+        std::vector<float> d = buf;
+        for (int k = 0; k < 4; k++) {
+            size_t off = (size_t)(T[k] * spread * AUDIO_RATE);
+            float g = G[k] * mix;
+            for (size_t i = off; i < buf.size(); i++) buf[i] += d[i - off] * g;
+        }
+    }
+    // Master polish for a clip: click-free edges, DC removal, gentle tanh tube warmth, peak normalization with optional
+    // RMS targeting (clamped so the peak stays the ceiling), so one-shots sit in consistent loudness bands.
+    void finish(float peak, float drive = 1.15f, float rmsTarget = 0) {
+        finished = true;
+        int n_ = n(), fi = std::min(n_, (int)(0.0004f * AUDIO_RATE)), fo = std::min(n_ / 3, (int)(0.02f * AUDIO_RATE));
+        for (int i = 0; i < fi; i++) buf[i] *= i / (float)fi;
+        for (int i = 0; i < fo; i++) buf[n_ - 1 - i] *= i / (float)fo;
+        double mean = 0; for (float v : buf) mean += v; mean /= n_;
+        for (auto& v : buf) v -= (float)mean;
+        float m = 0; for (float v : buf) m = std::max(m, std::abs(v));
+        if (m > 1e-6f) for (auto& v : buf) v /= m;
+        if (drive > 1.001f) {
+            float inv = 1.0f / std::tanh(drive);
+            for (auto& v : buf) v = std::tanh(v * drive) * inv;
+        }
+        m = 0; double sq = 0;
+        for (float v : buf) { m = std::max(m, std::abs(v)); sq += (double)v * v; }
+        if (m < 1e-6f) return;
+        float g = peak / m;
+        if (rmsTarget > 0) {
+            float rms = (float)std::sqrt(sq / n_) * g;
+            if (rms > 1e-5f) g *= clampf(rmsTarget / rms, 0.7f, 1.3f);
+            if (m * g > peak) g = peak / m;
+        }
+        for (auto& v : buf) v *= g;
+    }
+    void done(float peak, float drive = 1.15f, float rmsTarget = 0) { finish(peak, drive, rmsTarget); }
     // scale to an RMS level (beds are judged by their average loudness), but never above peakMax
     void normRms(float rms, float peakMax) {
         // a leaky integrator (brown noise) carries a small offset: remove it, so a bed has no DC to thump the speakers
@@ -263,54 +302,80 @@ void Audio::synthAll() {
         for (int v = 0; v < nv; v++) {
             Synth s(sec, 0xC0FFEEull + 7919ull * (v + 1) + 104729ull * (u64)id);
             gen(s, 1 + 0.06f * (v - 1));
-            s.normalize(peak);
+            if (!s.finished) s.finish(peak, 1.15f, 0);
             clips[id].var[v] = std::move(s.buf);
         }
     };
-    make(SND_RIFLE, 0.16f, 3, 0.45f, [](Synth& s, float vf) {
-        s.bpNoise(3600 * vf, 3600 * vf, 0.9f, 1.0f, 0.0004f, 0.0022f, 0, 0.012f);   // the click of the shot
-        s.bpNoise(950 * vf, 700 * vf, 1.4f, 0.8f, 0.001f, 0.016f, 0, 0.09f);        // the body
-        s.sweep(180 * vf, 70 * vf, 0.6f, 0.0008f, 0.02f, 0, 0, 0.12f);              // a low thump
-        s.noise(0.25f, 0.002f, 0.05f, 0.25f, 0.05f, 0, 0.16f);                       // the tail
+    make(SND_RIFLE, 0.18f, 3, 0.45f, [](Synth& s, float vf) {
+        s.bpNoise(4200 * vf, 4200 * vf, 1.1f, 1.0f, 0.0003f, 0.0018f, 0, 0.012f);   // supersonic crack
+        s.bpNoise(1250 * vf, 850 * vf, 1.6f, 0.85f, 0.0008f, 0.017f, 0, 0.10f);     // chest body
+        s.sweep(190 * vf, 62 * vf, 0.65f, 0.0008f, 0.026f, 0.15f, 0, 0.14f);        // low punch
+        s.noise(0.28f, 0.004f, 0.055f, 0.35f, 0.04f, 0, 0.18f);                     // pressure tail
+        s.bpNoise(2600 * vf, 1800 * vf, 2.5f, 0.18f, 0.0005f, 0.004f, 0.028f, 0.03f); // bolt cycle
+        s.room(0.35f, 0.8f);
+        s.done(0.45f, 1.7f, 0.075f);
     });
-    make(SND_MG, 0.07f, 3, 0.35f, [](Synth& s, float vf) {
-        s.bpNoise(4200 * vf, 4200 * vf, 0.9f, 1.0f, 0.0003f, 0.0016f, 0, 0.008f);
-        s.bpNoise(1500 * vf, 1100 * vf, 1.2f, 0.7f, 0.0008f, 0.011f, 0, 0.05f);
-        s.sweep(260 * vf, 110 * vf, 0.45f, 0.0005f, 0.012f, 0, 0, 0.05f);
-        s.noise(0.15f, 0.001f, 0.02f, 0.3f, 0.1f, 0, 0.07f);
+    make(SND_MG, 0.075f, 3, 0.35f, [](Synth& s, float vf) {
+        s.bpNoise(4600 * vf, 4600 * vf, 1.0f, 1.0f, 0.0003f, 0.0014f, 0, 0.008f);
+        s.bpNoise(1700 * vf, 1200 * vf, 1.4f, 0.8f, 0.0006f, 0.010f, 0, 0.05f);
+        s.sweep(240 * vf, 95 * vf, 0.5f, 0.0005f, 0.012f, 0.2f, 0, 0.05f);
+        s.noise(0.18f, 0.001f, 0.02f, 0.32f, 0.08f, 0, 0.075f);
+        s.done(0.35f, 1.8f, 0.065f);
     });
     make(SND_LASER, 0.22f, 3, 0.42f, [](Synth& s, float vf) {
-        s.fm(1900 * vf, 420, 1.5f, 2.6f, 0.5f, 0.8f, 0.002f, 0.07f, 0, 0.22f);     // FM zap: the carrier glides down as the modulator bites
-        s.bpNoise(4500 * vf, 3000 * vf, 2.0f, 0.12f, 0.001f, 0.01f, 0, 0.03f);     // sizzle
+        s.fm(2100 * vf, 430, 1.5f, 2.8f, 0.35f, 0.8f, 0.001f, 0.075f, 0, 0.22f);   // FM zap gliding down
+        s.fm(4200 * vf, 800, 0.5f, 1.2f, 0.2f, 0.2f, 0.001f, 0.04f, 0, 0.16f);     // bright sparkle
+        s.sweep(105 * vf, 55, 0.5f, 0.002f, 0.06f, 0, 0, 0.18f);                    // body
+        s.bpNoise(5200 * vf, 3000 * vf, 2.6f, 0.14f, 0.0005f, 0.009f, 0, 0.04f);   // ionized air
+        s.room(0.2f);
+        s.done(0.42f, 1.4f, 0.115f);
     });
     make(SND_LASER_HEAVY, 0.42f, 3, 0.55f, [](Synth& s, float vf) {
-        s.fm(900 * vf, 130, 2.0f, 3.0f, 0.6f, 0.9f, 0.004f, 0.12f, 0, 0.42f);       // the charged zap
-        s.sweep(90 * vf, 40, 0.7f, 0.01f, 0.2f, 0, 0, 0.42f);                        // a sub drop under it
-        s.bpNoise(2200 * vf, 900, 0.7f, 0.12f, 0.002f, 0.05f, 0, 0.12f);             // hiss
+        s.fm(950 * vf, 125, 1.5f, 3.2f, 0.4f, 0.85f, 0.003f, 0.13f, 0, 0.42f);      // charged zap
+        s.fm(1900 * vf, 300, 3.0f, 1.6f, 0.5f, 0.25f, 0.003f, 0.09f, 0, 0.3f);     // metallic overtone
+        s.sweep(95 * vf, 38, 0.75f, 0.008f, 0.22f, 0.1f, 0, 0.42f);                 // sub drop
+        s.bpNoise(2600 * vf, 800, 0.9f, 0.16f, 0.002f, 0.055f, 0, 0.14f);           // hiss
+        s.room(0.28f, 1.1f);
+        s.done(0.55f, 1.6f, 0.125f);
     });
     make(SND_ARC, 0.3f, 3, 0.5f, [](Synth& s, float vf) {
-        for (int k = 0; k < 9; k++) {                                                 // electric buzz: snaps over a 60 Hz hum
-            float st = k * 0.03f + s.rng.f(0, 0.01f), a = s.rng.f(0.5f, 1.0f);
-            s.bpNoise(3200 * vf, 3200 * vf, 3.0f, a, 0.0005f, 0.005f, st, 0.02f);
-            s.square(60 + s.rng.f(-15, 15), 0.35f * a, 0.001f, 0.02f, st, 0.03f);
+        for (int k = 0; k < 10; k++) {                                               // electric snaps over a hum
+            float st = k * 0.027f + s.rng.f(0, 0.012f), a = s.rng.f(0.45f, 1.0f);
+            s.bpNoise(s.rng.f(2600, 4400) * vf, s.rng.f(2400, 3600) * vf, 3.5f, a, 0.0004f, 0.0045f, st, 0.02f);
+            s.square(58 + s.rng.f(-15, 15), 0.32f * a, 0.001f, 0.02f, st, 0.03f);
         }
-        s.sweep(3000 * vf, 900, 0.3f, 0.002f, 0.05f, 0.5f, 0, 0.3f);
+        s.sweep(58, 58, 0.22f, 0.01f, 0.12f, 0.4f, 0, 0.3f);                        // mains hum bed
+        s.sweep(3200 * vf, 900, 0.28f, 0.001f, 0.04f, 0.5f, 0, 0.3f);
+        s.room(0.2f);
+        s.done(0.50f, 1.5f, 0.12f);
     });
     make(SND_CANNON, 0.5f, 3, 0.75f, [](Synth& s, float vf) {
-        s.sweep(70 * vf, 42, 1.0f, 0.003f, 0.14f, 0.15f, 0, 0.3f);                   // deep thump: the pitch drops
-        s.bpNoise(1800 * vf, 900, 0.8f, 0.6f, 0.0008f, 0.012f, 0, 0.05f);            // crack
-        s.brownAD(0.5f, 0.01f, 0.25f, 0, 0.5f);                                       // rumble tail
+        s.bpNoise(2100 * vf, 800, 0.8f, 0.75f, 0.0006f, 0.012f, 0, 0.06f);          // muzzle crack
+        s.sweep(78 * vf, 40, 1.0f, 0.002f, 0.16f, 0.18f, 0, 0.34f);                 // deep dropping thump
+        s.sweep(170 * vf, 85, 0.5f, 0.001f, 0.05f, 0.2f, 0, 0.12f);                 // body
+        s.brownAD(0.55f, 0.008f, 0.28f, 0, 0.5f);                                    // rumble tail
+        s.noise(0.25f, 0.001f, 0.06f, 0.5f, 0.08f, 0, 0.18f);                       // muzzle wash
+        s.room(0.4f, 1.2f);
+        s.done(0.75f, 1.7f, 0.20f);
     });
     make(SND_ROCKET, 0.5f, 3, 0.45f, [](Synth& s, float vf) {
-        s.noise(0.9f, 0.0005f, 0.012f, 0.9f, 0.5f, 0, 0.03f);                        // ignition pop
-        s.bpNoise(500 * vf, 2200, 1.2f, 0.5f, 0.02f, 0.25f, 0, 0.5f);                // whoosh: the band climbs
-        s.sweep(200 * vf, 500, 0.25f, 0.02f, 0.15f, 0.3f, 0, 0.5f);
+        s.noise(0.85f, 0.0004f, 0.010f, 0.95f, 0.45f, 0, 0.03f);                    // ignition pop
+        s.bpNoise(420 * vf, 2400, 1.3f, 0.65f, 0.4f, 0.018f, 0, 0.5f);              // exhaust whoosh climbing
+        s.square(82 * vf, 0.18f, 0.02f, 0.16f, 0, 0.5f);                            // motor buzz
+        s.bpNoise(1800, 700, 0.8f, 0.3f, 0.02f, 0.12f, 0.08f, 0.42f);               // smoke tail
+        s.sweep(180 * vf, 520, 0.22f, 0.015f, 0.14f, 0.3f, 0, 0.5f);
+        s.room(0.25f);
+        s.done(0.45f, 1.45f, 0.085f);
     });
     make(SND_RAIL, 0.5f, 3, 0.7f, [](Synth& s, float vf) {
-        s.sweep(260 * vf, 2600, 0.4f, 0.15f, 0.25f, 0.2f, 0, 0.3f);                  // the charge whine
-        s.bpNoise(5000 * vf, 2500, 0.9f, 1.0f, 0.0004f, 0.012f, 0.3f, 0.05f);        // bright crack
-        s.sweep(160 * vf, 40, 0.9f, 0.004f, 0.18f, 0.1f, 0.3f, 0.2f);                // sub
-        s.noise(0.2f, 0.01f, 0.1f, 0.4f, 0.05f, 0.3f, 0.2f);                         // tail
+        s.sweep(240 * vf, 2800, 0.34f, 0.12f, 0.12f, 0.15f, 0, 0.28f);              // charge whine
+        s.fm(1200 * vf, 3600, 0.5f, 0.8f, 0.2f, 0.16f, 0.05f, 0.06f, 0, 0.28f);    // coil harmonic
+        s.bpNoise(5200 * vf, 2600, 1.1f, 1.0f, 0.0003f, 0.010f, 0.28f, 0.05f);      // bright crack
+        s.sweep(170 * vf, 38, 0.9f, 0.003f, 0.18f, 0.1f, 0.28f, 0.22f);             // sub
+        s.fm(880 * vf, 660, 2.7f, 1.5f, 0.3f, 0.22f, 0.004f, 0.09f, 0.29f, 0.18f); // rail ring
+        s.noise(0.22f, 0.01f, 0.1f, 0.4f, 0.05f, 0.28f, 0.22f);                     // tail
+        s.room(0.35f, 1.2f);
+        s.done(0.70f, 1.5f, 0.15f);
     });
     make(SND_EXPLODE_S, 0.6f, 3, 0.65f, [](Synth& s, float vf) {
         s.bpNoise(2800 * vf, 2800 * vf, 0.8f, 1.0f, 0.0003f, 0.004f, 0, 0.02f);      // transient crack

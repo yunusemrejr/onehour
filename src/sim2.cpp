@@ -146,15 +146,15 @@ bool Sim::interceptProjectile(Projectile& p) {
             if (!b.isBuilding() || isHq(b) || !antiNukeWorking(b) || time < b.pdAt || !enemies(b.owner, p.owner)) return;
             Entity* t = get(p.target);
             if (t && enemies(b.owner, t->owner)) return;   // it is aimed at somebody on the defence's side only if that somebody is not its enemy
-            float range = isAntiRocketWall(b) ? WALL_PD_COVER * TILE : (b.bt().faction == F_CYBER ? ANTINUKE_COVER_C : ANTINUKE_COVER_K) * TILE;
+            float range = isAntiRocketWall(b) ? WALL_PD_COVER * TILE : isBridgeDefence(b) ? CBRIDGE_PD_COVER * TILE : (b.bt().faction == F_CYBER ? ANTINUKE_COVER_C : ANTINUKE_COVER_K) * TILE;
             float d = dist(p.pos, b.pos);
             if (d <= range && d < bd) { bd = d; def = &b; }
         });
         if (def) {
-            bool wall = isAntiRocketWall(*def);
+            bool wall = isAntiRocketWall(*def) || isBridgeDefence(*def);
             bool cy = wall || def->bt().faction == F_CYBER;
-            def->pdAt = time + (wall ? WALL_PD_RELOAD : 1.0f);
-            Vec2 muzzle = def->pos + Vec2(0, wall ? -10.0f : (cy ? -22.0f : -8.0f));
+            def->pdAt = time + (isBridgeDefence(*def) ? CBRIDGE_PD_RELOAD : wall ? WALL_PD_RELOAD : 1.0f);
+            Vec2 muzzle = def->pos + Vec2(0, isBridgeDefence(*def) ? -16.0f : wall ? -10.0f : (cy ? -22.0f : -8.0f));
             Color col = cy ? rgb(120, 236, 255) : rgb(255, 214, 120);
             fx.push_back({FX_BEAM, muzzle, p.pos, 0, 0.12f, col, wall ? 1.6f : 2.4f});
             fx.push_back({FX_FLASH, muzzle, muzzle, 0, 0.10f, col, wall ? 6.0f : 9.0f});
@@ -294,6 +294,7 @@ bool Sim::antiNukeWorking(const Entity& b) const {
     if (isHq(b)) return b.alive && b.constructed && b.owner >= 0;   // (warheads only: no power needed, never offline)
     if (!b.alive || !b.isBuilding() || !b.constructed || b.disabledUntil > time) return false;
     if (isAntiRocketWall(b)) return true;   // walls fly a laser and need no power
+    if (isBridgeDefence(b)) return true;   // concrete bridge sections carry their own defence laser
     if (b.bt().role != BR_ANTINUKE) return false;
     return !(players[b.owner].lowPower() && b.bt().power < 0);   // a defence without power is blind
 }
@@ -301,6 +302,7 @@ float Sim::antiNukeCover(const Entity& b, float scale) const {
     Nuke probe; probe.scale = std::min(scale, UNUKE_SCALE);   // (a Super Nuke's blast spans most of the map: a defence still only answers for the ground an Underground Nuke would hit round it)
     if (isHq(b)) return HQ_ANTINUKE_COVER * TILE + nukeRadius(probe);
     if (isAntiRocketWall(b)) return WALL_PD_COVER * TILE + nukeRadius(probe);
+    if (isBridgeDefence(b)) return CBRIDGE_PD_COVER * TILE + nukeRadius(probe) * 0.8f;
     if (b.bt().faction != F_CYBER) return ANTINUKE_COVER_K * TILE;
     return ANTINUKE_COVER_C * TILE + nukeRadius(probe);   // a laser has no blind ring at the edge: a blast that would reach into its circle is engaged
 }
@@ -327,6 +329,7 @@ int Sim::antiNukeLinked(const Entity& b) const {
 float Sim::antiNukeShot(const Entity& b) const {
     if (isHq(b)) return HQ_ANTINUKE_CHANCE;
     if (isAntiRocketWall(b)) return WALL_PD_CHANCE + ANTINUKE_LINK_BONUS * antiNukeLinked(b);
+    if (isBridgeDefence(b)) return CBRIDGE_PD_CHANCE;
     return ANTINUKE_CHANCE + ANTINUKE_LINK_BONUS * antiNukeLinked(b);
 }
 // What a defence's warhead interception is actually worth after the sighting nerf: the Anti-Nuke Laser is 40% weaker against nuclear warheads
@@ -335,6 +338,7 @@ float Sim::antiNukeShot(const Entity& b) const {
 float Sim::antiNukeWarheadShot(const Entity& b) const {
     if (isHq(b)) return HQ_ANTINUKE_CHANCE;
     float c = antiNukeShot(b);
+    if (isBridgeDefence(b)) return c * CBRIDGE_PD_NUKE_MUL;
     if (isAntiRocketWall(b)) return c * WALL_PD_NUKE_MUL;
     if (b.bt().faction == F_CYBER) return c * ANTINUKE_LASER_NUKE_MUL;
     return c;
@@ -343,7 +347,7 @@ int Sim::antiNukeCovering(Vec2 at, int attacker, bool knownOnly, float scale, bo
     int n = 0;
     Nuke probe; probe.owner = attacker;
     for (auto& b : ents) {
-        if (!antiNukeWorking(b) || !nukeHurts(probe, b.owner) || (deep && !(b.bt().faction == F_CYBER || isHq(b) || isAntiRocketWall(b)))) continue;   // (only a laser stops an Underground Nuke)
+        if (!antiNukeWorking(b) || !nukeHurts(probe, b.owner) || (deep && !(b.bt().faction == F_CYBER || isHq(b) || isAntiRocketWall(b) || isBridgeDefence(b)))) continue;   // (only a laser stops an Underground Nuke)
         if (knownOnly && attacker >= 0 && !explored(attacker, clampi(tileOf(b.pos.x), 0, MAP_W - 1), clampi(tileOf(b.pos.y), 0, MAP_H - 1))) continue;
         if (dist(at, b.pos) <= antiNukeCover(b, scale)) n++;
     }
@@ -354,7 +358,7 @@ float Sim::antiNukeChance(Vec2 at, int attacker, bool knownOnly, float scale, bo
     float miss = 1.0f;
     Nuke probe; probe.owner = attacker;
     for (auto& b : ents) {
-        if (!antiNukeWorking(b) || !nukeHurts(probe, b.owner) || (deep && !(b.bt().faction == F_CYBER || isHq(b) || isAntiRocketWall(b)))) continue;
+        if (!antiNukeWorking(b) || !nukeHurts(probe, b.owner) || (deep && !(b.bt().faction == F_CYBER || isHq(b) || isAntiRocketWall(b) || isBridgeDefence(b)))) continue;
         if (knownOnly && attacker >= 0 && !explored(attacker, clampi(tileOf(b.pos.x), 0, MAP_W - 1), clampi(tileOf(b.pos.y), 0, MAP_H - 1))) continue;
         if (dist(at, b.pos) <= antiNukeCover(b, scale)) {
             float one = antiNukeWarheadShot(b);
@@ -369,10 +373,11 @@ float Sim::antiNukeChance(Vec2 at, int attacker, bool knownOnly, float scale, bo
 // Clanker missile silo) and the aircraft takes the hit immediately; a target that survives simply gets engaged again after the reload.
 void Sim::updatePointDefenseAir(Entity& b) {
     if (time < b.pdAt || b.disabledUntil > time) return;
-    bool wall = isAntiRocketWall(b);
+    const bool bridgeDef = isBridgeDefence(b);
+    bool wall = isAntiRocketWall(b) || bridgeDef;
     if (!wall && b.bt().role != BR_ANTINUKE) return;
     if (!wall && players[b.owner].lowPower() && b.bt().power < 0) return;
-    float range = wall ? WALL_PD_COVER * TILE : (b.bt().faction == F_CYBER ? ANTINUKE_COVER_C : ANTINUKE_COVER_K) * TILE;
+    float range = bridgeDef ? CBRIDGE_PD_COVER * TILE : wall ? WALL_PD_COVER * TILE : (b.bt().faction == F_CYBER ? ANTINUKE_COVER_C : ANTINUKE_COVER_K) * TILE;
     Entity* best = nullptr; float bd = range;
     forEachNearMask(b.pos, range, enemyMask(b.owner), [&](Entity& e) {
         if (!e.isUnit() || !e.isAir() || !enemies(b.owner, e.owner) || !visibleTo(e, b.owner)) return;
@@ -387,7 +392,7 @@ void Sim::updatePointDefenseAir(Entity& b) {
     fx.push_back({FX_BEAM, muzzle, best->pos, 0, 0.14f, col, wall ? 1.8f : 2.6f});
     fx.push_back({FX_FLASH, muzzle, muzzle, 0, 0.10f, col, wall ? 7.0f : 10.0f});
     fx.push_back({FX_EXPLODE, best->pos, best->pos, 0, 0.30f, rgb(255, 224, 150), 16.0f});
-    applyDamage(*best, wall ? WALL_PD_AA : ANTINUKE_PD_AA, b.owner, refOf(b), nullptr);
+    applyDamage(*best, bridgeDef ? CBRIDGE_PD_AA : wall ? WALL_PD_AA : ANTINUKE_PD_AA, b.owner, refOf(b), nullptr);
     emit(EV_SOUND, b.owner, cy ? SND_LASER_HEAVY : SND_ROCKET, b.pos);
 }
 
@@ -398,7 +403,8 @@ void Sim::updateAntiNuke(Entity& b) {
     const bool hq = isHq(b);
     float& loadedAt = hq ? b.hqAntiAt : b.siloTimer;
     if (time < loadedAt || !antiNukeWorking(b)) return;
-    bool cy = isAntiRocketWall(b) || b.bt().faction == F_CYBER;
+    const bool bridgeDef = isBridgeDefence(b);
+    bool cy = isAntiRocketWall(b) || bridgeDef || b.bt().faction == F_CYBER;
     const int self = (int)(&b - &ents[0]);
     for (auto& n : nukes) {
         if (n.uninterceptable || n.broken || n.killT >= 0 || !nukeHurts(n, b.owner) || dist(n.pos, b.pos) > antiNukeCover(b, n.scale)) continue;
@@ -406,15 +412,15 @@ void Sim::updateAntiNuke(Entity& b) {
         if (time < loadedAt) break;   // (a laser that just fired at one warhead is still recharging)
         float left = flightOf(n) - n.t;
         int linked = cy ? antiNukeLinked(b) : 0;
-        const float gap = cy ? 0.8f / (1.0f + ANTINUKE_LINK_TRACK * linked) : 1.5f, flight = cy ? 0.3f : 1.0f;
+        const float gap = bridgeDef ? 0.55f : cy ? 0.8f / (1.0f + ANTINUKE_LINK_TRACK * linked) : 1.5f, flight = cy ? 0.3f : 1.0f;
         if (left > (cy ? ANTINUKE_LASER_WINDOW : ANTINUKE_WINDOW) || left < flight + 0.2f) continue;
         if (std::find(n.engagedBy.begin(), n.engagedBy.end(), self) != n.engagedBy.end()) continue;
         n.engagedBy.push_back(self);
-        int shots = hq ? 3 : cy ? 3 + linked : 2;
+        int shots = bridgeDef ? 3 : hq ? 3 : cy ? 3 + linked : 2;
         while (shots > 1 && (shots - 1) * gap + flight > left - 0.2f) shots--;
         float resist = nukeResist(n);   // (the silver casing is armoured: harder to shoot down; a Super Nuke five times harder still; a swift bunker missile too)
         int winner = rng.f() < antiNukeWarheadShot(b) * resist ? rng.range(0, shots - 1) : -1;
-        loadedAt = time + (cy ? (shots - 1) * gap + flight + ANTINUKE_LASER_RECHARGE : ANTINUKE_RELOAD);
+        loadedAt = time + (bridgeDef ? CBRIDGE_PD_RELOAD : cy ? (shots - 1) * gap + flight + ANTINUKE_LASER_RECHARGE : ANTINUKE_RELOAD);
         Vec2 muzzle = b.pos + Vec2(0, cy ? -22.0f : -8.0f);
         for (int k = 0; k < shots; k++) {
             Interceptor it;

@@ -14,24 +14,12 @@ under `third_party/`, so no `-dev` package is needed. Ubuntu 24.04+ works out of
 
 ![The One Hour skirmish desk showing a selectable home base and the Clanker roster on Crossroads](docs/skirmish.png)
 
-## Crown Spire and Storm Island
-
-After building your tech structure, select a military dozer and press **V**. The **Crown Spire** costs **$450,000** and takes two minutes to build. Each army can finish one per match. Protect the construction site. Once complete, the Spire has your Command Center's health, cannot be damaged, captured or sold, and keeps the satellite online. It pays the equivalent of 20 civilian houses every ten seconds. Keep another ordinary building standing or your army surrenders, even if it still has units.
-
-| Spire control | Effect |
-| --- | --- |
-| **H** | Queue a **Haimasu** for $350. The six-wheel jeep has 14,400 HP, sniper stealth, seven seats and the firepower of 20 standard jeeps. Production takes eight seconds each, with no lifetime limit. |
-| **N**, then click a location | Launch the **Crown strike**. The 15-minute clock starts when construction finishes. There is one launch across all armies. The first to fire spends it for everyone. **Esc** cancels aiming without spending it. |
-
-The strike cannot be stopped. It covers the same area as the Bunker from Hell's strongest strike. It wipes out units and ordinary buildings regardless of allegiance, but it never destroys Bastion Walls, Data Centers/Arms Labs, finished Spires, Storm Island Command or the Storm Island production bases. Command Centers and Bunkers from Hell lose 90% of their remaining health. The Crown strike leaves no persistent radiation or fallout; only its immediate blast and short visual effects remain. A protective field can shield units from other radiation.
-
-![The Crown Spire ready beside a Cyber Command Core and four Haimasus](docs/crown-spire.png)
 
 Press **F3**, then **I** to jump to **Storm Island** in the far northwest. Grey clouds, rain and lightning cover a broad, buildable basalt plateau built around a central Storm Core, four invulnerable production bases (barracks, factory, airbase and harbor) and access roads. The neutral garrison starts with snipers, divers, gunships and patrol boats, and the four bases continuously produce hostile units for the neutral garrison: snipers, elites, Special Agent Q, heavy infantry, medics, tanks, support vehicles, walkers, helicopters, aircraft, patrol boats, destroyers and cruisers. The core and bases take no damage and cannot be captured separately. Send a spy to capture the Storm Core: ownership of the core and all four bases, along with every island-spawned unit, transfers to your army, and the bases then produce your faction's full roster continuously (including snipers and special infantry) with no cap or expiration. Production transfers again if another army captures the core; if the owning army is defeated, the island reverts to neutral and resumes producing hostile guards. Bring a military dozer to build a base.
 
 **Autosave:** the match is written atomically to `~/.local/share/onehour/autosave.sav` every five seconds while playing and on normal exit or quit. If the game closes abruptly or crashes, choose **Continue** on the main menu (or run `./run.sh --continue`) to restore the map, structures, units, ownership, storm state, upgrades, queues, resources and match clock. Corrupt or incomplete files are rejected without disturbing the current match, and starting a new match or finishing one clears the slot.
 
-**Concrete bridges:** military dozers can build `BR_CBRIDGE` concrete bridge sections (hotkey **D**, $4,800, 1,500 HP, 18 seconds each, unlimited). They may be placed anywhere on buildable land, even if pointless, or on water as long as the section touches walkable shore or a completed same-owner concrete section, so crossings must be built step by step from land. Completed sections open their water tiles as a walkable deck, reserve the footprint, and can be destroyed or collapsed like ordinary structures (not invulnerable or civilian): enemy fire, Bastion Wall point defence, Healing Antennas, Rugged/Hyper upgrades and other ordinary structure protections apply. A collapsed section drowns ground units on its water tiles and removes its connection, so the next free-floating section is no longer legal.
+**Concrete bridges:** military dozers can build `BR_CBRIDGE` reinforced concrete bridge sections (hotkey **D**, $4,800, 9,000 HP, 18 seconds each, unlimited). Each section carries 42% conventional damage armour, a hard 16% nuke-damage cap per warhead, and its own built-in sentry laser plus a point-defence battery that intercepts rockets, shells, bombs and warheads (`W_BRIDGE_LASER`). They may be placed anywhere on buildable land, even if pointless, or on water as long as the section touches walkable shore or a completed same-owner concrete section, so crossings must be built step by step from land. Completed sections open their water tiles as a walkable deck for ground units (drawn above the deck), reserve the footprint, and can be destroyed or collapsed like ordinary structures (not invulnerable or civilian): enemy fire, Healing Antennas, Rugged/Hyper upgrades and other ordinary structure protections apply. A collapsed section drowns ground units on its water tiles and removes its connection, so the next free-floating section is no longer legal. Computer commanders understand the deck network: they target and reinforce across completed bridges and their bridge engineers extend crossings toward otherwise unreachable enemy land.
 
 ![A lightning flash over Storm Island Command](docs/storm-island.png)
 
@@ -94,7 +82,7 @@ The game reads brain files from versions 2 through 26. Older unit weights become
 
 Run `./run.sh --signaltest` to check capture rules, rotation, AI participation and training isolation. `--signal --selftest 600` plays up to ten simulated minutes. `--soundcheck` checks the music loop, stereo mix, radio and mute.
 
-Run `./run.sh --tempesttest` for the Spire, Haimasu, earthquakes, diplomacy and automatic orders. `--stormislandtest` checks terrain, patrols and capture. `--armyislandtest` checks colony growth, cargo flights, migration and controlled counter choices. These tests measure specific decisions.
+Run `./run.sh --tempesttest` for earthquakes, diplomacy and automatic orders. `--stormislandtest` checks terrain, patrols and capture. `--armyislandtest` checks colony growth, cargo flights, migration and controlled counter choices. These tests measure specific decisions.
 
 Run `./run.sh --maptest` for routes, resources, starting corners and refunds. `--learnupdatetest` checks migration, opponent profiles and held-out synthetic predictions. `--inputtest` exercises SDL controls with sampled rendering during long waits. `--uitest` renders every frame. `--gallery build/gallery` saves a set of developer screenshots, including simulated result screens.
 

@@ -30,11 +30,11 @@ struct DistrictSpot { const char* name; bool city; float cx, cy; std::vector<Dis
 
 // The two jungle islands out at sea (Map::seaIslands[0] east, [1] west): squarish ovals RX x RY tiles round (SEA_ISLE_X and its mirror, the map's middle
 // row), set midway between the main island's coast and the map's edge, so open water lies on both sides of them. Each holds an abandoned relic base.
-static const float SEA_ISLE_X = (ISLE_X0 + ISLE_W + MAP_W) * 0.5f, SEA_ISLE_RX = 18.0f, SEA_ISLE_RY = 46.0f;
+static const float SEA_ISLE_X = (ISLE_X0 + ISLE_W + MAP_W) * 0.5f, SEA_ISLE_RX = 18.0f, SEA_ISLE_RY = 60.0f;
 static const float SEA_ISLE_XW = MAP_W - SEA_ISLE_X;   // the west island's centre
 // The two secret islands (seaIslands[2] north, [3] south): small jungle islands on the main island's north-south axis, each hiding a Sentinel Bunker and a
 // Hydra Silo under the canopy (secret: nobody sees them until a unit of theirs has come close, see Entity.secret)
-static const float SECRET_ISLE_Y = (ISLE_X0 - 4) * 0.5f + 1.0f, SECRET_ISLE_RX = 9.5f, SECRET_ISLE_RY = 7.5f;
+static const float SECRET_ISLE_Y = (ISLE_X0 - 4) * 0.5f + 1.0f, SECRET_ISLE_RX = 12.0f, SECRET_ISLE_RY = 10.0f;
 // A basalt island beyond the north-west shipping lanes.  It is kept apart from
 // the four historic islands and has room for a full forward base.
 static constexpr float STORM_ISLE_X = 33.0f, STORM_ISLE_Y = 33.0f;

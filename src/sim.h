@@ -272,7 +272,6 @@ enum MicroBit {
 };
 
 struct Player {
-    bool crownBuilt = false;
     int friendlyStrikes = 0;
     float lastFriendlyStrike = -100;
 
@@ -435,7 +434,7 @@ public:
     // power: what is left of the warhead's effect (1 = whole; a warhead an anti-nuke defence shot down comes down in pieces with ANTINUKE_FALLOFF);
     // killT: flight time at which a defence's shot gets it (-1 = none), after which only its pieces fall on 'pos'; id ties the defences' shots to it
     struct Nuke { Vec2 from, pos; int owner; float t; bool force = false; float scale = 1.0f; float power = 1.0f; float killT = -1; bool broken = false; int id = 0; std::vector<int> engagedBy;
-                  bool deep = false; bool sub = false; Ref source; bool super = false; bool swift = false; bool rain = false; bool hydra = false; float dmgMul = 1.0f; bool uninterceptable = false; float flight = 0; bool nostopme = false; bool hellLaunch = false; bool crown = false; };   // uninterceptable: nothing can shoot it down (nostopme)   // hydra: one of a Hydra Silo's warheads (RELIC_SILO_*)   // swift: a bunker missile with BU_SWIFT (BUNKER_SWIFT_*: faster, harder to shoot down)   // force: the human chose to hit friendly ground too; scale: share of a full warhead's blast area (a bunker's missile is MINI_NUKE_SCALE);
+                  bool deep = false; bool sub = false; Ref source; bool super = false; bool swift = false; bool rain = false; bool hydra = false; float dmgMul = 1.0f; bool uninterceptable = false; float flight = 0; bool nostopme = false; bool hellLaunch = false; };   // uninterceptable: nothing can shoot it down (nostopme)   // hydra: one of a Hydra Silo's warheads (RELIC_SILO_*)   // swift: a bunker missile with BU_SWIFT (BUNKER_SWIFT_*: faster, harder to shoot down)   // force: the human chose to hit friendly ground too; scale: share of a full warhead's blast area (a bunker's missile is MINI_NUKE_SCALE);
                                           // deep: the silver warhead of an Underground Nuke (UNUKE_SCALE, UNUKE_DAMAGE, UNUKE_FALLOUT; only an Anti-Nuke Laser can stop it)
                                           // source: the Supersonic Bomber that dropped it; the one aircraft its own compact bomb does not bring down (see nukeBlast)
                                           // super: an island launcher's Super Nuke (ISLAND_NUKE_*: twice an Underground Nuke's radius, ISLAND_NUKE_FLIGHT, only lasers and barely)
@@ -580,6 +579,8 @@ public:
     static bool isConcreteBridge(const Entity& b) {
         return b.isBuilding() && b.bt().role == BR_CBRIDGE;
     }
+    static bool isBridgeDefence(const Entity& b) { return isConcreteBridge(b) && b.constructed && b.owner >= 0; }
+    static bool amphibiousDozer(const Entity& e) { return e.isUnit() && e.ut().role == UR_DOZER; }
 
     struct Fallout { Vec2 pos; float r; float t; float tick; float power = 1.0f; int owner = -1; bool enemyOnly = false; float life = FALLOUT_LIFE; int visTag = 0; bool toxic = false; bool permanent = false; };   // toxic: a laser commando's cloud (Sim::toxicCloud)   // life: seconds it lasts (an Underground Nuke's three times as long); visTag: the FX_FALLOUT haze it is drawn as
     std::vector<Fallout> fallouts;   // radiation zones left by detonations
@@ -664,7 +665,7 @@ public:
     int garrisonInfantry(const Entity& bunker) const;
     int garrisonDozers(const Entity& bunker) const;
     int bunkerSnipers(const Entity& b) const;                   // snipers in a bunker's garrison (BUNKER_SNIPER_CAP at most): each makes it far harder for an infiltrator to take
-    bool canReachSite(const Entity& dz, const Entity& b) const;  // a free tile within two of b's footprint lies on dz's ground (no water or broken bridge between)
+    bool canReachSite(const Entity& dz, const Entity& b) const;  // a reachable free tile lies beside b's footprint (walkers: same ground region; swimmers/climbers: their own path mode)
     int garrisonCap(const Entity& b) const;                     // infantry slots of a bunker / neutral stronghold (0 for anything else)
     static bool stronghold(const Entity& e) { return e.isBuilding() && e.bt().role == BR_STRONGHOLD; }
     void spawnMapLandmarks();                                  // put the map's neutral castles / bunkers / watchtowers on the field
@@ -690,11 +691,11 @@ public:
     float deepNukeWait(int player) const;     // seconds until the soonest silo is ready (0 = ready, -1 = no silo)
     static bool hardened(const Entity& b);    // a finished bunker or Underground Nuke silo: doors/hatch first, plating, and only troops can finish it with conventional fire - warheads ignore the floor and can destroy it
     static bool wall(const Entity& b) { return b.isBuilding() && b.bt().role == BR_WALL; }
-    static bool invulnerable(const Entity& b) { return b.isBuilding() && (invulnerableRole(b.bt().role) || isStormBase(b) || isStormCore(b) || (b.constructed && b.bt().role == BR_SPIRE)); }   // island launchers and Bastion Walls: never damaged, they only burn
+    static bool invulnerable(const Entity& b) { return b.isBuilding() && (invulnerableRole(b.bt().role) || isStormBase(b) || isStormCore(b)); }   // island launchers and Bastion Walls: never damaged, they only burn
     static bool swimmer(const Entity& e) { return e.isUnit() && !e.isAir() && e.ut().role == UR_SPY; }   // infiltrators paddle across water they cannot walk round (see SWIM_COST)
     static bool climber(const Entity& e) { return e.isUnit() && phantomType(e.type); }   // the Phantom Jeep drives over everything but Bastion Walls and non-wall structures (Map::climbPassable)
     static bool agentUnit(const Entity& e) { return e.isUnit() && agentType(e.type); }   // Special Agent Q leaps walls, rock and trees like a Phantom and swims (see sim_agent.cpp)
-    static PathMode pathModeOf(const Entity& e) { return climber(e) || agentUnit(e) ? PM_CLIMB : (swimmer(e) ? PM_SWIM : PM_WALK); }
+    static PathMode pathModeOf(const Entity& e) { return climber(e) || agentUnit(e) || amphibiousDozer(e) ? PM_CLIMB : (swimmer(e) ? PM_SWIM : PM_WALK); }
     static bool walkable(const Entity& e, int tx, int ty) { return g_map.passableFor(pathModeOf(e), tx, ty); }
     // the nearest tile this unit may stand on (a Phantom's own ground rule for it)
     static Vec2 freeSpot(const Entity& e, Vec2 p, int maxR = 6) { return g_map.nearestFree(p, maxR, pathModeOf(e)); }
@@ -703,7 +704,7 @@ public:
     // computer army - an ally's structure (the human takes it over; the ally is not asked)
     bool allyTakeable(int player, const Entity& b) const { return b.isBuilding() && player >= 0 && b.owner >= 0 && b.owner != player && !players[player].isAI && !enemies(player, b.owner); }
     bool spyMayTake(int player, const Entity& b) const {
-        if (b.isBuilding() && (b.bt().role == BR_SPIRE || b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER || b.bt().role == BR_STORM_BASE)) return false;
+        if (b.isBuilding() && (b.bt().role == BR_FWALL || b.bt().role == BR_WALL || b.bt().role == BR_BUNKER || b.bt().role == BR_STORM_BASE)) return false;
         return enemies(player, b.owner) || neutralTakeable(b) || allyTakeable(player, b);
     }
     // ---- Special Agent Q (sim_agent.cpp)
@@ -752,12 +753,6 @@ public:
     static bool canMend(const Entity& dozer, int buildType);    // civilian dozers mend only the town; the others mend anything
     int civicPeople(const Entity& b) const;   // townsfolk walking about a civilian structure (decoration; 0 for anything else)
     bool cmdMiniNuke(int player, Vec2 pos, bool force = false, Ref from = NOREF);   // fires one ready bunker's small missile at pos (from that bunker if it is ready)
-    bool crownSpent = false;   // first launch claims the only strike across all armies
-    bool cmdCrown(int player, Ref spire, Vec2 at);
-    float crownWait(const Entity& b) const;
-    void crownHit(Entity& e, int owner);
-    void commissionSpire(Entity& b);
-    void updateSpire(Entity& b);
     void noteFriendlyStrike(int owner, int victim, Vec2 at);
     void updateQuakes();
     struct Quake { Vec2 center; float next = 0, radius = 0; int phase = 0; } quake;

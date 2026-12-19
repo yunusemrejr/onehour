@@ -64,7 +64,7 @@ bool Sim::cmdNostopme(int player, Ref bunker, Vec2 at) {
     b->nostopmeReadyAt = time + HELL_NOSTOPME_COOLDOWN;
     Nuke n;
     n.from = b->pos; n.pos = at; n.owner = player; n.t = 0;
-    n.scale = crownScale();   // the Ghosts' larger warhead radius
+    n.scale = heavyStrikeScale();   // the Ghosts' larger warhead radius
     n.dmgMul = (SUB_NUKE_DAMAGE * 2.0f + 5.0f) * 2.1f;                             // ... and both their damage factors added (1.0 base * dmgMul)
     n.flight = HELL_NOSTOPME_FLIGHT;
     n.uninterceptable = true;

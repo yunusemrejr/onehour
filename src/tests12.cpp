@@ -42,7 +42,7 @@ static std::vector<Entity*> ofRole(BuildRole r) {
 
 // ---- the map
 static bool mapTest() {
-    CHECK12(ISLE_W == 240 && MAP_W == 384 && MAP_H == 384, "the main island is not 240 tiles in a 384x384 sea");
+    CHECK12(ISLE_W == 256 && MAP_W == 384 && MAP_H == 384, "the main island is not 256 tiles in a 384x384 sea");
     CHECK12(g_map.islands.size() == 2, "the lake does not have two islands");
     // the lake: the fresh water inside the main island's coast (the canal joins it to the ocean, so the lake's body of water is the whole sea)
     int lake = 0;

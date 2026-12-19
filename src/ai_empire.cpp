@@ -185,11 +185,6 @@ void AiPlayer::empireHqOps() {
 void AiPlayer::empireProduction(int enemyInf, int enemyVeh, int enemyAir) {
     Sim& S = g_sim;
     const Player& pl = S.players[player];
-    if (S.time >= nextEmpireProduction && pl.money >= 1800) for (auto& b : S.ents) {
-        if (!b.alive || b.owner != player || !b.isBuilding() || !b.constructed || b.bt().role != BR_SPIRE || b.queue.size() >= 2) continue;
-        const int type = pl.faction == F_CYBER ? U_C_HAIMASU : U_K_HAIMASU;
-        S.cmdTrain(S.refOf(b), type);
-    }
     if (pl.difficulty < 2 || pl.money < 7000 || S.time < nextEmpireProduction || pl.lowPower()) return;
     nextEmpireProduction = S.time + 5;
     int bars = 0, factories = 0, fields = 0;
@@ -214,10 +209,6 @@ void AiPlayer::empireProduction(int enemyInf, int enemyVeh, int enemyAir) {
 }
 
 void AiPlayer::empireOps(bool threatened, int enemyInf, int enemyVeh, int enemyAir) {
-    const Player& pl = g_sim.players[player];
-    const int spire = pl.faction == F_CYBER ? B_C_SPIRE : B_K_SPIRE;
-    if (on2(F2_EMPIRE) && !recovering && !threatened && pl.money >= BUILDS[spire].cost + 15000 && g_sim.buildAvailable(player, spire))
-        tryBuild(spire, pl.basePos);
     if (!empire()) {
         // Even an Easy commander can make use of a dozer delivered to an
         // island. The larger empire and fortification routines remain gated.

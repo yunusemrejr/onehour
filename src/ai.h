@@ -363,8 +363,8 @@ struct AiPlayer {
     int empireHqFund() const;          // money held back for the Command Center under way
     bool empireSite(Ref dozer, int type, Vec2 near, int maxRing, int& x, int& y);
     bool empireBuildAt(Ref dozer, int type, Vec2 near, int maxRing);
-    bool trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site);
-    bool layWaymaker(Ref dozer, int tx, int ty, int reserve);
+    bool trimForHq(Ref dozer, int type, Vec2 near, int maxRing, Vec2& site, bool urgent=false);
+    bool layWaymaker(Ref dozer, int tx, int ty, int reserve, bool urgent=false);
     void empireTrim();
     void empireTrace(const char* event, Vec2 at, int value) const;
     void init(int p, u64 seed);
@@ -454,11 +454,13 @@ struct AiPlayer {
     void ghostOps(const Entity* threat);
     bool isHellGuard(Ref r) const;
     void relicOps();                    // F2_RELIC / F2_SUBS (ai_frontier.cpp): the relic bases, the canal's bridges, the submarines
+    void bridgeOps();                   // concrete bridge building across water toward otherwise unreachable enemy ground
+    Entity* pickAttackTargetForTest(const Vec2* from = nullptr) { return pickAttackTarget(from); }   // (tests: reachability of bridge-connected targets)
     void subOps();
-    float nextRelic = 0, nextRelicBuild = 0, nextSecretLook = 0, relicSince = 0, relicBadAt = -1000;
+    float nextRelic = 0, nextRelicBuild = 0, nextSecretLook = 0, relicSince = 0, relicBadAt = -1000, nextBridgeBuild = 0;
     Ref relicGoal, relicBad;            // the relic structure the squad is claiming, and one it could not get to
     std::vector<Ref> relicSquad;
-    int relicClaims = 0, hydras = 0, subLaunches = 0, bridgeRepairs = 0;   // (statistics for the self-play report)
+    int relicClaims = 0, hydras = 0, subLaunches = 0, bridgeRepairs = 0, bridgeBuilt = 0;   // (statistics for the self-play report)
     void think();
     void dodgeNukes();                  // cheap per-tick check: pull units out of the circle of an incoming enemy nuke
     bool findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, int& ty);

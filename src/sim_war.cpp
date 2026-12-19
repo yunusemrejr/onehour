@@ -64,15 +64,7 @@ void Sim::updateNuclearWarfare() {
         };
         auto reserve = [&](Vec2 at) { used.push_back({at, selectedRadius}); };
         Vec2 at;
-        const float crownRadius = NUKE_RADIUS * TILE * std::sqrt(crownScale());
-        // Reserve this area first, even if older buildings precede the Spire.
-        if (pl.crownBuilt && !crownSpent) for (Ref r : owned) {
-            const Entity* e = get(r);
-            if (e && crownWait(*e) == 0 && spot(crownRadius, at) && cmdCrown(p, r, at)) {
-                reserve(at);
-                break;
-            }
-        }
+        const float heavyRadius = NUKE_RADIUS * TILE * std::sqrt(heavyStrikeScale());
         for (Ref r : owned) {
             Entity* e = get(r); if (!e || !e->alive || e->owner != p) continue;
             if (e->isUnit() && phantomType(e->type) && e->order == O_IDLE && !e->carrier.valid()) {
@@ -89,7 +81,7 @@ void Sim::updateNuclearWarfare() {
             }
             e = get(r); if (!e) continue;
             if (role == BR_BUNKER) {
-                const float hellR = crownRadius;
+                const float hellR = heavyRadius;
                 if (nostopmeCooldownLeft(*e) == 0 && spot(hellR, at) && cmdNostopme(p, r, at)) reserve(at);
                 if (bunkerRainWait(*e) == 0 && spot((RAIN_NUKE_AREA + NUKE_RADIUS * std::sqrt(RAIN_NUKE_SCALE)) * TILE, at) && cmdBunkerRain(r, at)) reserve(at);
                 if (time >= e->siloTimer && spot(NUKE_RADIUS * TILE * std::sqrt(MINI_NUKE_SCALE), at) && cmdMiniNuke(p, at, false, r)) reserve(at);

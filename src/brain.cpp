@@ -251,21 +251,35 @@ bool Brain::load(const char* path) {
         55, 57, 63, 65, 69, 76, 78, 84, 86
     };
     static_assert(sizeof legacyRows / sizeof *legacyRows == 25 && U_COUNT >= 86);
-    // v25 predates Haimasu. Its evidence section has the same old row count
-    // as its weight table, and the appended types start from the prior.
-    int rows = ok ? (ver == 18 ? rows18 : (ver < 25 ? legacyRows[ver] : ver == 25 ? (int)U_C_HAIMASU : (int)U_COUNT)) : 0;
+    // v25 predates Haimasu (and the Divers that followed it); v26 carried the two Haimasu rows, which
+    // were removed again in v27. Older files are mapped onto the current type table, skipped rows
+    // start from the prior.
+    const int diverIdx = (int)U_C_DIVER;   // (the two Divers follow their Cyber/Clanker pair)
+    int rows = ok ? (ver == 18 ? rows18 : ver < 25 ? legacyRows[ver] : ver == 25 ? diverIdx : ver == 26 ? (int)U_COUNT + 2 : (int)U_COUNT) : 0;
+    auto rowType = [&](int row) -> int {
+        if (ver == 2 && row >= 11) return row + 1;   // the Clanker block moved up by one to make room for the Cyber jet
+        if (ver == 26) {
+            if (row == diverIdx || row == diverIdx + 1) return -1;   // old Haimasu rows
+            return row > diverIdx + 1 ? row - 2 : row;
+        }
+        return row;
+    };
     for (int row = 0; ok && row < rows; row++) {
-        int t = row;
-        if (ver == 2 && row >= 11) t = row + 1;            // the Clanker block moved up by one to make room for the Cyber jet
-        ok = fscanf(f, "%d", &b.unitSamples[t]) == 1;
-        for (int i = 0; ok && i < UNIT_F; i++) ok = fscanf(f, "%f", &b.wu[t][i]) == 1;
+        int t = rowType(row);
+        int samples = 0; float w[UNIT_F];
+        ok = fscanf(f, "%d", &samples) == 1;
+        for (int i = 0; ok && i < UNIT_F; i++) ok = fscanf(f, "%f", &w[i]) == 1;
+        if (ok && t >= 0 && t < (int)U_COUNT) {
+            b.unitSamples[t] = samples;
+            for (int i = 0; i < UNIT_F; i++) b.wu[t][i] = w[i];
+        }
     }
     if (ok && ver >= 25) {
         char tag[16];
         ok = fscanf(f, "%15s", tag) == 1 && std::strcmp(tag, "unit-evidence") == 0;
-        for (int row = 0; row < rows; ++row) {
-            if (!ok) break;
-            UnitEvidence& evidence = b.unitEvidence[row];
+        for (int row = 0; ok && row < rows; ++row) {
+            int t = rowType(row);
+            UnitEvidence tmp{}, &evidence = (t >= 0 && t < (int)U_COUNT) ? b.unitEvidence[t] : tmp;
             ok = fscanf(f, "%d", &evidence.legacySamples) == 1;
             for (int i = 0; ok && i < UNIT_F; i++) {
                 ok = fscanf(f, "%f", &evidence.target[i]) == 1;

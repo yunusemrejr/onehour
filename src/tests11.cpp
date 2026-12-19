@@ -116,7 +116,7 @@ static void scene11(u64 seed, bool commander = true) {
 
 bool frontierMapTest(u64 seed) {
     scene11(seed,false);
-    VERIFY11(ISLE_W==240 && MAP_W==384 && MAP_H==384,"unexpected map scale");
+    VERIFY11(ISLE_W==256 && MAP_W==384 && MAP_H==384,"unexpected map scale");
     VERIFY11(g_map.supplies.size()==26,"supply count changed");   // (22 on the main island, two on each jungle island)
     {   // every base has the same number of piles nearest to it (a pile half-way between two counts for both)
         float share[4]={};
@@ -198,7 +198,7 @@ bool frontierMapTest(u64 seed) {
     Map m;memset(m.blocked,1,sizeof m.blocked);memset(m.tiles,T_ROCK,sizeof m.tiles);
     VERIFY11(!m.findPath(Vec2(-999,-999),Vec2(WORLD_W+999,WORLD_H+999),path) && path.empty(),"blocked out-of-world path was accepted");
     VERIFY11(!m.findPath(Vec2(std::numeric_limits<float>::quiet_NaN(),0),c,path),"NaN path input was accepted");
-    printf("frontiermaptest: 240-tile island in a 384x384 sea, 26 supplies, 27 landmarks (2 ridge fortresses, 4 island launchers); starts, supplies and mainland entries connected; escape/path edge cases passed\n");
+    printf("frontiermaptest: 256-tile island in a 384x384 sea, 26 supplies, 27 landmarks (2 ridge fortresses, 4 island launchers); starts, supplies and mainland entries connected; escape/path edge cases passed\n");
     return true;
 }
 

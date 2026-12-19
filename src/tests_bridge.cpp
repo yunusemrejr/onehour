@@ -1,4 +1,5 @@
 #include "sim.h"
+#include "ai.h"
 #include <cstdio>
 
 bool bridgeTest(u64 seed) {
@@ -11,7 +12,7 @@ bool bridgeTest(u64 seed) {
         if (!ok) fprintf(stderr, "bridge: %s\n", why);
         return ok;
     };
-    if (!check(CBRIDGE_COST >= 4000 && CBRIDGE_HP <= 2000.0f && CBRIDGE_TIME >= 15.0f, "bridge constants not expensive/fragile/slow")) return false;
+    if (!check(CBRIDGE_COST >= 4000 && CBRIDGE_HP >= 6000.0f && CBRIDGE_ARMOR <= 0.6f && CBRIDGE_NUKE_CAP <= 0.25f && CBRIDGE_TIME >= 15.0f, "bridge constants not expensive/robust/slow")) return false;
     if (!check(BUILDS[B_C_BRIDGE].role == BR_CBRIDGE && BUILDS[B_K_BRIDGE].role == BR_CBRIDGE, "bridge build rows missing")) return false;
     if (!check(!neutralRole(BR_CBRIDGE) && !civilianRole(BR_CBRIDGE), "player concrete bridge treated as neutral/civilian")) return false;
     std::fill(g_sim.players[0].explored.begin(), g_sim.players[0].explored.end(), 1);
@@ -99,8 +100,16 @@ bool bridgeTest(u64 seed) {
         if (dz) fprintf(stderr, "  dozer alive=%d order=%d target=%d pos=(%.0f,%.0f) timer=%.2f path=%zu idx=%zu reach=%d may=%d\n", dz->alive, (int)dz->order, dz->targetEnt.idx, dz->pos.x, dz->pos.y, dz->actionTimer, dz->path.size(), dz->pathIdx, (int)g_sim.canReachSite(*dz, *built), (int)g_sim.dozerMayWork(*dz, *built));
         return false;
     }
-    if (!check(built->maxHp == CBRIDGE_HP, "bridge HP does not match fragile concrete spec")) return false;
+    if (!check(built->maxHp == CBRIDGE_HP, "bridge HP does not match concrete spec")) return false;
     if (!check(Sim::isConcreteBridge(*built) && !Sim::invulnerable(*built), "bridge is invulnerable or wrong role")) return false;
+    if (!check(g_sim.roofGun(*built) == W_BRIDGE_LASER, "bridge lacks its built-in sentry laser")) return false;
+    if (!check(g_sim.antiNukeWorking(*built) && g_sim.antiNukeShot(*built) > 0.3f && g_sim.antiNukeWarheadShot(*built) > 0.15f, "bridge point defence / anti-nuke laser inactive")) return false;
+    // A direct warhead hit is capped: one nuke must never wipe a full-health section.
+    float fullHp = built->maxHp;
+    Sim::Nuke nuke{}; nuke.pos = built->pos; nuke.scale = 1.0f; nuke.power = 1.0f; nuke.force = true; nuke.t = 0;
+    g_sim.nukeBlastPublic(nuke);
+    built = g_sim.get(site);
+    if (!check(built && built->alive && built->hp >= fullHp * (1.0f - CBRIDGE_NUKE_CAP) - 1.0f, "nuke hard cap failed on concrete bridge")) return false;
     if (!check(g_sim.canPlace(0, B_C_BRIDGE, bx, by), "finished shore section did not unlock the next water section")) return false;
     bool deckOpen = false;
     for (int j = 0; j < 3; ++j) for (int i = 0; i < 3; ++i) {
@@ -136,6 +145,109 @@ bool bridgeTest(u64 seed) {
     }
     if (!check(!g_sim.canPlace(0, B_C_BRIDGE, bx, by), "next water section still allowed after collapse")) return false;
     (void)tx; (void)ty;
-    std::puts("concrete bridge: cost, land/water placement, step-by-step connection, timed build, ordinary protection and collapse pass");
+    // ---- autonomous crossing: AI bridgeOps bridges water to an unreachable enemy and pickAttackTarget then accepts it ----
+    Faction f2[] = {F_CYBER, F_CYBER};
+    bool ai2[] = {true, false};
+    int diff2[] = {2, 1}, teams2[] = {0, 1};
+    g_sim.init(2, f2, ai2, diff2, teams2, seed + 7);
+    g_sim.riotsOn = false;
+    Player& p0 = g_sim.players[0];
+    std::fill(p0.explored.begin(), p0.explored.end(), 1);
+    const Vec2 home = p0.basePos;
+    // teleport enemy HQ to a small synthetic separate island just off our nearest shore (water gap 4+ tiles), remove its dozer
+    Entity* enemyHq = nullptr; Entity* enemyDozer = nullptr;
+    for (auto& e : g_sim.ents) {
+        if (e.alive && e.owner == 1 && e.isBuilding() && Sim::isHq(e)) enemyHq = &e;
+        if (e.alive && e.owner == 1 && e.isUnit() && e.ut().role == UR_DOZER) enemyDozer = &e;
+    }
+    if (enemyDozer) g_sim.destroy(*enemyDozer, false);
+    Vec2 shore{}; float bestShore = 1e30f; bool foundShore = false;
+    const int htx = tileOf(home.x), hty = tileOf(home.y);
+    for (int y = std::max(1, hty - 45); y <= std::min(MAP_H - 2, hty + 45); ++y)
+        for (int x = std::max(1, htx - 45); x <= std::min(MAP_W - 2, htx + 45); ++x) {
+            if (!g_map.passable(x, y) || dist(home, tileCenter(x, y)) > 45.0f * TILE) continue;
+            bool coast = false;
+            for (int k = 0; k < 4 && !coast; ++k) coast = g_map.tile(x + (k == 0) - (k == 1), y + (k == 2) - (k == 3)) == T_WATER;
+            if (!coast) continue;
+            const float d = dist(tileCenter(x, y), home);
+            if (d < bestShore) { bestShore = d; shore = tileCenter(x, y); foundShore = true; }
+        }
+    Vec2 remote{}; bool foundRemote = false;
+    const int sdx = tileOf(shore.x), sdy = tileOf(shore.y);
+    const int dirs8[8][2] = {{1,0},{-1,0},{0,1},{0,-1},{1,1},{1,-1},{-1,1},{-1,-1}};
+    for (int di = 0; di < 8 && !foundRemote; ++di) for (int off = 7; off <= 10 && !foundRemote; ++off) {
+        const int bitx = sdx + dirs8[di][0] * off, bity = sdy + dirs8[di][1] * off;   // patch top-left
+        if (bitx < 2 || bity < 2 || bitx + 7 >= MAP_W || bity + 7 >= MAP_H) continue;
+        bool ok = true;
+        for (int y = bity - 1; y <= bity + 5 && ok; ++y) for (int x = bitx - 1; x <= bitx + 5; ++x)
+            if (g_map.tile(x, y) != T_WATER) { ok = false; break; }   // 7x7 water: 5x5 new land with a moat
+        if (!ok) continue;
+        for (int y = bity; y < bity + 5; ++y) for (int x = bitx; x < bitx + 5; ++x) {
+            const int i = y * MAP_W + x;
+            g_map.tiles[i] = T_SAND; g_map.blocked[i] = 0; g_map.landComp[i] = 32000;
+        }
+        g_map.touch();
+        remote = tileCenter(bitx + 2, bity + 2);
+        foundRemote = true;
+    }
+    if (!check(foundShore && foundRemote && enemyHq, "could not set up a remote AI bridge target")) return false;
+    if (enemyHq) {
+        enemyHq->pos = enemyHq->prevPos = remote; enemyHq->tx = tileOf(remote.x); enemyHq->ty = tileOf(remote.y);
+        // keep the test target's own emplacements from shelling the approaching dozer and fresh bridge sections
+        for (int k = 0; k < HQS_COUNT; k++) { enemyHq->hqCd[k] = 1e8f; enemyHq->hqTgt[k] = NOREF; }
+        for (int k = 0; k < HQ_SNIPER_POSTS; k++) enemyHq->hqSniperCd[k] = 1e8f;
+        enemyHq->hqMissileAt = enemyHq->hqTridentAt = enemyHq->hqDefenseAt = 1e9f;
+    }
+    AiPlayer commander; commander.init(0, seed + 7);
+    if (!check(!commander.pickAttackTargetForTest(), "AI treats an unreachable across-water target as reachable before a bridge")) return false;
+    p0.money = 500000;
+    const Vec2 homeFree = g_map.nearestFree(home, 8, PM_WALK);
+    // keep one idle dozer ready; run bridgeOps and simulation until ground connects
+    bool connected = false;
+    for (int step = 0; step < 12000 && !connected; ++step) {
+        if (step % 30 == 0) commander.bridgeOps();
+        g_sim.step();
+        g_sim.events.clear();
+        if (step % 120 == 0 && g_map.sameGround(homeFree, g_map.nearestFree(remote, 4, PM_WALK))) connected = true;
+    }
+    if (!check(connected, "AI bridgeOps did not complete a crossing over water")) return false;
+    if (!check(commander.bridgeBuilt >= 1, "AI crossing did not build any bridge section")) return false;
+    // the ground pathfinder must find a continuous route over the new deck (not merely a same-region flag)
+    std::vector<Vec2> route;
+    const bool routeOk = g_map.findPath(homeFree, g_map.nearestFree(remote, 4, PM_WALK), route, MAP_W * MAP_H, PM_WALK);
+    bool routeOnDeck = false;
+    {   // waypoints are string-pulled; sample the segments to prove the route actually steps on a bridge deck tile
+        Vec2 prev = homeFree;
+        for (const Vec2& w : route) {
+            const int steps = std::max(1, (int)(dist(prev, w) / (TILE * 0.5f)));
+            for (int k = 1; k <= steps; ++k) {
+                const Vec2 p = prev + (w - prev) * ((float)k / steps);
+                const int wx = tileOf(p.x), wy = tileOf(p.y);
+                if (inMap(wx, wy) && g_map.cdeck[wy * MAP_W + wx]) routeOnDeck = true;
+            }
+            prev = w;
+        }
+    }
+    if (!check(routeOk && routeOnDeck, "pathfinder has no ground route over the AI-built bridge deck")) return false;
+    Entity* picked = commander.pickAttackTargetForTest();
+    if (!check(picked && picked->owner == 1 && picked->isBuilding() && Sim::isHq(*picked), "AI still does not target enemy ground across its new bridge")) return false;
+    // a ground unit ordered to the far shore (the same order an AI wave issues) must path over the completed deck and arrive
+    Vec2 start = g_map.nearestFree(home, 8, PM_WALK);
+    Ref crossRef = g_sim.spawnUnit(U_C_TANK, 0, start);
+    Entity* crossTank = g_sim.get(crossRef);
+    if (!check(crossTank != nullptr, "could not spawn crossing tank")) return false;
+    crossTank->pos = crossTank->prevPos = start; crossTank->order = O_IDLE; crossTank->path.clear();
+    g_sim.cmdMove({crossRef}, remote, false);
+    bool arrived = false, onDeck = false;
+    for (int step = 0; step < 2400 && !arrived; ++step) {
+        g_sim.step(); g_sim.events.clear();
+        Entity* t = g_sim.get(crossRef);
+        if (!t || !t->alive) break;
+        if (dist(t->pos, remote) < 2.5f * TILE) arrived = true;
+        const int ttx = tileOf(t->pos.x), tty = tileOf(t->pos.y);
+        if (inMap(ttx, tty) && g_map.cdeck[tty * MAP_W + ttx]) onDeck = true;
+    }
+    if (!check(arrived && onDeck, "ground unit did not cross the AI-built bridge to the far shore")) return false;
+    std::puts("concrete bridge: cost, land/water placement, step-by-step connection, timed build, built-in laser/anti-nuke/nuke cap, collapse and autonomous AI bridge crossing pass");
     return true;
 }

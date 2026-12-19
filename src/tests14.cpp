@@ -56,7 +56,7 @@ static Ref placeNear14(int player, int type, Vec2 at) {
 
 // ---- the map and its launchers
 static bool mapTest14() {
-    CHECK14(ISLE_W == 240 && MAP_W == 384 && MAP_H == 384, "the main island is not 240 tiles in a 384x384 sea");
+    CHECK14(ISLE_W == 256 && MAP_W == 384 && MAP_H == 384, "the main island is not 240 tiles in a 384x384 sea");
     CHECK14(g_map.islands.size() == 2, "the lake does not have two islands");
     auto launchers = ofRole14(BR_ISLANDNUKE);
     CHECK14(launchers.size() == 4, "there are not four Island Nuke Launchers");

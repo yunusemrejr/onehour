@@ -117,14 +117,6 @@ void AiPlayer::frontier() {
         return score >= bar;
     };
     Vec2 at;
-    // This strike cannot be intercepted. Save the one shot for a known
-    // valuable target and account for friendly buildings as well as troops.
-    for (const auto& e : S.ents) if (e.alive && e.owner == player && e.isBuilding() && e.bt().role == BR_SPIRE && S.crownWait(e) == 0) {
-        float score = 0;
-        Vec2 target = frontierTarget(player, NUKE_RADIUS * TILE * std::sqrt(crownScale()), crownScale(), false, score, true);
-        if (score >= nukeBar * 0.9f) S.cmdCrown(player, S.refOf(e), target);
-        break;
-    }
     if (S.islandNukesReady(player) > 0 && strikeSpot(ISLAND_NUKE_SCALE, false, nukeBar * 0.5f, at)) S.cmdIslandNuke(player, at);
     if (pl.difficulty >= 1 && S.bombersReady(player) > 0 && strikeSpot(NUKEBOMBER_SCALE, true, nukeBar * 0.9f, at)) S.cmdNukeBomber(player, at);
 
@@ -282,6 +274,95 @@ void AiPlayer::subOps() {
     }
 }
 
+// Concrete bridge construction: a commander whose enemy holds ground it cannot walk to (another island, a cut-off shore) lays
+// 3x3 bridge sections from its own shore or from its last finished section toward the nearest such target. Once the sections
+// open, Map's ground regions join the two landmasses and the ordinary wave/pickAttackTarget logic crosses them.
+void AiPlayer::bridgeOps() {
+    Sim& S = g_sim;
+    Player& pl = S.players[player];
+    if (S.time < nextBridgeBuild) return;
+    nextBridgeBuild = S.time + 5.0f;
+    if (pl.difficulty < 1 || recovering) return;
+    const int btype = pl.faction == F_CYBER ? B_C_BRIDGE : B_K_BRIDGE;
+    if (!S.buildAvailable(player, btype) || pl.money < CBRIDGE_COST + 2400) return;
+    Entity* dz = idleDozer();
+    if (!dz) return;
+    // One section at a time: wait for any of ours still under construction.
+    for (auto& e : S.ents) if (e.alive && e.isBuilding() && e.owner == player && e.bt().role == BR_CBRIDGE && !e.constructed) return;
+    const Vec2 home = pl.basePos;
+    const Vec2 homeGround = g_map.nearestFree(home, 8, PM_WALK);   // (basePos sits in the HQ footprint)
+    // Nearest known enemy ground target that no standing route reaches from home.
+    Entity* target = nullptr; float targetD = 1e30f;
+    for (auto& e : S.ents) {
+        if (!e.alive || e.kind == EK_RESOURCE || !S.enemies(player, e.owner) || Sim::invulnerable(e)) continue;
+        if (e.isAir() || (e.isUnit() && e.ut().naval) || Sim::districtRuin(e) || e.owner == RIOT_PLAYER) continue;
+        const int rad = e.isBuilding() ? std::max(e.bt().w, e.bt().h) / 2 + 1 : 2;
+        const int tx = clampi(tileOf(e.pos.x), 0, MAP_W - 1), ty = clampi(tileOf(e.pos.y), 0, MAP_H - 1);
+        if (!S.explored(player, tx, ty)) continue;
+        if (g_map.landNear(e.pos, rad) == g_map.landNear(home, 2)) continue;
+        if (g_map.sameGround(homeGround, g_map.nearestFree(e.pos, rad + 1, PM_WALK))) continue;
+        float d = dist(home, e.pos);
+        if (d < targetD) { targetD = d; target = &e; }
+    }
+    if (!target) return;
+    // Anchor candidates: the coast tile of our own land nearest the target (first span must touch land), and our finished sections,
+    // closest to the target first (a long bridge has several). A candidate span must touch the anchor footprint itself, so a span can never
+    // be dropped on a far shore across open water (the map's generic land rule alone would allow that).
+    struct Anchor { int x, y, w, h; };
+    Anchor anchors[12]; int na = 0;
+    {
+        const int htx = tileOf(home.x), hty = tileOf(home.y), SR = 45;
+        const int homeLand = g_map.landNear(home, 2);
+        Anchor shore{}; float bestShore = 1e30f; bool foundShore = false;
+        for (int y = std::max(1, hty - SR); y <= std::min(MAP_H - 2, hty + SR); ++y)
+            for (int x = std::max(1, htx - SR); x <= std::min(MAP_W - 2, htx + SR); ++x) {
+                if (!g_map.passable(x, y) || dist(home, tileCenter(x, y)) > SR * TILE) continue;
+                if (homeLand && g_map.landNear(tileCenter(x, y), 0) != homeLand) continue;   // our own shore, not an enemy islet across the water
+                bool coast = false;
+                for (int k = 0; k < 4 && !coast; ++k) coast = g_map.tile(x + (k == 0) - (k == 1), y + (k == 2) - (k == 3)) == T_WATER;
+                if (!coast) continue;
+                const float d = dist(tileCenter(x, y), target->pos);
+                if (d < bestShore) { bestShore = d; shore = { x, y, 1, 1 }; foundShore = true; }
+            }
+        if (foundShore) anchors[na++] = shore;
+    }
+    std::vector<const Entity*> secs;
+    for (auto& e : S.ents) if (e.alive && e.isBuilding() && e.owner == player && e.constructed && e.bt().role == BR_CBRIDGE) secs.push_back(&e);
+    std::sort(secs.begin(), secs.end(), [&](const Entity* a, const Entity* b) { return dist(a->pos, target->pos) < dist(b->pos, target->pos); });
+    for (const Entity* e : secs) { if (na >= 12) break; anchors[na++] = { e->tx, e->ty, e->bt().w, e->bt().h }; }
+    if (na == 0) return;
+    int bestTx = -1, bestTy = -1; float bestScore = 1e30f;
+    for (int ai = 0; ai < na; ++ai) {
+        const Anchor& an = anchors[ai];
+        const int cx = an.x + an.w / 2, cy = an.y + an.h / 2;
+        const Vec2 ac = tileCenter(cx, cy);
+        for (int ty = std::max(0, an.y - 14); ty <= std::min(MAP_H - 3, an.y + an.h + 11); ++ty)
+            for (int tx = std::max(0, an.x - 14); tx <= std::min(MAP_W - 3, an.x + an.w + 11); ++tx) {
+                // footprint must touch the anchor on a side (or, for a 1x1 shore tile, may overlap it); no corner-to-corner leaps, no gaps
+                const int ax0 = an.x, ay0 = an.y, ax1 = an.x + an.w, ay1 = an.y + an.h;
+                const int bx0 = tx, by0 = ty, bx1 = tx + 3, by1 = ty + 3;
+                const bool ovX = ax0 < bx1 && bx0 < ax1, ovY = ay0 < by1 && by0 < ay1;
+                bool touches;
+                if (an.w == 1 && an.h == 1) touches = (bx0 <= ax0 && ax0 < bx1 && by0 <= ay0 && ay0 < by1) ||
+                                                    (ovX && (by1 == ay0 || ay1 == by0)) || (ovY && (bx1 == ax0 || ax1 == bx0));
+                else touches = (ovX && (by1 == ay0 || ay1 == by0)) || (ovY && (bx1 == ax0 || ax1 == bx0));
+                if (!touches) continue;
+                if (!S.canPlace(player, btype, tx, ty)) continue;
+                bool anyWater = false;
+                for (int j = 0; j < 3 && !anyWater; ++j) for (int i = 0; i < 3; ++i)
+                    if (g_map.tile(tx + i, ty + j) == T_WATER) { anyWater = true; break; }
+                if (!anyWater) continue;
+                const Vec2 c = tileCenter(tx + 1, ty + 1);
+                if (dist(c, target->pos) >= dist(ac, target->pos) - 0.8f * TILE) continue;   // must advance toward the target
+                const float sc = dist(c, target->pos) + 0.2f * dist(c, ac);
+                if (sc < bestScore) { bestScore = sc; bestTx = tx; bestTy = ty; }
+            }
+    }
+    if (bestTx < 0) return;
+    if (dist(dz->pos, tileCenter(bestTx + 1, bestTy + 1)) > 70.0f * TILE) return;
+    if (S.cmdBuild(S.refOf(*dz), btype, bestTx, bestTy)) bridgeBuilt++;
+}
+
 void AiPlayer::relicOps() {
     Sim& S = g_sim;
     Player& pl = S.players[player];
@@ -290,6 +371,7 @@ void AiPlayer::relicOps() {
     const float minutes = S.time / 60.0f;
     const float nukeBar = pl.difficulty >= 3 ? 2200.0f : (pl.difficulty == 2 ? 2800.0f : 3500.0f);
     subOps();
+    bridgeOps();
     if (!on2(F2_RELIC)) return;
     // ---------- a Hydra we hold: five warheads over a wide ring, so the target must be worth it
     if (S.relicNukesReady(player) > 0) {
@@ -466,14 +548,13 @@ void AiPlayer::islandOps() {
                 if (siteRisk(at) > 2500) return true;
                 for (int type : {base+BR_HQ, bunker}) {
                     if (!S.buildAvailable(player, type) || pl.money < BUILDS[type].cost + 1000) continue;
-                    if (empireBuildAt(dr, type, at, 9)) {
+                    if (empireBuildAt(dr, type, at, 14)) {
                         colonies.push_back({center, S.get(dr)->targetEnt});
                         return true;
                     }
                 }
                 Vec2 site;
-                trimForHq(dr, base+BR_HQ, at, 10, site);
-                return true;
+                return trimForHq(dr, base+BR_HQ, at, 16, site, true);
             };
             bool lake = false;
             for (const auto& i : g_map.islands) if (found(Vec2(i.cx*TILE, i.cy*TILE), i.r, i.r)) { lake = true; break; }

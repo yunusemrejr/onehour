@@ -27,7 +27,7 @@ void Sim::breakBridge(Entity& b, int by) {
         if (u.pos.x < x0 || u.pos.x >= x1 || u.pos.y < y0 || u.pos.y >= y1) continue;
         int tx = tileOf(u.pos.x), ty = tileOf(u.pos.y);
         if (!inMap(tx, ty) || g_map.tiles[ty * MAP_W + tx] != T_WATER) continue;   // (on an abutment: still on the bank)
-        if (swimmer(u)) continue;
+        if (swimmer(u) || agentUnit(u) || amphibiousDozer(u)) continue;
         fx.push_back({FX_RING, u.pos, u.pos, 0, 0.6f, rgb(220, 240, 255), 18.0f});
         destroy(u, true);
     }
@@ -69,7 +69,7 @@ void Sim::updateConcreteDeck(Entity& b, bool open) {
         if (g_map.tiles[k] != T_WATER) continue;
         if (open) g_map.blocked[k] &= (u8)~1; else g_map.blocked[k] |= 1;
     }
-    g_map.regionDirty = true;
+    g_map.touch();   // (also bumps navGen/navStaticGen so ground landmarks and naval labels see the new shore/deck)
 }
 
 void Sim::collapseConcreteBridge(Entity& b) {
@@ -82,7 +82,7 @@ void Sim::collapseConcreteBridge(Entity& b) {
         g_map.cdeck[k] = 0;
         if (g_map.tiles[k] == T_WATER) g_map.blocked[k] |= 1;
     }
-    g_map.regionDirty = true;
+    g_map.touch();
     if (!wasOpen) return;
     const float x0 = b.tx * (float)TILE, y0 = b.ty * (float)TILE, x1 = x0 + b.bt().w * TILE, y1 = y0 + b.bt().h * TILE;
     // whoever stands on the water part of the fallen deck goes into the sea (an infiltrator swims for it, anything else is lost)
@@ -92,7 +92,7 @@ void Sim::collapseConcreteBridge(Entity& b) {
         if (u.pos.x < x0 || u.pos.x >= x1 || u.pos.y < y0 || u.pos.y >= y1) continue;
         int tx = tileOf(u.pos.x), ty = tileOf(u.pos.y);
         if (!inMap(tx, ty) || g_map.tiles[ty * MAP_W + tx] != T_WATER) continue;
-        if (swimmer(u) || agentUnit(u)) continue;   // infiltrators and Agent Q can swim to shore
+        if (swimmer(u) || agentUnit(u) || amphibiousDozer(u)) continue;   // infiltrators, Agent Q and amphibious dozers can swim to shore
         fx.push_back({FX_RING, u.pos, u.pos, 0, 0.6f, rgb(220, 240, 255), 18.0f});
         destroy(u, true);
     }

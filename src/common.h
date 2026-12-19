@@ -22,7 +22,7 @@ static const int TILE = 32;          // pixels per tile
 // island to the north and the south.
 static const int MAP_W = 384;        // tiles
 static const int MAP_H = 384;
-static const int ISLE_W = 240;       // the main island's square, centred in the sea
+static const int ISLE_W = 256;       // the main island's square, centred in the sea
 static const int ISLE_X0 = (MAP_W - ISLE_W) / 2;   // its first tile on both axes
 static const int WORLD_W = MAP_W * TILE;
 static const int WORLD_H = MAP_H * TILE;

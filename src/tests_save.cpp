@@ -34,7 +34,7 @@ bool saveTest(u64 seed) {
     g_game.wallTime = 42.5f;
     u64 rng0 = g_sim.rng.s;
     float time0 = g_sim.time;
-    int tick0 = g_sim.tick;
+    u32 tick0 = g_sim.tick;
     size_t n0 = g_sim.ents.size();
     int owner0 = g_sim.stormOwner;
     int cdeckSum0 = 0; for (int i = 0; i < MAP_W * MAP_H; ++i) cdeckSum0 += g_map.cdeck[i];

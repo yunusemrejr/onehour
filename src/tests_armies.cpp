@@ -11,25 +11,45 @@ static bool oldBrainTest() {
     float mix[UNIT_F]; Brain::unitFeatures(0, 1, 0, mix);
     for (int i = 0; i < 20; ++i) old.learnUnit(U_C_TANK, mix, 2.0f);
     if (!old.save(path.c_str())) return false;
-    std::ifstream in(path);
-    std::vector<std::string> lines; std::string line;
-    while (std::getline(in, line)) lines.push_back(line);
-    in.close();
-    auto marker = std::find(lines.begin(), lines.end(), "unit-evidence");
-    if (marker == lines.end() || U_COUNT <= U_C_HAIMASU) { std::remove(path.c_str()); return false; }
-    size_t m = marker - lines.begin();
-    // Reconstruct the v25 format with the original complete weight and
-    // evidence sections, followed by the doctrine and profile tables.
-    lines.erase(lines.begin() + m + 1 + U_C_HAIMASU, lines.begin() + m + 1 + U_COUNT);
-    lines.erase(lines.begin() + m - (U_COUNT - U_C_HAIMASU), lines.begin() + m);
-    lines[0].replace(lines[0].find("26"), 2, "25");
-    { std::ofstream out(path, std::ios::trunc); for (const auto& s : lines) out << s << '\n'; }
+    auto readLines = [&]() {
+        std::ifstream in(path); std::vector<std::string> v; std::string line;
+        while (std::getline(in, line)) v.push_back(line);
+        return v;
+    };
+    auto writeLines = [&](const std::vector<std::string>& v) {
+        std::ofstream out(path.c_str(), std::ios::trunc); for (const auto& s : v) out << s << '\n';
+    };
+    std::string zeroRow = "0"; for (int k = 0; k < UNIT_F; ++k) zeroRow += " 0";
+    std::vector<std::string> v = readLines();
+    // Reconstruct the v25 layout: it predates the Divers and the removed Haimasu rows, so every
+    // unit row from U_C_DIVER on is absent from both the weight table and the evidence table.
+    if (v.size() < (size_t)(3 + U_COUNT) || v[2 + U_COUNT] != "unit-evidence") { std::remove(path.c_str()); return false; }
+    v.erase(v.begin() + 2 + U_C_DIVER, v.begin() + 2 + U_COUNT);
+    size_t marker = 2 + U_C_DIVER;
+    v.erase(v.begin() + marker + 1 + U_C_DIVER, v.begin() + marker + 1 + U_COUNT);
+    v[0].replace(v[0].find("27"), 2, "25");
+    writeLines(v);
     Brain migrated;
     bool ok = migrated.load(path.c_str()) && migrated.unitSamples[U_C_TANK] == 20 &&
-              migrated.unitSamples[U_C_HAIMASU] == 0 &&
+              migrated.unitSamples[U_C_DIVER] == 0 &&
               std::abs(migrated.unitEff(U_C_TANK, mix) - old.unitEff(U_C_TANK, mix)) < 0.001f;
+    // A v26 file carried two extra Haimasu rows right before the Divers (which it still had);
+    // they are skipped and the Divers land on their current ids.
+    if (!old.save(path.c_str())) { std::remove(path.c_str()); return false; }
+    v = readLines();
+    marker = 2 + U_C_DIVER;
+    v.insert(v.begin() + 2 + U_C_DIVER, { zeroRow, zeroRow });
+    marker = 2 + U_COUNT + 2;
+    std::string evRow = v[marker + 1 + U_C_TANK];
+    v.insert(v.begin() + marker + 1 + U_C_DIVER, { evRow, evRow });
+    v[0].replace(v[0].find("27"), 2, "26");
+    writeLines(v);
+    Brain m26;
+    ok = ok && m26.load(path.c_str()) && m26.unitSamples[U_C_TANK] == 20 &&
+         m26.unitSamples[U_C_DIVER] == 0 &&
+         std::abs(m26.unitEff(U_C_TANK, mix) - old.unitEff(U_C_TANK, mix)) < 0.001f;
     std::remove(path.c_str());
-    if (!ok) fprintf(stderr, "armyislandtest: v25 unit evidence did not migrate\n");
+    if (!ok) fprintf(stderr, "armyislandtest: old unit evidence did not migrate\n");
     return ok;
 }
 
