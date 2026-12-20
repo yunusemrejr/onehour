@@ -31,7 +31,6 @@ bool stormIslandTest(u64 seed) {
     float hp = core->hp;
     g_sim.applyDamagePublic(*core, 100.0f, 0, NOREF);
     if (!check(core->alive && core->hp < hp, "Storm Core is still indestructible")) return false;
-    core->hp = hp;
     if (!check(g_sim.spyMayTake(0, *core) && g_sim.agentMayTake(0, *core), "Storm Core cannot be captured")) return false;
     // A Storm base is now damageable and capturable on its own; production follows the base's owner.
     {
@@ -88,8 +87,25 @@ bool stormIslandTest(u64 seed) {
     for (int i = 0; i < 240 && g_sim.get(target) && g_sim.get(target)->hp == before; ++i) g_sim.step();
     if (!check(!g_sim.get(target) || g_sim.get(target)->hp < before, "hostile sniper did not attack an intruder")) return false;
 
-    // Continuous neutral production over many cycles, including special infantry.
+    // a warhead also bites the Storm Core and a Storm production base (nuclear damage path, not just applyDamagePublic)
     clearStorm(g_sim);
+    {
+        Entity* c = g_sim.get(g_sim.stormCore);
+        Entity* b = g_sim.get(g_sim.stormBases[0]);
+        if (!check(c && b, "Storm structures missing for warhead check")) return false;
+        float chp = c->hp, bhp = b->hp;
+        Sim::Nuke nc; nc.from = c->pos; nc.pos = c->pos; nc.owner = 0; nc.scale = 0.5f;
+        g_sim.nukeBlastPublic(nc);
+        c = g_sim.get(g_sim.stormCore); b = g_sim.get(g_sim.stormBases[0]);
+        if (!check(c && c->alive && c->hp < chp, "a nuclear warhead did no damage to the Storm Core")) return false;
+        Sim::Nuke nb; nb.from = b->pos; nb.pos = b->pos; nb.owner = 0; nb.scale = 0.5f;
+        g_sim.nukeBlastPublic(nb);
+        b = g_sim.get(g_sim.stormBases[0]);
+        if (!check(b && b->alive && b->hp < bhp, "a nuclear warhead did no damage to a Storm production base")) return false;
+        g_sim.fallouts.clear();
+        g_sim.get(g_sim.stormCore)->hp = chp; b->hp = bhp;
+    }
+    // Continuous neutral production over many cycles, including special infantry.
     g_sim.events.clear();
     int spawnedNeutral = 0;
     std::set<int> types;

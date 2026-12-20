@@ -148,7 +148,11 @@ struct Map {
     mutable bool swimDirty = true;        // (built lazily by buildSwimRegions, after the ground regions)
     void buildSwimRegions() const;
     mutable std::vector<u8> moveMask;    // per free tile, bit d: the ground search may step in direction d (Map's DX/DY order; diagonals need both sides open), built with the regions  // per region id: x0, y0, x1, y1 of its tiles (closestInRegion starts at the first ring that can reach it)
+    mutable std::vector<u8> clearance;   // per tile: free 8-neighbours blocked (0-8); used to keep ground routes off walls and corner traps
     mutable bool regionDirty = true;
+    // Navigation diagnostics (reset by the tests; cheap counters in the hot path).
+    mutable u64 pathSearches = 0, pathExpanded = 0, pathWaypoints = 0, pathCostlySteps = 0;
+    void resetPathStats() const { pathSearches = pathExpanded = pathWaypoints = pathCostlySteps = 0; }
     mutable u32 cacheGen = 0;           // generation of closestInRegion's memo (0 after a rebuild: it starts afresh)
     void touch() { regionDirty = true; navGen++; navAllDirty = true; navStaticGen = nextStaticGeneration(); }
     bool sameGround(Vec2 a, Vec2 b) const {   // a ground route can get from a to b (both on free ground of one region)

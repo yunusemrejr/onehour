@@ -328,6 +328,9 @@ bool crowdTest(u64 seed) {
     g_sim.players[0].money=100000;VERIFY11(g_sim.cmdTrain(hq,U_C_DOZER),"cannot queue capacity-boundary production");
     g_sim.get(hq)->queueProgress=1;g_sim.ents.shrink_to_fit();
     g_sim.cmdMove(units[0],g_sim.players[1].basePos,true);g_sim.cmdMove(units[1],g_sim.players[0].basePos,true);
+    std::vector<std::pair<Ref,Vec2>> starts;
+    for(int p=0;p<2;p++) for(auto& r:units[p]) if(auto* e=g_sim.get(r)) starts.push_back({r,e->pos});
+    g_map.resetPathStats();
     auto start=std::chrono::steady_clock::now();
     for(int k=0;k<60*SIM_HZ;k++) {
         g_sim.step();g_sim.events.clear();
@@ -338,5 +341,15 @@ bool crowdTest(u64 seed) {
         }
     }
     double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
-    printf("crowdtest: 2000 starting units, 1200 ticks in %.0f ms (%.3f ms/tick), %zu entity slots; finite state, world/terrain bounds and capacity-boundary production passed\n",ms,ms/1200,g_sim.ents.size());return true;
+    int aliveGround=0,moved=0;
+    for(auto& st:starts) if(auto* e=g_sim.get(st.first)) {
+        if(!e->isUnit()||e->isAir()||e->ut().naval||e->carrier.valid()) continue;
+        aliveGround++; if(dist(e->pos,st.second)>TILE) moved++;
+    }
+    VERIFY11(g_map.pathSearches>0 && g_map.pathExpanded>0,"pathfinding did not run in crowd test");
+    VERIFY11(g_map.pathWaypoints>0,"pathfinding produced no waypoints in crowd test");
+    VERIFY11(moved>0 && aliveGround>0,"no ground unit made progress in crowd test");
+    printf("crowdtest: 2000 starting units, 1200 ticks in %.0f ms (%.3f ms/tick), %zu entity slots; ground moved %d/%d (%.0f%%); paths %llu searches, %.1f nodes/search, %.1f waypoints/search, %llu clearance-weighted steps; finite state, world/terrain bounds and capacity-boundary production passed\n",
+        ms,ms/1200,g_sim.ents.size(),moved,aliveGround,aliveGround?100.0*moved/aliveGround:0.0,
+        (unsigned long long)g_map.pathSearches,g_map.pathExpanded/(double)g_map.pathSearches,g_map.pathWaypoints/(double)g_map.pathSearches,(unsigned long long)g_map.pathCostlySteps);return true;
 }

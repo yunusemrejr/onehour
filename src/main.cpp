@@ -781,6 +781,7 @@ bool bunkerUpdateTest(u64 seed); // tests18.cpp: nuclear-hardened bunkers, 200/5
 bool duelMatrix(u64 seed);       // tests17.cpp: sharp fire against plain fire in mirrored battles
 bool balanceMatrix(u64 seed);    // tests22.cpp: equal-money fights of every combat unit against every other
 bool assaultMatrix(u64 seed);    // tests22.cpp: a budget of each combat unit against one turret
+bool nukeMatrix(u64 seed);       // tests22.cpp: every warhead class: radius, damage, flight, cooldown, interception, cost
 bool navalTrace(u64 seed);       // tests22.cpp: how ship-like two fleets move in a fight
 Vec2 navalBattleScene(std::vector<Ref> side[2]);
 bool microMatrix(u64 seed);
@@ -3343,6 +3344,7 @@ int main(int argc, char** argv) {
         else if (a == "--duelmatrix") { g_map.generate(); return duelMatrix(seed) ? 0 : 1; }
         else if (a == "--balancematrix") { g_map.generate(); return balanceMatrix(seed) ? 0 : 1; }
         else if (a == "--assaultmatrix") { g_map.generate(); return assaultMatrix(seed) ? 0 : 1; }
+        else if (a == "--nukematrix") { g_map.generate(); return nukeMatrix(seed) ? 0 : 1; }
         else if (a == "--navaltrace") { g_map.generate(); return navalTrace(seed) ? 0 : 1; }
         else if (a == "--micromatrix") { g_map.generate(); return microMatrix(seed) ? 0 : 1; }
         else if (a == "--relictest") { g_map.generate(); return relicTest(seed) ? 0 : 1; }

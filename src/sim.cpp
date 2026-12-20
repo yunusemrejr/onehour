@@ -1650,7 +1650,7 @@ void Sim::nukeBlast(const Nuke& n) {
         auto lessen = [&](float dmg, const Entity& t) { return P < 1.0f ? P * std::min(dmg, t.hp) : dmg; };
         if (e->owner >= 0 && !invulnerable(*e) && !(n.source.valid() && refOf(*e) == n.source)) alliedHit[e->owner] = true;
         bool foe = nukeHurts(n, e->owner);   // a human's nuke flattens allies and the human's own army as well
-        if (e->owner < 0 && e->isBuilding() && e->constructed && (relicEnt(*e) || e->bt().role == BR_ISLANDNUKE)) foe = true;   // (nobody's launcher or relic structure: a warhead wears it down too, within its cap)
+        if (e->owner < 0 && e->isBuilding() && e->constructed && (relicEnt(*e) || e->bt().role == BR_ISLANDNUKE || e->bt().role == BR_STORM_CORE || e->bt().role == BR_STORM_BASE)) foe = true;   // (nobody's launcher or relic structure: a warhead wears it down too, within its cap)
         if (e->isAir()) {   // nothing flying survives the fireball and the shock front, whoever owns it: torn apart, it falls out of the sky
             if (n.source.valid() && refOf(*e) == n.source) continue;   // ... except the bomber that dropped the compact bomb: it is already pulling out of its own blast
             fx.push_back({FX_EXPLODE, e->pos, e->pos, 0, 0.9f, rgb(255, 214, 140), 50.0f});

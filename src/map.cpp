@@ -1532,7 +1532,8 @@ bool Map::lineClear(Vec2 a, Vec2 b, PathMode mode) const {
     for (int i = 0; i <= steps; i++) {
         float t = i / (float)steps;
         float x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
-        const int x0 = fl((x - 6.0f) * (1.0f / TILE)), x1 = fl((x + 6.0f) * (1.0f / TILE)), y0 = fl((y - 6.0f) * (1.0f / TILE)), y1 = fl((y + 6.0f) * (1.0f / TILE));
+        const float pad = mode == PM_WALK ? 8.0f : 6.0f;
+        const int x0 = fl((x - pad) * (1.0f / TILE)), x1 = fl((x + pad) * (1.0f / TILE)), y0 = fl((y - pad) * (1.0f / TILE)), y1 = fl((y + pad) * (1.0f / TILE));
         if (x0 == px0 && x1 == px1 && y0 == py0 && y1 == py1) continue;
         px0 = x0; px1 = x1; py0 = y0; py1 = y1;
         if (!passableFor(mode, x0, y0) || !passableFor(mode, x1, y0) || !passableFor(mode, x0, y1) || !passableFor(mode, x1, y1)) return false;
@@ -1590,6 +1591,23 @@ void Map::buildRegions() const {
             moveMask[i] = m;
         }
         (void)DX; (void)DY;
+    }
+    {   // open-neighbour count: ground A* charges a little extra near walls and corners so routes keep clear of traps
+        clearance.assign((size_t)MAP_W * MAP_H, 0);
+        for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) {
+            const int i = y * MAP_W + x;
+            if (blocked[i]) continue;
+            int n = 0;
+            if (x == 0 || blocked[i - 1]) n++;
+            if (x == MAP_W - 1 || blocked[i + 1]) n++;
+            if (y == 0 || blocked[i - MAP_W]) n++;
+            if (y == MAP_H - 1 || blocked[i + MAP_W]) n++;
+            if (x == 0 || y == 0 || blocked[i - MAP_W - 1]) n++;
+            if (x == MAP_W - 1 || y == 0 || blocked[i - MAP_W + 1]) n++;
+            if (x == 0 || y == MAP_H - 1 || blocked[i + MAP_W - 1]) n++;
+            if (x == MAP_W - 1 || y == MAP_H - 1 || blocked[i + MAP_W + 1]) n++;
+            clearance[i] = (u8)n;
+        }
     }
     regionDirty = false;
     cacheGen = 0;   // (closestInRegion's memo is stale now)
@@ -1829,6 +1847,7 @@ bool Map::findPath(Vec2 from, Vec2 to, std::vector<Vec2>& out, int maxNodes, Pat
     open.push({hCache[start], start});
     int best = start; float bestH = hCache[start];
     int expanded = 0;
+    pathSearches++;
     static const int DX[8] = {1, -1, 0, 0, 1, 1, -1, -1};
     static const int DY[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     bool found = false;
@@ -1852,6 +1871,11 @@ bool Map::findPath(Vec2 from, Vec2 to, std::vector<Vec2>& out, int maxNodes, Pat
             int ni = ny * MAP_W + nx;
             if (closedGen[ni] == curGen) continue;
             float step = (d >= 4 ? 1.4142f : 1.0f) * (mode == PM_CLIMB ? climbCost(nx, ny) : (swim && tiles[ni] == T_WATER ? SWIM_COST : moveCost(nx, ny)));
+            if (mode == PM_WALK && clearance.size() == (size_t)MAP_W * MAP_H && clearance[ni]) {
+                const u8 cl = clearance[ni];
+                step *= 1.0f + 0.055f * cl;   // stay off walls, corners and narrow pinch points
+                if (cl >= 3) pathCostlySteps++;
+            }
             float ng = gScore[n.idx] + step;
             if (visitGen[ni] != curGen) {
                 visitGen[ni] = curGen; hCache[ni] = h(ni); gScore[ni] = ng; parentIdx[ni] = n.idx;
@@ -1863,12 +1887,14 @@ bool Map::findPath(Vec2 from, Vec2 to, std::vector<Vec2>& out, int maxNodes, Pat
         }
     }
     // Reconstruct
-    static std::vector<Vec2> rev; rev.clear();
+    std::vector<Vec2> rev; rev.clear();
     for (int i = best; i != -1 && i != start; i = parentIdx[i]) rev.push_back(tileCenter(i % MAP_W, i / MAP_W));
     if (rev.empty()) return false;
     std::reverse(rev.begin(), rev.end());
     if (found) rev.back() = to;
     pullString(from, rev, out, mode);
+    pathExpanded += (u64)expanded;
+    pathWaypoints += (u64)out.size();
     return found;
 }
 
@@ -1959,6 +1985,7 @@ bool Map::findPathToRect(Vec2 from, int rx, int ry, int rw, int rh, std::vector<
     gScore[start] = 0; parentIdx[start] = -1; visitGen[start] = curGen; hCache[start] = h(start);
     open.push({hCache[start], start});
     int best = start; float bestH = hCache[start]; int expanded = 0; bool found = false;
+    pathSearches++;
     static const int DX[8] = {1, -1, 0, 0, 1, 1, -1, -1};
     static const int DY[8] = {0, 0, 1, -1, 1, -1, 1, -1};
     while (!open.empty()) {
@@ -1981,16 +2008,23 @@ bool Map::findPathToRect(Vec2 from, int rx, int ry, int rw, int rh, std::vector<
             }
             int ni = ny * MAP_W + nx;
             if (closedGen[ni] == curGen) continue;
-            float ng = gScore[n.idx] + (d >= 4 ? 1.4142f : 1.0f) * (mode == PM_CLIMB ? climbCost(nx, ny) : (swim && tiles[ni] == T_WATER ? SWIM_COST : moveCost(nx, ny)));
+            float step = (d >= 4 ? 1.4142f : 1.0f) * (mode == PM_CLIMB ? climbCost(nx, ny) : (swim && tiles[ni] == T_WATER ? SWIM_COST : moveCost(nx, ny)));
+            if (mode == PM_WALK && clearance.size() == (size_t)MAP_W * MAP_H && clearance[ni]) {
+                const u8 cl = clearance[ni];
+                step *= 1.0f + 0.055f * cl;
+                if (cl >= 3) pathCostlySteps++;
+            }
+            float ng = gScore[n.idx] + step;
             if (visitGen[ni] != curGen) { visitGen[ni] = curGen; hCache[ni] = h(ni); gScore[ni] = ng; parentIdx[ni] = n.idx; open.push({ng + hCache[ni], ni}); }
             else if (ng < gScore[ni]) { gScore[ni] = ng; parentIdx[ni] = n.idx; open.push({ng + hCache[ni], ni}); }
         }
     }
-    static std::vector<Vec2> rev; rev.clear();
+    std::vector<Vec2> rev; rev.clear();
     for (int i = best; i != -1 && i != start; i = parentIdx[i]) rev.push_back(tileCenter(i % MAP_W, i / MAP_W));
     if (rev.empty()) return false;
     std::reverse(rev.begin(), rev.end());
     pullString(from, rev, out, mode);
+    pathExpanded += (u64)expanded; pathWaypoints += (u64)out.size();
     return found;
 }
 
@@ -2258,7 +2292,7 @@ bool Map::findNavalPath(Vec2 from, Vec2 to, std::vector<Vec2>& out, int maxNodes
     bool found = false, restart = false; int expanded = 0;
     int best = search(found, restart, expanded);
     while (restart) best = search(found, restart, expanded);
-    static std::vector<Vec2> rev; rev.clear();
+    std::vector<Vec2> rev; rev.clear();
     for (int i = best; i != -1 && i != start; i = nNode[i].parent) rev.push_back(tileCenter(i % MAP_W, i / MAP_W));
     if (rev.empty()) {   // (already at the goal: the open water nearest it, which may be where it lies)
         if (!found) return false;
