@@ -1660,8 +1660,10 @@ void Sim::nukeBlast(const Nuke& n) {
             continue;
         }
         Vec2 away = (e->pos - n.pos); float l = away.len(); away = l > 1 ? away * (1.0f / l) : Vec2(1, 0);
-        if (invulnerable(*e)) {   // an island launcher or a Bastion Wall takes no harm and is not knocked offline: the blast only sets it ablaze
-            e->heat = std::max(e->heat, std::min(HEAT_MAX, (0.8f + 0.8f * f) * std::max(P, 0.5f)));
+        if (e->isBuilding() && e->constructed && (e->bt().role == BR_WALL || e->bt().role == BR_FWALL ||
+            e->bt().role == BR_ISLANDNUKE || e->bt().role == BR_STORM_CORE || e->bt().role == BR_STORM_BASE))
+            e->heat = std::max(e->heat, std::min(HEAT_MAX, (0.8f + 0.8f * f) * std::max(P, 0.5f)));   // blast sets the special structure ablaze
+        if (invulnerable(*e)) {   // (no structure is invulnerable now; kept for any future protected role)
             e->lastDamaged = time;
             continue;
         }
@@ -2032,10 +2034,13 @@ static inline float wrapAngle(float a);
 void Sim::moveAlong(Entity& e, float speed) {
     if (!e.isAir() && e.ut().naval) { moveShip(e, speed); return; }
     if (e.pathIdx >= e.path.size()) return;
-    Vec2 wp = e.path[e.pathIdx];
-    Vec2 d = wp - e.pos;
+    Vec2 d = e.path[e.pathIdx] - e.pos;
     float len = d.len();
-    const float stepMax = speed * SIM_DT;
+    for (int skip = 0; len < 0.5f && skip < 4 && e.pathIdx + 1 < e.path.size(); ++skip) {
+        e.pathIdx++;
+        d = e.path[e.pathIdx] - e.pos; len = d.len();
+    }
+    if (len < 0.5f) { if (e.pathIdx < e.path.size()) e.pathIdx++; return; }
     // A vehicle has weight: it builds up speed over about a third of a second, slows for the last stretch of its path and while its hull is still swinging
     // round toward where it is going (the current speed is kept in 'airspeed', which a ground unit has no other use for)
     float v = speed;
@@ -2056,30 +2061,75 @@ void Sim::moveAlong(Entity& e, float speed) {
         if (t == T_WATER) v *= AGENT_SWIM_SPEED; else if (t == T_ROCK || t == T_TREE) v *= AGENT_JUMP_SPEED;
     }
     float step = v * SIM_DT;
-    if (len <= stepMax + 0.5f) {
-        if (!e.isAir() && !walkable(e, tileOf(wp.x), tileOf(wp.y))) { requestPath(e, e.path.back()); return; }
-        e.pos = wp; e.pathIdx++;
+    if (step <= 0.0f) return;
+    auto face = [&](Vec2 dir) {
+        float diff = std::atan2(dir.y, dir.x) - e.angle;
+        while (diff > 3.14159f) diff -= 6.28318f;
+        while (diff < -3.14159f) diff += 6.28318f;
+        float turn = (e.ut().kind == UK_INF ? 20.0f : 7.0f) * SIM_DT;
+        e.angle += clampf(diff, -turn, turn);
+    };
+    // The common case: still short of the next waypoint. Move one step and leave, exactly like the old single-segment path.
+    if (len > step + 0.5f) {
+        Vec2 dir = d * (1.0f / len);
+        Vec2 np = e.pos + dir * step;
+        if (!e.isAir()) {
+            int nx = tileOf(np.x), ny = tileOf(np.y);
+            if (!walkable(e, nx, ny)) {
+                // slide along the free axis if possible; only replan once the timer allows it (avoiding A* every tick in a jam)
+                Vec2 alt1(e.pos.x + dir.x * step, e.pos.y), alt2(e.pos.x, e.pos.y + dir.y * step);
+                if (std::abs(dir.x) > 0.01f && walkable(e, tileOf(alt1.x), tileOf(alt1.y))) { np = alt1; dir = Vec2(dir.x, 0).norm(); }
+                else if (std::abs(dir.y) > 0.01f && walkable(e, tileOf(alt2.x), tileOf(alt2.y))) { np = alt2; dir = Vec2(0, dir.y).norm(); }
+                else {
+                    e.airspeed = 0;
+                    if (e.repathTimer <= 0.0f) requestPath(e, e.path.back());
+                    return;
+                }
+            }
+        }
+        e.pos = np;
+        face(dir);
         return;
     }
-    Vec2 dir = d * (1.0f / len);
-    Vec2 np = e.pos + dir * step;
-    if (!e.isAir()) {
-        int nx = tileOf(np.x), ny = tileOf(np.y);
-        if (!walkable(e, nx, ny)) {
-            // slide along axes if possible
-            Vec2 alt1(e.pos.x + dir.x * step, e.pos.y), alt2(e.pos.x, e.pos.y + dir.y * step);
-            if (std::abs(dir.x) > 0.01f && walkable(e, tileOf(alt1.x), tileOf(alt1.y))) np = alt1;
-            else if (std::abs(dir.y) > 0.01f && walkable(e, tileOf(alt2.x), tileOf(alt2.y))) np = alt2;
-            else { e.airspeed = 0; requestPath(e, e.path.back()); return; }
+    // Reaching (or crossing) the waypoint: spend the rest of the movement budget along the polyline so corners and long straight
+    // runs no longer stutter or lose part of a tick. Blocked tiles still slide or wait for a throttled replan.
+    Vec2 lastDir = d * (1.0f / len);
+    Vec2 wp = e.path[e.pathIdx];
+    Vec2 dd = d;
+    float l = len;
+    for (int guard = 0; guard < 4 && step > 0.001f && e.pathIdx < e.path.size(); ++guard) {
+        if (guard > 0) { wp = e.path[e.pathIdx]; dd = wp - e.pos; l = dd.len(); }
+        if (l <= 0.5f) { e.pathIdx++; continue; }
+        if (l <= step + 0.5f) {
+            if (!e.isAir() && !walkable(e, tileOf(wp.x), tileOf(wp.y))) {
+                e.airspeed = 0;
+                if (e.repathTimer <= 0.0f) requestPath(e, e.path.back());
+                return;
+            }
+            lastDir = dd * (1.0f / l);
+            e.pos = wp; e.pathIdx++;
+            step = std::max(0.0f, step - l);
+            continue;
         }
+        Vec2 dir = dd * (1.0f / l);
+        Vec2 np = e.pos + dir * step;
+        if (!e.isAir()) {
+            int nx = tileOf(np.x), ny = tileOf(np.y);
+            if (!walkable(e, nx, ny)) {
+                Vec2 alt1(e.pos.x + dir.x * step, e.pos.y), alt2(e.pos.x, e.pos.y + dir.y * step);
+                if (std::abs(dir.x) > 0.01f && walkable(e, tileOf(alt1.x), tileOf(alt1.y))) { np = alt1; lastDir = Vec2(dir.x, 0).norm(); }
+                else if (std::abs(dir.y) > 0.01f && walkable(e, tileOf(alt2.x), tileOf(alt2.y))) { np = alt2; lastDir = Vec2(0, dir.y).norm(); }
+                else {
+                    e.airspeed = 0;
+                    if (e.repathTimer <= 0.0f) requestPath(e, e.path.back());
+                    return;
+                }
+            } else lastDir = dir;
+        } else lastDir = dir;
+        e.pos = np;
+        step = 0;
     }
-    e.pos = np;
-    float want = std::atan2(dir.y, dir.x);
-    float diff = want - e.angle;
-    while (diff > 3.14159f) diff -= 6.28318f;
-    while (diff < -3.14159f) diff += 6.28318f;
-    float turn = (e.ut().kind == UK_INF ? 20.0f : 7.0f) * SIM_DT;
-    e.angle += clampf(diff, -turn, turn);
+    face(lastDir);
 }
 
 // ------------------------------------------------------------ combat
@@ -2425,12 +2475,11 @@ void Sim::applyDamage(Entity& tgt, float dmg, int attackerOwner, Ref attacker, c
     float m = w ? w->mult[tgt.armor()] : 1.0f;
     float real = dmg * m;
     if (isConcreteBridge(tgt) && !nuke) real *= CBRIDGE_ARMOR;
-    if (invulnerable(tgt) && tgt.constructed) {   // an island launcher or a Bastion Wall: nothing breaks it, it only burns (and keeps working)
-        heatUp(tgt, std::max(real, dmg) * HEAT_PER_DAMAGE * (nuke ? 3.0f : 1.0f));   // (the firepower that hits it, before any armour: a tank gun sets it burning)
-        tgt.lastDamaged = time;
-        if (attacker.valid()) tgt.attacker = attacker;
-        return;
-    }
+    // Fortified special structures (launchers, walls, Storm Island's core and bases) still visibly catch fire under heavy fire, even
+    // though they are now fully destructible. The heat is cosmetic and cools down on its own.
+    const bool burningRole = tgt.isBuilding() && tgt.constructed && (tgt.bt().role == BR_WALL || tgt.bt().role == BR_FWALL ||
+        tgt.bt().role == BR_ISLANDNUKE || tgt.bt().role == BR_STORM_CORE || tgt.bt().role == BR_STORM_BASE);
+    if (burningRole) heatUp(tgt, std::max(real, dmg) * HEAT_PER_DAMAGE * (nuke ? 3.0f : 1.0f));   // (the firepower that hits it, before any armour: a tank gun sets it burning)
     if (tgt.isBuilding() && !tgt.constructed) real *= 1.5f;
     const bool hardNuke = nuke && tgt.isBuilding() && tgt.constructed && tgt.bt().role == BR_BUNKER;   // a warhead on a nuclear-hardened bunker: bunkerNuked already worked out what it takes
     if (tgt.isBuilding() && hasUpgrade(tgt.owner, UPG_RUGGED) && !noArmyUpgrades(tgt.bt()) && !hardNuke) {   // Rugged: half damage, until so much lands at once that the plating is swamped (the town has none)
@@ -3419,27 +3468,44 @@ int Sim::repairCrew(const Entity& b, const Entity* except) const {
 // group of dozers spreads over the base instead of piling onto one building. Structures under fire right now and radiation are left alone.
 Entity* Sim::repairJob(Entity& dz, float maxDist) {
     Entity* best = nullptr; float bs = 1e18f;
+    auto roleWeight = [](BuildRole r) {
+        switch (r) {
+        case BR_HQ: return 1.80f;
+        case BR_TECH: return 1.55f;
+        case BR_POWER: return 1.50f;
+        case BR_TURRET: case BR_AATURRET: return 1.40f;
+        case BR_BARRACKS: case BR_FACTORY: case BR_AIRFIELD: case BR_SUPPLY: case BR_NAVAL: return 1.25f;
+        case BR_BUNKER: return 1.10f;
+        case BR_CIVIC: return 0.75f;
+        default: return 1.0f;
+        }
+    };
     for (auto& b : ents) {
-        if (!b.alive || !b.isBuilding() || !b.constructed || !dozerMayWork(dz, b) || (b.hp >= b.maxHp * 0.995f && b.hatch >= b.hatchMax) || inFallout(b.pos)) continue;
+        if (!b.alive || !b.isBuilding() || !b.constructed || !dozerMayWork(dz, b) || inFallout(b.pos)) continue;
+        float hurt = clampf(1.0f - b.hp / std::max(1.0f, b.maxHp), 0.0f, 1.0f);
+        float hatchHurt = b.hatchMax > 0 ? clampf(1.0f - b.hatch / std::max(1.0f, b.hatchMax), 0.0f, 1.0f) : 0.0f;
+        float need = std::max(hurt, hatchHurt * 0.85f);
+        if (need <= 0.005f) continue;
         BuildRole r = b.bt().role;
         const bool key = r == BR_TURRET || r == BR_AATURRET || r == BR_HQ || r == BR_POWER || r == BR_TECH;
         const bool underFire = time - b.lastDamaged < 4.0f;
-        // structures under fire are usually left alone (a dozer on an open wall is easy prey), but a key one about to fall is worth
-        // running out to: at under a fifth of its health a turret, HQ, power plant or lab gets mended even while it is being hit
-        const bool emergency = underFire && key && b.hp < b.maxHp * 0.22f;
+        // Structures under fire are usually left alone (a dozer on an open wall is easy prey), but a key one about to fall is worth
+        // running out to: at under a quarter of its health (two fifths for HQ/power/lab) it gets mended even while being hit.
+        const float emergencyAt = (r == BR_HQ || r == BR_POWER || r == BR_TECH) ? 0.40f : 0.25f;
+        const bool emergency = underFire && key && hurt > 1.0f - emergencyAt;
         if (underFire && !emergency) continue;
         float d = dist(b.pos, dz.pos);
-        if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;   // (a town's blocks and a bridge only by a dozer that is close by)
-        if (!canReachSite(dz, b)) continue;   // (an island launcher out in the lake, a structure across a broken bridge: it could only stand on the shore)
-        if (!bridgeEnt(b) && !g_map.sameGround(dz.pos, g_map.nearestFree(b.pos, 6))) continue;
-        float hurt = 1.0f - b.hp / b.maxHp;
+        if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;
         int crew = repairCrew(b, &dz), cap = repairCrewCap(b);
-        if (hurt < 0.5f) cap = std::min(cap, 1 + (hurt > 0.25f ? 1 : 0));   // a scratch needs one dozer
+        if (need < 0.5f) cap = std::min(cap, 1 + (need > 0.25f ? 1 : 0));   // a scratch needs one dozer
         if (crew >= cap) continue;
-        float weight = (r == BR_TURRET || r == BR_AATURRET) ? 1.4f : (r == BR_HQ || r == BR_POWER || r == BR_TECH) ? 1.3f : 1.0f;
-        // urgency grows faster than the damage itself: a structure close to collapse outranks a lightly scratched one at the same range,
-        // and an emergency under fire pays a small detour penalty so a quiet repair in reach is seen to first
-        float score = d / TILE - hurt * 14.0f * weight * (1.0f + hurt) + crew * 10.0f + (underFire ? 3.0f : 0.0f);   // each dozer already there counts as ten tiles further away
+        if (!canReachSite(dz, b)) continue;
+        if (!bridgeEnt(b) && !g_map.sameGround(dz.pos, g_map.nearestFree(b.pos, 6))) continue;
+        float weight = roleWeight(r);
+        // urgency grows faster than the damage itself, key roles and emergencies outrank routine scratches, and a second dozer
+        // pays a real travel cost before joining a job that already has a crew. Help for another army's town costs a small penalty.
+        float score = d / TILE - need * 20.0f * weight * (1.0f + need) + crew * (10.0f + 5.0f * weight)
+                    + (underFire ? (emergency ? -6.0f : 8.0f) : 0.0f) + (b.owner == dz.owner ? 0.0f : 2.0f);
         if (score < bs) { bs = score; best = &b; }
     }
     return best;
@@ -3475,15 +3541,29 @@ bool Sim::canReachSite(const Entity& dz, const Entity& b) const {
 
 Entity* Sim::siteJob(Entity& dz, float maxDist) {
     Entity* best = nullptr; float bs = 1e18f;
+    auto roleWeight = [](BuildRole r) {
+        switch (r) {
+        case BR_HQ: return 1.8f;
+        case BR_POWER: case BR_TECH: return 1.5f;
+        case BR_BARRACKS: case BR_FACTORY: case BR_AIRFIELD: case BR_SUPPLY: case BR_NAVAL: return 1.25f;
+        case BR_TURRET: case BR_AATURRET: return 1.15f;
+        case BR_CIVIC: return 0.8f;
+        default: return 1.0f;
+        }
+    };
     for (auto& b : ents) {
         if (!b.alive || !b.isBuilding() || b.constructed || !dozerMayWork(dz, b) || time - b.lastDamaged < 4.0f || inFallout(b.pos)) continue;
         float d = dist(b.pos, dz.pos);
-        if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;   // (a town's ruins and a broken bridge only by a dozer that is close by)
-        if (!canReachSite(dz, b)) continue;   // (across water from it: it would only stand on the shore)
-        if (!bridgeEnt(b) && !g_map.sameGround(dz.pos, g_map.nearestFree(b.pos, 6))) continue;   // (a dozer on an island does not swim off to help a base on another ground)
+        if (d > maxDist || (b.district >= 0 && d > DISTRICT_HELP_RANGE * TILE) || (bridgeEnt(b) && d > BRIDGE_HELP_RANGE * TILE)) continue;
         int crew = repairCrew(b, &dz);
         if (crew >= DOZER_SITE_CREW) continue;
-        float score = d / TILE + crew * 12.0f - b.progress * 6.0f;   // (a nearly finished one is worth a short detour)
+        if (!canReachSite(dz, b)) continue;
+        if (!bridgeEnt(b) && !g_map.sameGround(dz.pos, g_map.nearestFree(b.pos, 6))) continue;
+        float weight = roleWeight(b.bt().role);
+        // Spread idle dozers: an unstaffed site gets a strong bonus, a nearly finished one a smaller one, and key sites
+        // (HQ, power, production) are worth a detour. A second builder only joins when no unstaffed site needs them more.
+        float score = d / TILE + crew * (11.0f + 4.0f * weight) - b.progress * 8.0f * weight
+                    - (crew == 0 ? 8.0f * weight : 0.0f) + (b.owner == dz.owner ? 0.0f : 3.0f);
         if (score < bs) { bs = score; best = &b; }
     }
     return best;
@@ -3537,7 +3617,7 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
             break;
         }
         if (ut.role == UR_DOZER) {    // bulldozers go back to their sites, then help build and mend on their own when they have nothing to do
-            if ((tick + e.gen) % 20 == 0) dozerFindWork(e);
+            if ((tick + e.gen) % 8 == 0) dozerFindWork(e);
             break;
         }
         if (ut.role == UR_SCOUT && !ghost2Type(e.type)) {    // ghost/recon drones wait briefly when spawned or called, then autonomously hunt hidden enemies as a coordinated swarm
@@ -3896,19 +3976,19 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
         }
         Entity* b = get(e.targetEnt);
         if (!b || !b->isBuilding() || !dozerMayWork(e, *b) || (b->constructed && b->hp >= b->maxHp && b->hatch >= b->hatchMax)) {
+            const bool autoJob = e.autoTask;
             e.order = O_IDLE; e.targetEnt = NOREF; e.guardPos = e.pos; e.autoTask = false;
-            if (b && b->constructed && dozerMayWork(e, *b)) {   // a repair is done: move straight on to the next job (a site first, then mending close by)
-                if (!e.siteQueue.empty() || time < e.autoHoldUntil) { dozerFindWork(e); break; }
-                Entity* next = siteJob(e);
-                if (!next) next = repairJob(e, 18.0f * TILE);
-                if (next) { e.order = O_BUILD; e.targetEnt = refOf(*next); e.autoTask = true; e.repathTimer = 0; e.actionTimer = 0; e.path.clear(); }
-            }
+            // Move straight on to the highest-priority job (queued sites first, then unstaffed/valuable sites, then repairs).
+            if (autoJob || !e.siteQueue.empty() || time >= e.autoHoldUntil) dozerFindWork(e);
             break;
         }
-        // construction comes before mending: a dozer that went mending on its own drops it for a site nobody is building
-        if (b->constructed && e.autoTask && (tick + e.gen) % 30 == 0) {
+        // construction comes before mending: a dozer that went mending on its own drops it for an understaffed site,
+        // unless it is currently saving a structure that is under fire.
+        if (b->constructed && e.autoTask && (tick + e.gen) % 10 == 0 && time - b->lastDamaged >= 4.0f) {
             Entity* site = siteJob(e);
-            if (site && repairCrew(*site, &e) == 0) { e.targetEnt = refOf(*site); e.repathTimer = 0; e.actionTimer = 0; e.path.clear(); break; }
+            if (site && repairCrew(*site, &e) < DOZER_SITE_CREW) {
+                e.targetEnt = refOf(*site); e.repathTimer = 0; e.actionTimer = 0; e.stuckTimer = 0; e.path.clear(); break;
+            }
         }
         if (!dozerMayWork(e, *b)) { e.order = O_IDLE; e.targetEnt = NOREF; e.guardPos = e.pos; e.autoTask = false; break; }   // the wrong kind of dozer for this job
         float d = distToEntity(e.pos, *b);
@@ -3922,7 +4002,11 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
                 b->progress += SIM_DT * players[e.owner].buildMul() / bt.buildTime;
                 b->hp = std::max(b->hp, b->maxHp * (0.1f + 0.9f * clampf(b->progress, 0, 1)));
                 if (tick % 6 == 0) fx.push_back({FX_SPARK, b->pos + Vec2(rng.f(-bt.w * 14.0f, bt.w * 14.0f), rng.f(-bt.h * 14.0f, bt.h * 14.0f)), Vec2(), 0, 0.2f, rgb(255, 230, 150), 3});
-                if (b->progress >= 1.0f) { finishBuilding(*b); e.order = O_IDLE; e.guardPos = e.pos; }
+                if (b->progress >= 1.0f) {
+                    finishBuilding(*b);
+                    e.order = O_IDLE; e.guardPos = e.pos; e.targetEnt = NOREF; e.autoTask = false; e.path.clear(); e.actionTimer = 0; e.stuckTimer = 0;
+                    dozerFindWork(e);   // immediately pick the next site or repair instead of idling for a think tick
+                }
             } else {
                 b->hp = std::min(b->maxHp, b->hp + b->maxHp * SIM_DT / (bt.buildTime * 1.5f));
                 if (b->hatch < b->hatchMax) b->hatch = std::min(b->hatchMax, b->hatch + b->hatchMax * SIM_DT / (bt.buildTime * 0.6f));   // a dozer patches the surface hatch too
@@ -3946,7 +4030,10 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
             if (dist(e.pos, before) < 0.05f) e.actionTimer += SIM_DT; else e.actionTimer = 0;   // time spent unable to advance
             if (e.actionTimer > 14.0f) { e.order = O_IDLE; e.targetEnt = NOREF; e.guardPos = e.pos; e.path.clear(); e.actionTimer = 0; e.autoTask = false; break; }   // the structure cannot be reached: give up
             e.stuckTimer += SIM_DT;
-            if (e.stuckTimer > 2.0f) { if (dist(e.pos, e.lastPos) < 8) requestPath(e, g_map.nearestFree(b->pos + Vec2(rng.f(-1, 1) * b->bt().w * TILE * 0.8f, rng.f(-1, 1) * b->bt().h * TILE * 0.8f), 6)); e.stuckTimer = 0; e.lastPos = e.pos; }
+            if (e.stuckTimer > 2.0f) {
+                if (dist(e.pos, e.lastPos) < 8) requestSidePath(e, *b);   // re-plan to the nearest reachable face, not a random point inside the footprint
+                e.stuckTimer = 0; e.lastPos = e.pos;
+            }
         }
         break;
     }
@@ -4136,10 +4223,9 @@ void Sim::updateBuilding(Entity& b) {
     if (b.cooldown > 0) b.cooldown -= SIM_DT;
     if (b.cooldown2 > 0) b.cooldown2 -= SIM_DT;
     if (b.dmgLoad > 0) b.dmgLoad *= 0.975f;   // (a time constant of two seconds)
-    if (b.heat > 0) b.heat = std::max(0.0f, b.heat - HEAT_COOL * SIM_DT);   // an indestructible structure's fire dies down
+    if (b.heat > 0) b.heat = std::max(0.0f, b.heat - HEAT_COOL * SIM_DT);   // a burning structure's fire dies down
     if (b.bt().role == BR_WAYMAKER) { updateWaymaker(b); return; }
     if (b.bt().role == BR_BRIDGE) return;   // (a bridge just stands, or lies in the water waiting for a dozer)
-    if (b.bt().role == BR_STORM_BASE) { b.disabledUntil = -1; return; }   // Storm Island production base: static, indestructible, driven by updateStormIsland
     if (b.district >= 0) { updateDistrictBlock(b); return; }   // a block of a town round the lake: it mends and rebuilds itself, the town pays (see updateDistricts)
     if (!b.constructed) return;
     if (b.bt().role == BR_ISLANDNUKE) { b.disabledUntil = -1; updateIslandNuke(b); return; }   // (an island launcher keeps its clock and is never switched off; no upgrades, no guns)
@@ -4958,6 +5044,8 @@ int Sim::civicPeople(const Entity& b) const {
 float Sim::captureTime(const Entity& b) const {
     if (b.district >= 0) return DISTRICT_CAPTURE;   // a town is taken as a whole, through any of its blocks
     if (isHq(b)) return HQ_CAPTURE_TIME;
+    // a 1x1 wall segment is quick to slip through: an infiltrator can take it before its own sentry gun brings him down
+    if (b.bt().role == BR_WALL || b.bt().role == BR_FWALL) return 0.9f;
     return SPY_CAPTURE_BASE + SPY_CAPTURE_PER_TILE * (b.bt().w * b.bt().h);
 }
 
@@ -4985,7 +5073,6 @@ void Sim::cmdCapture(const std::vector<Ref>& sel, Ref building) {
 // A spy finishes the job: the structure changes hands, with what it holds. Its production queue is refunded to the old owner, a bunker's
 // garrison is turned out onto the ground, and the health is carried over in proportion.
 void Sim::captureBuilding(Entity& b, Entity& spy) {
-    if (b.isBuilding() && (b.bt().role == BR_WALL || b.bt().role == BR_BUNKER)) return;
     int from = b.owner, to = spy.owner;
     if (to < 0 || from == to) return;
     if (b.district >= 0) { captureDistrict(b.district, to); return; }   // the whole town changes hands

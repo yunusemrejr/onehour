@@ -477,7 +477,7 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
     int cx = tileOf(base.x) - b.w / 2, cy = tileOf(base.y) - b.h / 2;
     float bestScore = 1e18f; int bx = -1, by = -1;
     // (the bunkers and turrets are gathered once: going over every entity for every candidate spot was much of a crowded base's search)
-    std::vector<std::pair<Vec2, bool>> bunkersAt; std::vector<Vec2> gunsAt;
+    std::vector<std::pair<Vec2, bool>> bunkersAt; std::vector<Vec2> gunsAt, ownStructs, navalExits;
     // the aprons in front of our production structures (two rows under them, a tile wider each side): their units come out there, so nothing is
     // built on one - a wall or a factory in that gap sealed a War Factory's output in for the rest of a match
     struct Apron { int x0, y0, x1, y1; };
@@ -487,7 +487,11 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
         if (!o.alive || !o.isBuilding()) continue;
         if (o.bt().role == BR_BUNKER) bunkersAt.push_back({o.pos, o.owner == player});
         else if (o.bt().role == BR_TURRET || o.bt().role == BR_AATURRET) gunsAt.push_back(o.pos);
-        if (o.owner == player && producer(o.bt().role)) aprons.push_back({o.tx - 1, o.ty + o.bt().h, o.tx + o.bt().w, o.ty + o.bt().h + 1});
+        if (o.owner == player) {
+            if (o.bt().role != BR_WALL && o.bt().role != BR_FWALL) ownStructs.push_back(o.pos);
+            if (o.bt().role == BR_NAVAL) navalExits.push_back(g_sim.navalExit(o));
+            if (producer(o.bt().role)) aprons.push_back({o.tx - 1, o.ty + o.bt().h, o.tx + o.bt().w, o.ty + o.bt().h + 1});
+        }
     }
     const bool iProduce = producer(b.role);
     for (int ring = b.role == BR_HQ ? 0 : 3; ring <= maxRing; ring++) {
@@ -524,20 +528,20 @@ bool AiPlayer::findSpot(int buildType, Vec2 preferNear, int maxRing, int& tx, in
             // preserve an exit for its builders, haulers and reinforcement waves.
             if (b.role == BR_WALL) {
                 bool nearExit = false;
-                g_sim.forEachNear(c, 8.0f * TILE, [&](Entity& e) {
-                    if (e.isBuilding() && e.owner == player && e.bt().role == BR_NAVAL && dist(c, g_sim.navalExit(e)) < 4.0f * TILE) nearExit = true;
-                });
+                for (const Vec2& ex : navalExits) if (dist(c, ex) < 4.0f * TILE) { nearExit = true; break; }
                 if (nearExit) continue;
             }
             if (b.role == BR_WALL && g_map.wouldPlug(x, y, b.w, b.h, true)) continue;   // (strict: a wall closing a one-tile gap between two structures sealed a jeep in for good)
             if (b.role == BR_TURRET || b.role == BR_AATURRET) {
                 for (Vec2 g : gunsAt) if (dist(c, g) < 5.5f * TILE) score += 140.0f;
             }
-            if (b.role != BR_WALL && b.role != BR_FWALL) g_sim.forEachNear(c, 7.0f * TILE, [&](Entity& e) {
-                if (!e.isBuilding() || e.owner != player || e.bt().role == BR_WALL || e.bt().role == BR_FWALL) return;
-                const float d = dist(c, e.pos) / TILE;
-                if (d < 7.0f) score += (7.0f - d) * 14.0f;
-            });
+            if (b.role != BR_WALL && b.role != BR_FWALL) {
+                // (own structures were collected once above; scanning the spatial grid for every candidate included every nearby unit)
+                for (const Vec2& op : ownStructs) {
+                    const float d = dist(c, op) / TILE;
+                    if (d < 7.0f) score += (7.0f - d) * 14.0f;
+                }
+            }
             if (score < bestScore) { bestScore = score; bx = x; by = y; }
         }
         if (bx >= 0 && ring >= 6 && bestScore < ring * TILE) break;  // good enough, stop expanding
@@ -566,6 +570,9 @@ bool AiPlayer::findBunkerSpot(int buildType, int& tx, int& ty) {
         if (e.alive && e.kind == EK_RESOURCE && dist(e.pos, base) > 12.0f * TILE && dist(e.pos, base) < 42.0f * TILE)
             anchors.push_back(e.pos + side * ((rng.range(0, 1) ? 1.0f : -1.0f) * 6.0f * TILE));
     }
+    struct Occ { Vec2 p; int owner; bool bunker; };
+    std::vector<Occ> occ;
+    for (auto& o : g_sim.ents) if (o.alive && o.isBuilding()) occ.push_back({o.pos, o.owner, o.bt().role == BR_BUNKER});
     float bestScore = -1e18f; int bx = -1, by = -1;
     // F2_FORTIFY: on the heaviest lane's flanks first (off its axis, so the bunker never stands in the lane); the old anchors only when none of those fits
     std::vector<Vec2> flank;
@@ -575,7 +582,6 @@ bool AiPlayer::findBunkerSpot(int buildType, int& tx, int& ty) {
             int ax = clampi(tileOf(from[ai].x), 4, MAP_W - 6), ay = clampi(tileOf(from[ai].y), 4, MAP_H - 6);
             for (int dy = -7; dy <= 7; dy += 2) for (int dx = -7; dx <= 7; dx += 2) {
                 int x = ax + dx, y = ay + dy;
-                if (!g_sim.canPlace(player, buildType, x, y)) continue;
                 bool gapOk = true;
                 for (int j = y - 1; j <= y + b.h && gapOk; j++) for (int i = x - 1; i <= x + b.w; i++)
                     if (!inMap(i, j) || (g_map.blocked[j * MAP_W + i] & 2)) gapOk = false;
@@ -583,19 +589,19 @@ bool AiPlayer::findBunkerSpot(int buildType, int& tx, int& ty) {
                 Vec2 c = g_sim.buildingCenter(buildType, x, y);
                 if (offAxis) { const Lane& L = lanes[0]; if (std::fabs((c.x - L.gate.x) * L.perp.x + (c.y - L.gate.y) * L.perp.y) < 5.0f * TILE) continue; }
                 bool clash = false;
-                for (auto& o : g_sim.ents) {
-                    if (!o.alive || !o.isBuilding()) continue;
+                for (const Occ& o : occ) {
                     // Strictly keep far away from any player's or bot's bunkers (22 tiles from other players' bunkers, 15 tiles from own)
-                    if (o.bt().role == BR_BUNKER && dist(c, o.pos) < (o.owner == player ? 15.0f : 22.0f) * TILE) { clash = true; break; }
-                    if (o.owner != player && dist(c, o.pos) < 14.0f * TILE) { clash = true; break; }
+                    if (o.bunker && dist(c, o.p) < (o.owner == player ? 15.0f : 22.0f) * TILE) { clash = true; break; }
+                    if (o.owner != player && dist(c, o.p) < 14.0f * TILE) { clash = true; break; }
                 }
                 if (clash) continue;
+                if (groundCheck && !g_map.sameGround(groundFrom, c)) continue;
                 // Reward natural cover (trees/rocks/ridges nearby), flanking angle diversity, and distance from other bunkers
                 int cover = 0;
                 for (int j = y - 3; j <= y + b.h + 2; j++) for (int i = x - 3; i <= x + b.w + 2; i++)
                     if (inMap(i, j) && (g_map.tile(i, j) == T_TREE || g_map.tile(i, j) == T_ROCK)) cover++;
                 float sc = cover * 18.0f - dist(c, from[ai]) / TILE * 4.0f + rng.f(-25.0f, 25.0f);
-                if (sc > bestScore) { bestScore = sc; bx = x; by = y; }
+                if (sc > bestScore && g_sim.canPlace(player, buildType, x, y)) { bestScore = sc; bx = x; by = y; }
             }
         }
     };

@@ -27,17 +27,45 @@ bool stormIslandTest(u64 seed) {
     if (!check(open > 1000 && green == 0, "the basalt interior is green or lacks building space")) return false;
     Entity* core = g_sim.get(g_sim.stormCore);
     if (!check(core && Sim::isStormCore(*core) && core->owner == -1, "capture point missing")) return false;
+    if (!check(!Sim::invulnerable(*core), "Storm Core is still flagged invulnerable")) return false;
     float hp = core->hp;
-    g_sim.applyDamagePublic(*core, 1000000000.0f, 0, NOREF);
-    if (!check(core->alive && core->hp == hp && Sim::invulnerable(*core), "Storm Core took damage")) return false;
+    g_sim.applyDamagePublic(*core, 100.0f, 0, NOREF);
+    if (!check(core->alive && core->hp < hp, "Storm Core is still indestructible")) return false;
+    core->hp = hp;
     if (!check(g_sim.spyMayTake(0, *core) && g_sim.agentMayTake(0, *core), "Storm Core cannot be captured")) return false;
-    for (int i = 0; i < Sim::STORM_BASE_SLOTS; ++i) {
+    // A Storm base is now damageable and capturable on its own; production follows the base's owner.
+    {
+        Entity* b = g_sim.get(g_sim.stormBases[0]);
+        if (!check(b && Sim::isStormBase(*b) && b->owner == -1, "production base missing")) return false;
+        float bhp = b->hp;
+        g_sim.applyDamagePublic(*b, 100.0f, 0, NOREF);
+        if (!check(b->alive && b->hp < bhp && !Sim::invulnerable(*b), "Storm production base is still indestructible")) return false;
+        if (!check(g_sim.spyMayTake(0, *b) && g_sim.spyMayTake(1, *b), "Storm production base cannot be captured on its own")) return false;
+        if (!check(!g_sim.agentMayTake(0, *b), "Agent Q's documented Storm base exclusion changed")) return false;
+        b->hp = bhp;
+        Ref spy = g_sim.spawnUnit(U_C_SPY, 0, b->pos + Vec2(2 * TILE, 0));
+        Entity* sp = g_sim.get(spy);
+        if (!check(sp != nullptr, "could not spawn a spy for the individual base capture check")) return false;
+        g_sim.captureBuildingPublic(*b, *sp);
+        if (!check(b->owner == 0 && core->owner == -1, "capturing one Storm base should not capture the Core or reset other ownership")) return false;
+        float keepAt = g_sim.stormProduceAt[0];
+        g_sim.stormProduceAt[0] = g_sim.time - 1.0f;
+        g_sim.updateStormIsland();
+        if (!check(g_sim.get(g_sim.stormBases[0]) && g_sim.get(g_sim.stormBases[0])->owner == 0, "updateStormIsland reset an independently captured base")) return false;
+        g_sim.stormProduceAt[0] = keepAt;
+        b->owner = -1; b->hp = bhp;
+        g_sim.destroy(*sp, false);
+        // clear any unit the independent production spawned so later roster checks stay neutral-only
+        for (Entity& e : g_sim.ents) if (e.alive && e.isUnit() && e.stormUnit && e.owner == 0) g_sim.destroy(e, false);
+    }
+    for (int i = 1; i < Sim::STORM_BASE_SLOTS; ++i) {
         Entity* b = g_sim.get(g_sim.stormBases[i]);
         if (!check(b && Sim::isStormBase(*b) && b->owner == -1, "production base missing")) return false;
         float bhp = b->hp;
-        g_sim.applyDamagePublic(*b, 1000000000.0f, 0, NOREF);
-        if (!check(b->alive && b->hp == bhp && Sim::invulnerable(*b), "production base took damage")) return false;
-        if (!check(!g_sim.spyMayTake(0, *b) && !g_sim.agentMayTake(0, *b), "production base is capturable separately")) return false;
+        g_sim.applyDamagePublic(*b, 100.0f, 0, NOREF);
+        if (!check(b->alive && b->hp < bhp && !Sim::invulnerable(*b), "Storm production base took no damage")) return false;
+        if (!check(g_sim.spyMayTake(0, *b), "Storm production base cannot be captured on its own")) return false;
+        b->hp = bhp;
     }
     if (!check(g_map.tile(STORM_BARRACKS_TX + 1, STORM_BARRACKS_TY + 1) != T_WATER && g_map.buildable(STORM_BARRACKS_TX + 1, STORM_BARRACKS_TY + 1) == false, "base pad was not built on")) {}
     int guards = 0;
@@ -84,6 +112,35 @@ bool stormIslandTest(u64 seed) {
     // Capture through the real spy order
     clearStorm(g_sim);
     for (int i = 0; i < Sim::STORM_BASE_SLOTS; ++i) g_sim.stormProduceAt[i] = g_sim.time + 600.0f;
+    for (int q = 0; q < 2; q++) std::fill(g_sim.players[q].explored.begin(), g_sim.players[q].explored.end(), 1);
+    {
+        Entity* sb = g_sim.get(g_sim.stormBases[0]);
+        if (!check(sb && sb->owner == -1, "Storm production base missing before real capture check")) return false;
+        Ref spy0 = g_sim.spawnUnit(U_C_SPY, 0, g_map.nearestFree(sb->pos + Vec2(2 * TILE, 0), 6));
+        g_sim.cmdCapture({spy0}, g_sim.refOf(*sb));
+        if (!check(g_sim.get(spy0) && g_sim.get(spy0)->order == O_CAPTURE, "capture order on a single Storm base rejected")) return false;
+        for (int t = 0; t < 1200 && sb->owner != 0; t++) { g_sim.step(); g_sim.events.clear(); }
+        if (!check(sb->owner == 0 && g_sim.get(g_sim.stormCore)->owner == -1, "a real spy order did not capture one Storm base without taking the Core")) {
+            Entity* sp = g_sim.get(spy0);
+            fprintf(stderr, "  base-spy exists=%d alive=%d order=%d pos=(%.0f,%.0f) base=(%.0f,%.0f) owner=%d coreOwner=%d time=%.1f\n",
+                sp != nullptr, sp && sp->alive, sp ? (int)sp->order : -1, sp ? sp->pos.x : -1, sp ? sp->pos.y : -1,
+                sb->pos.x, sb->pos.y, sb->owner, g_sim.get(g_sim.stormCore)->owner, g_sim.time);
+            return false;
+        }
+        // independent production follows the captured base's owner, even while the Core is neutral
+        g_sim.time += 5.0f;   // a freshly captured base starts producing again once its capture disruption ends
+        int p0Before = 0;
+        for (Entity& e : g_sim.ents) if (e.alive && e.isUnit() && e.stormUnit && e.owner == 0) ++p0Before;
+        g_sim.stormProduceAt[0] = g_sim.time - 1.0f;
+        g_sim.updateStormIsland();
+        int p0After = 0;
+        for (Entity& e : g_sim.ents) if (e.alive && e.isUnit() && e.stormUnit && e.owner == 0) ++p0After;
+        if (!check(p0After > p0Before, "an independently captured Storm base did not produce for its owner")) return false;
+        // restore the base to neutral for the core capture checks below
+        sb->owner = -1; sb->hp = sb->maxHp;
+        if (Entity* sp = g_sim.get(spy0)) g_sim.destroy(*sp, false);
+        clearStorm(g_sim);
+    }
     int survivorIdx = -1;
     for (int i = 0; i < Sim::STORM_BASE_SLOTS; ++i) if (g_sim.get(g_sim.stormBases[i])) {}
     Ref survivor = g_sim.spawnUnit(U_K_DIVER, RIOT_PLAYER, g_sim.get(g_sim.stormCore)->pos + Vec2(22 * TILE, 0));
@@ -167,7 +224,20 @@ bool stormIslandTest(u64 seed) {
     for (Entity& e : g_sim.ents) if (e.alive && e.isUnit() && e.stormUnit && e.owner == RIOT_PLAYER) anyHostile = true;
     if (!check(anyHostile, "defeat did not return island units to neutral")) return false;
     g_sim.players[1].alive = true;
+    // Losing the Core no longer freezes or revives the island: a destroyed Core and base stay gone while the others produce.
+    if (Entity* c = g_sim.get(g_sim.stormCore)) { g_sim.applyDamagePublic(*c, 1e9f, 0, NOREF); check(!c->alive, "Storm Core survived lethal damage"); }
+    if (Entity* b = g_sim.get(g_sim.stormBases[0])) { g_sim.applyDamagePublic(*b, 1e9f, 0, NOREF); check(!b->alive, "Storm base survived lethal damage"); }
+    int aliveBases = 0; for (int i = 0; i < Sim::STORM_BASE_SLOTS; ++i) { Entity* b = g_sim.get(g_sim.stormBases[i]); if (b && b->alive) ++aliveBases; }
+    check(aliveBases == Sim::STORM_BASE_SLOTS - 1, "destroying one Storm base did not leave the other three standing");
+    // A destroyed base never produces, a knocked-out base pauses, and the surviving bases keep producing while the Core is gone.
+    for (int i = 0; i < Sim::STORM_BASE_SLOTS; ++i) g_sim.stormProduceAt[i] = g_sim.time - 1.0f;
+    if (Entity* b2 = g_sim.get(g_sim.stormBases[2])) b2->disabledUntil = g_sim.time + 100.0f;
+    int idx0 = g_sim.stormProduceIndex[0], idx1 = g_sim.stormProduceIndex[1], idx2 = g_sim.stormProduceIndex[2];
+    g_sim.updateStormIsland();
+    if (!check(g_sim.stormProduceIndex[0] == idx0, "a destroyed Storm base still produced")) return false;
+    if (!check(g_sim.stormProduceIndex[1] == idx1 + 1, "a surviving Storm base stopped producing after its Core was destroyed")) return false;
+    if (!check(g_sim.stormProduceIndex[2] == idx2, "a knocked-out Storm base produced while disabled")) return false;
     (void)survivorIdx;
-    std::puts("storm island: structured bases, indestructible core/bases, continuous full-roster production, capture transfer and defeat reversion pass");
+    std::puts("storm island: destructible/capturable core and bases, independent production, capture transfer and defeat reversion pass");
     return true;
 }

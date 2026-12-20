@@ -1863,7 +1863,7 @@ bool Map::findPath(Vec2 from, Vec2 to, std::vector<Vec2>& out, int maxNodes, Pat
         }
     }
     // Reconstruct
-    std::vector<Vec2> rev;
+    static std::vector<Vec2> rev; rev.clear();
     for (int i = best; i != -1 && i != start; i = parentIdx[i]) rev.push_back(tileCenter(i % MAP_W, i / MAP_W));
     if (rev.empty()) return false;
     std::reverse(rev.begin(), rev.end());
@@ -1986,7 +1986,7 @@ bool Map::findPathToRect(Vec2 from, int rx, int ry, int rw, int rh, std::vector<
             else if (ng < gScore[ni]) { gScore[ni] = ng; parentIdx[ni] = n.idx; open.push({ng + hCache[ni], ni}); }
         }
     }
-    std::vector<Vec2> rev;
+    static std::vector<Vec2> rev; rev.clear();
     for (int i = best; i != -1 && i != start; i = parentIdx[i]) rev.push_back(tileCenter(i % MAP_W, i / MAP_W));
     if (rev.empty()) return false;
     std::reverse(rev.begin(), rev.end());
@@ -2258,7 +2258,7 @@ bool Map::findNavalPath(Vec2 from, Vec2 to, std::vector<Vec2>& out, int maxNodes
     bool found = false, restart = false; int expanded = 0;
     int best = search(found, restart, expanded);
     while (restart) best = search(found, restart, expanded);
-    std::vector<Vec2> rev;
+    static std::vector<Vec2> rev; rev.clear();
     for (int i = best; i != -1 && i != start; i = nNode[i].parent) rev.push_back(tileCenter(i % MAP_W, i / MAP_W));
     if (rev.empty()) {   // (already at the goal: the open water nearest it, which may be where it lies)
         if (!found) return false;

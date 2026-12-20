@@ -1851,8 +1851,8 @@ void Game::drawBuildingDamage(const Entity& e, Vec2 p) {
     }
 }
 
-// An indestructible structure does not crumble: it burns. Flames and a smoke column grow with its heat and die down as it cools; the island
-// launcher's laser chamber hums with live beams between its six emitters and flares white-hot when something hits it.
+// Burning and special structures: flames and a smoke column grow with the heat built up under fire and die down as it cools; the
+// island launcher's laser chamber hums with live beams between its six emitters and flares white-hot when something hits it.
 void Game::drawIndestructible(const Entity& e, Vec2 p) {
     Gfx& g = g_gfx;
     const BuildType& bt = e.bt();
@@ -2122,7 +2122,7 @@ void Game::drawEntity(Entity& e) {
         // damage: soot, then flames and smoke columns once the structure is badly hurt (drawn live, cheap)
         if (e.constructed && e.hp < e.maxHp * 0.66f && !disabled) drawBuildingDamage(e, p);
         if (e.district >= 0) drawRebuildCrew(e, p);   // a town block's people raising it again / patching it
-        if (e.constructed && Sim::invulnerable(e)) drawIndestructible(e, p);
+        if (e.constructed && (Sim::invulnerable(e) || e.bt().role == BR_ISLANDNUKE || e.heat > 0.02f)) drawIndestructible(e, p);
         if (selected) {
             Color sc = rgb(255, 255, 255, 230); float L = 9;
             for (int cx = 0; cx < 2; cx++) for (int cy = 0; cy < 2; cy++) {   // corner brackets

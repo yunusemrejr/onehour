@@ -88,9 +88,9 @@ bool Sim::cmdGhostStrike(int player, Vec2 at) {
     const Entity* jet = get(g.jet);
     if (!sub || !jet || time < g.strikeReadyAt || sub->disabledUntil > time || jet->disabledUntil > time) return false;
     Nuke n; n.pos = at; n.owner = player; n.t = 0;
-    n.from = sub->pos; n.scale = SUB_NUKE_SCALE * 4; n.dmgMul = 2; n.sub = n.deep = true;
+    n.from = sub->pos; n.scale = SUB_NUKE_SCALE * 2.5f; n.dmgMul = 1.5f; n.sub = n.deep = true;
     nukes.push_back(n);
-    n.from = jet->pos; n.scale = NUKEBOMBER_SCALE * 9; n.dmgMul = 5; n.sub = n.deep = false;
+    n.from = jet->pos; n.scale = NUKEBOMBER_SCALE * 6.0f; n.dmgMul = 3.0f; n.sub = n.deep = false;
     nukes.push_back(n);
     g.strikeReadyAt = time + GHOST_STRIKE_COOLDOWN;
     return true;

@@ -1,8 +1,8 @@
 // One Hour - headless tests for the October update (--updatetest)
 //  * the bigger map: a bigger lake, two islands (one in the middle, one off the east shore) with trees and an Island Nuke Launcher each, and a
 //    Mountain Fortress set into every ridge that both neighbouring armies can walk up to
-//  * Bastion Walls are indestructible: hits, even warheads, only make them burn; the launchers are heavily armoured (since the Relic update they can
-//    be destroyed); only an infiltrator takes either
+//  * Bastion Walls and island launchers are destructible and capturable; launchers are heavily armoured, Bastion Walls mount sentry lasers but no guns
+//    or point defence, and an infiltrator takes either
 //  * the fortress holds 100 infantry, needs several warheads, and snipers in it find infiltrators
 //  * infiltrators are stealthy: only snipers, drones, aircraft (not heavy bombers), jeeps, infiltrators and light turrets see them
 //  * trees and small rocks never block a site: they are cleared under it; the ridges still do
@@ -94,7 +94,7 @@ static bool mapTest() {
     return true;
 }
 
-// ---- indestructible structures, capture, and the island launcher's missile
+// ---- destructible structures, capture, and the island launcher's missile
 static bool launcherTest() {
     auto launchers = ofRole(BR_ISLANDNUKE);
     Ref L = g_sim.refOf(*launchers[0]);
@@ -146,17 +146,15 @@ static bool launcherTest() {
     g_sim.players[0].upg[UPG_GUNS] = true; g_sim.players[0].upg[UPG_ANTIROCKET] = true;
     CHECK12(g_sim.roofGun(*we) < 0 && !g_sim.isAntiRocketWall(*we), "a Bastion Wall mounts a gun or a point-defence laser");
     float whp = we->hp;
-    g_sim.applyDamagePublic(*we, 1e6f, 1, NOREF);
-    Sim::Nuke n2; n2.from = we->pos; n2.pos = we->pos; n2.owner = 1; n2.scale = 1.0f;
-    g_sim.nukeBlastPublic(n2);
-    g_sim.fallouts.clear();
+    g_sim.applyDamagePublic(*we, 500.0f, 1, NOREF);
     we = g_sim.get(w);
-    CHECK12(we && we->hp == whp && we->heat > 0.5f, "a Bastion Wall was damaged instead of burning");
+    CHECK12(we && we->hp < whp && we->hp > 0, "a Bastion Wall could not be damaged by conventional fire");
     Ref spy3 = g_sim.spawnUnit(U_K_SPY, 1, g_map.nearestFree(we->pos + Vec2(40, 0), 4));
     g_sim.cmdCapture({spy3}, w);
     run12(g_sim.captureTime(*we) + 6.0f);
     we = g_sim.get(w);
-    CHECK12(we && we->owner == 0, "an enemy infiltrator took a Bastion Wall");
+    CHECK12(we && we->owner == 1, "an enemy infiltrator could not capture a Bastion Wall");
+    we->owner = 0; we->hp = we->maxHp;   // restore it for the sentry laser scene below
     // its sentry laser: hidden snipers close by are found, and an intruder is only scratched
     clearUnits12();
     we = g_sim.get(w);
@@ -170,6 +168,17 @@ static bool launcherTest() {
     run12(8.0f);
     re = g_sim.get(rif);
     CHECK12(!re || re->hp < rhp * 0.5f, "a Bastion Wall's laser did not wear an intruder down");
+    we = g_sim.get(w);
+    CHECK12(we != nullptr, "the Bastion Wall vanished in the sentry scene");
+    {
+        Vec2 killSite = openGroundNear(we->pos + Vec2(0, -14 * TILE), 4);
+        Ref wd = g_sim.placeBuilding(B_C_FWALL, 0, tileOf(killSite.x), tileOf(killSite.y), true);
+        Entity* de = g_sim.get(wd);
+        CHECK12(de != nullptr, "could not place a Bastion Wall for the destruction check");
+        g_sim.applyDamagePublic(*de, 1e6f, 1, NOREF);
+        Entity* dead = g_sim.get(wd);
+        CHECK12(!dead || !dead->alive, "a Bastion Wall cannot be destroyed");
+    }
     g_sim.players[0].upg[UPG_GUNS] = false; g_sim.players[0].upg[UPG_ANTIROCKET] = false;
     clearUnits12();
     // wall sensors and infiltrators: a Bastion Wall finds one beside it; so does an ordinary wall, which finds nothing else

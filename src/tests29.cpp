@@ -236,7 +236,7 @@ static bool hellTest(u64 seed) {
         advance(2);
         Entity* h = g_sim.get(hr);
         Entity* d = g_sim.get(dr);
-        check(h && d && h->maxHp == 130000 && d->maxHp == 14400, "both bunkers have their deployed base health");
+        check(h && d && h->maxHp == 16000 && d->maxHp == 4200, "both bunkers have their rebalanced base health");
         if (h && d) {
             d->bunkerUpg = h->bunkerUpg;   // the same shell, so only the Hell hardening differs
             const float hh = h->hp, dh = d->hp;
@@ -351,12 +351,12 @@ static bool nostopmeTest(u64 seed) {
             h = g_sim.get(hr);
             check(h && n.owner == 0 && n.uninterceptable && n.nostopme && dist(n.from, h->pos) < 1.0f,
                   "it is the firer's warhead, cannot be intercepted, and leaves the bunker itself");
-            check(std::fabs(Sim::flightOf(n) - HELL_NOSTOPME_FLIGHT) < 1e-4f && HELL_NOSTOPME_FLIGHT == 1.5f,
-                  "it flies 1.5 s instead of NUKE_FLIGHT");
-            check(std::fabs(n.scale - std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f) < 1e-4f,
-                  "its area matches the upgraded Hell strike");
-            check(std::fabs(Sim::nukeDamageFactor(n) - (SUB_NUKE_DAMAGE * 2.0f + 5.0f) * 2.1f) < 1e-3f,
-                  "its damage matches the upgraded Hell strike");
+            check(std::fabs(Sim::flightOf(n) - HELL_NOSTOPME_FLIGHT) < 1e-4f && HELL_NOSTOPME_FLIGHT < Sim::NUKE_FLIGHT * 0.5f,
+                  "it flies its own fast flight time instead of NUKE_FLIGHT");
+            check(std::fabs(n.scale - heavyStrikeScale()) < 1e-4f,
+                  "its area matches the rebalanced Hell strike");
+            check(std::fabs(Sim::nukeDamageFactor(n) - HELL_NOSTOPME_DAMAGE) < 1e-3f,
+                  "its damage matches the rebalanced Hell strike");
         }
         check(!g_sim.cmdNostopme(0, hr, at), "a second nostopme is refused at once");
         g_sim.time = h->nostopmeReadyAt - 1.0f;
@@ -395,14 +395,14 @@ static bool nostopmeTest(u64 seed) {
         for (auto& it : g_sim.interceptors) if (it.nukeId == 9001) ordEngaged = true;
         check(nid != 0 && ordEngaged, "an ordinary warhead at the same spot is engaged");
         bool interfered = false, landed = false;
-        for (int i = 0; i < 2 * SIM_HZ && !landed; i++) {
+        for (int i = 0; i < (int)((HELL_NOSTOPME_FLIGHT + 0.5f) * SIM_HZ) && !landed; i++) {
             g_sim.step(); g_sim.events.clear();
             for (auto& it : g_sim.interceptors) if (it.nukeId == nid) interfered = true;
             landed = true;
             for (auto& n : g_sim.nukes) if (n.nostopme) landed = false;
         }
         check(!interfered, "no defence fires at the nostopme warhead");
-        check(landed, "the nostopme warhead still lands 1.5 s after launch");
+        check(landed, "the nostopme warhead did not land after its flight time");
     }
 
     // 3. B15: an enemy Bunker from Hell in the blast cuts the warhead to a fifth; an ally's (here the firer's own) does not
@@ -417,7 +417,7 @@ static bool nostopmeTest(u64 seed) {
         Entity* h = g_sim.get(hq);
         const float hp0 = h->hp;
         Sim::Nuke n{}; n.owner = 0; n.pos = h->pos; n.nostopme = true; n.uninterceptable = true;
-        n.scale = std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f); n.dmgMul = SUB_NUKE_DAMAGE * 2.0f + 5.0f;
+        n.scale = heavyStrikeScale(); n.dmgMul = HELL_NOSTOPME_DAMAGE;
         n.flight = HELL_NOSTOPME_FLIGHT;
         g_sim.nukeBlastPublic(n);
         h = g_sim.get(hq);
@@ -713,13 +713,13 @@ bool ghostTest(u64 seed) {
             if (g_sim.nukes.size() >= n0 + 2) {
                 const Sim::Nuke& a = g_sim.nukes[n0];
                 const Sim::Nuke& b = g_sim.nukes[n0 + 1];
-                check(a.scale == SUB_NUKE_SCALE * 4 && a.dmgMul == 2 && a.sub && a.deep,
-                      "the submarine warhead is four sub scales, double damage, sub and deep");
-                check(b.scale == NUKEBOMBER_SCALE * 9 && b.dmgMul == 5 && !b.sub && !b.deep,
-                      "the jet warhead is nine bomber scales, five times damage");
-                check(std::fabs(Sim::nukeDamageFactor(a) - SUB_NUKE_DAMAGE * 2.0f) < 1e-4f
-                      && std::fabs(Sim::nukeDamageFactor(b) - 5.0f) < 1e-4f,
-                      "the two warheads' damage factors are SUB_NUKE_DAMAGE*2 and 5");
+                check(a.scale == SUB_NUKE_SCALE * 2.5f && a.dmgMul == 1.5f && a.sub && a.deep,
+                      "the submarine warhead is the rebalanced sub scale, 1.5x damage, sub and deep");
+                check(b.scale == NUKEBOMBER_SCALE * 6.0f && b.dmgMul == 3.0f && !b.sub && !b.deep,
+                      "the jet warhead is the rebalanced six bomber scales, 3x damage");
+                check(std::fabs(Sim::nukeDamageFactor(a) - SUB_NUKE_DAMAGE * 1.5f) < 1e-4f
+                      && std::fabs(Sim::nukeDamageFactor(b) - 3.0f) < 1e-4f,
+                      "the two warheads' damage factors are SUB_NUKE_DAMAGE*1.5 and 3");
             }
             check(!g_sim.cmdGhostStrike(0, at), "a second strike is refused during the 900 s cooldown");
             g_sim.time = g_sim.ghosts[0].strikeReadyAt;

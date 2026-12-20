@@ -109,8 +109,8 @@ enum BuildRole { BR_HQ = 0, BR_POWER, BR_SUPPLY, BR_BARRACKS, BR_FACTORY, BR_AIR
                  BR_UNUKE,       // Underground Nuke silo: a buried launcher with blast doors and deep plating; its silver warhead has 3x a ramp's radius and radiation
                  BR_WALL,        // thick concrete/steel wall segment: unlimited, cheap, very hard to nuke through
                  BR_STRONGHOLD,  // neutral civilian castle / bunker / watchtower: empty at the start, any army's infantry may garrison it and fire from it
-                 BR_ISLANDNUKE,  // neutral Island Nuke Launcher on a lake island: indestructible, taken only by an infiltrator, fires small nukes
-                 BR_FWALL,       // Bastion Wall: indestructible wall segment nobody can take, no guns and no point defence of its own
+                 BR_ISLANDNUKE,  // neutral Island Nuke Launcher on a lake island: destructible, taken by an infiltrator, fires super nukes
+                 BR_FWALL,       // Bastion Wall: reinforced sentry wall segment, capturable and destructible like other structures
                  BR_WAYMAKER,    // Waymaker: placed like a structure, it clears the trees and rock under it into open ground and is gone (see WAYMAKER_*)
                  BR_HEALANT,     // Healing Antenna: a cheap, unlimited 1x1 mast that mends everything friendly round it and slowly scrubs radiation (see HEALANT_*)
                  BR_RELICCOMMAND,// Relic Command: the heart of an abandoned base; whoever holds one may raise relic structures with their dozers (see RELIC_*)
@@ -119,7 +119,7 @@ enum BuildRole { BR_HQ = 0, BR_POWER, BR_SUPPLY, BR_BARRACKS, BR_FACTORY, BR_AIR
                  BR_RELICSILO,   // Relic Hydra Silo: an old missile silo whose warhead splits into several over the target (RELIC_SILO_*)
                  BR_BRIDGE,      // a bridge over the canal: nobody's, broken by fire and raised again by any dozer (see BRIDGE_*)
                  BR_STORM_CORE,
-                 BR_STORM_BASE, // Storm Island production base: indestructible, changes hands with the Storm Core and produces continuously
+                 BR_STORM_BASE, // Storm Island production base: destructible and capturable on its own, produces for its owner
                  BR_CBRIDGE,     // player-built concrete bridge section: expensive, armoured and defended, laid on land or water step by step
                  BR_NONE };      // (no structure builds it: the Hotline Strike fighters)
 
@@ -289,7 +289,7 @@ static const float DEPOT_RADIUS = 7.0f;        // tiles round a Field Depot in w
 static const float DEPOT_HEAL = 0.02f;         // fraction of full health a unit there gets back each second (never less than 6 points)
 inline bool wallRole(BuildRole r) { return r == BR_WALL || r == BR_FWALL; }   // 1x1 segments meant to be chained into a line (no gap rules)
 inline bool neutralRole(BuildRole r) { return r == BR_STORM_CORE || r == BR_STORM_BASE || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_BRIDGE; }   // placed by the map generator: never raised by a dozer, never sold
-inline bool invulnerableRole(BuildRole r) { return r == BR_FWALL; }   // nothing damages them and nobody takes them: they only burn (see Entity.heat) (the island launchers can be destroyed now)
+inline bool invulnerableRole(BuildRole r) { (void)r; return false; }   // no structure role is indestructible any more
 inline bool civilianRole(BuildRole r) { return r == BR_CIVIC || r == BR_STRONGHOLD || r == BR_ISLANDNUKE || r == BR_FWALL || r == BR_WAYMAKER || r == BR_BRIDGE || r == BR_STORM_BASE || r == BR_STORM_CORE; }   // no Rugged / Hyper / roof-gun upgrades
 inline bool noArmyUpgrades(const BuildType& b) { return civilianRole(b.role) || b.relic; }   // (and the relic structures: their own plating, not the army's)
 // Waymaker: a dozer places it like a structure on trees, rocks or a ridge (never on water, a bridge, a structure or a supply pile) and it clears the
@@ -625,8 +625,9 @@ static const int   HELL_ANTINUKE_SHOTS = 6;       // interceptors per warhead ..
 static const float HELL_ANTINUKE_CHANCE = 0.90f;  // ... and its chance to bring one down
 static const float HELL_NOSTOPME_FIRST = 300.0f;     // seconds after it is finished before its nostopme warhead is armed ...
 static const float HELL_NOSTOPME_COOLDOWN = 600.0f;  // ... and between two of them
-static const float HELL_NOSTOPME_FLIGHT = 1.5f;      // seconds from launch to impact (NUKE_FLIGHT is 7)
-static const float HELL_NOSTOPME_CUT = 0.65f;         // share of its damage on a side shielded by one of its own Bunkers from Hell
+static const float HELL_NOSTOPME_FLIGHT = 2.5f;      // seconds from launch to impact (NUKE_FLIGHT is 7)
+static const float HELL_NOSTOPME_CUT = 0.65f;
+static const float HELL_NOSTOPME_DAMAGE = 5.0f;       // weakened from the old 21.84x double-Ghost composite         // share of its damage on a side shielded by one of its own Bunkers from Hell
 static const int   W_HELL_ROCKET = 77;               // WEAPONS index: one of its two autonomous ballistic launchers (see updateHellLaunchers)
 static const float BUNKER_MED_RADIUS = 8.0f;      // tiles: field hospital reach
 static const float BUNKER_MED_UNIT = 0.03f;       // share of max health per second it gives units ...
@@ -640,13 +641,13 @@ static const float BUNKER_PARA_COOLDOWN = 150.0f;  // ... and seconds between tw
 // Rain Nukes (BU_RAIN): RAIN_NUKES small warheads leave the bunker a beat apart and come down at random spots inside a circle of RAIN_NUKE_AREA
 // tiles (at least RAIN_NUKE_SPACING apart). They fly a fifth of a nuke's usual time and every defence's chance against them is RAIN_NUKE_RESIST of it
 static const int   RAIN_NUKES = 5;
-static const float RAIN_NUKE_SCALE = 0.1f;        // each a tenth of a full warhead's blast area (radius NUKE_RADIUS * sqrt(scale))
+static const float RAIN_NUKE_SCALE = 0.08f;       // each a small share of a full warhead's blast area (radius NUKE_RADIUS * sqrt(scale))
 static const float RAIN_NUKE_AREA = 10.0f;        // tiles: radius of the target circle (the big selector)
 static const float RAIN_NUKE_SPACING = 3.2f;      // tiles between two impact points (when the circle leaves room)
-static const float RAIN_NUKE_FLIGHT = 0.2f;       // share of the usual flight time (NUKE_FLIGHT)
+static const float RAIN_NUKE_FLIGHT = 0.2f;        // share of the usual flight time (NUKE_FLIGHT)
 static const float RAIN_NUKE_RESIST = 0.06f;      // share of every defence's usual chance to shoot one down
 static const float RAIN_NUKE_GAP = 0.15f;         // seconds between two launches of one rain
-static const float RAIN_NUKE_COOLDOWN = 360.0f;   // seconds between two rains of one bunker
+static const float RAIN_NUKE_COOLDOWN = 420.0f;   // seconds between two rains of one bunker
 // Tank Drop (BU_TANKS): a heavy cargo plane drops TANK_DROP_TANKS tanks (the army's main battle tank; its super-heavy for some once unlocked) and
 // one medic vehicle on the spot. Like any airlift it can be shot down on the way, but it is TANK_DROP_ARMOR times as tough
 static const int   TANK_DROP_TANKS = 10;
@@ -710,11 +711,11 @@ static const int   CIVIC_DOZER_CAP = 5;           // no free dozers once the arm
 // radius, 2.7 times the damage (10% weaker than it used to be) and three times the radiation (strength and how long it lasts). It has blast
 // doors and deep plating (only soldiers and vehicles can take it below BUNKER_FLOOR; warheads ignore the floor and can destroy it), and only a laser (an Anti-Nuke Laser or an Anti-Rocket wall) can
 // shoot its warhead down at all - and the armoured silver warhead halves even that chance (UNUKE_INTERCEPT_RESIST).
-static const float UNUKE_SCALE = 9.0f;            // share of a full warhead's blast AREA: radius NUKE_RADIUS * sqrt(9) = three times a ramp's
-static const float UNUKE_DAMAGE = 2.2f;           // damage multiplier over a ramp's warhead (10% weaker than the original 3x)
-static const float UNUKE_FALLOUT = 3.0f;          // radiation: strength and duration multiplier
+static const float UNUKE_SCALE = 6.25f;            // share of a full warhead's blast AREA: radius NUKE_RADIUS * 2.5 (between a ramp's and the old 3x)
+static const float UNUKE_DAMAGE = 1.75f;           // damage multiplier over a ramp's warhead (weakened from the old 2.2x)
+static const float UNUKE_FALLOUT = 2.5f;          // radiation: strength and duration multiplier (weakened from the old 3.0x)
 static const float UNUKE_INTERCEPT_RESIST = 0.5f; // the silver warhead is armoured against interception: every defence's chance to shoot it down is halved
-static const float UNUKE_DOOR_HP = 10000.0f;      // the silo's blast doors (they take the damage first, like a bunker's hatch)
+static const float UNUKE_DOOR_HP = 6000.0f;      // the silo's blast doors (they take the damage first, like a bunker's hatch)
 static const float UNUKE_ARM = 180.0f;             // seconds after it is finished before the first warhead is ready (then NUKE_COOLDOWN between launches)
 static const float SILO_REGEN = 0.0022f, SILO_HATCH_REGEN = 0.0075f;   // the silo mends itself slowly (body, blast doors per second) ...
 static const float SILO_REGEN_DELAY = 6.0f, SILO_DOOR_REFIT = 30.0f;    // ... once left alone this long; blown doors are refitted after the second
@@ -723,10 +724,10 @@ static const Color UNUKE_GLOW = rgb(206, 210, 218); // the silver of its warhead
 // hitting harder still, and very fast (ISLAND_NUKE_FLIGHT instead of a ramp's seven seconds). Bunkers and interceptor missiles cannot touch it;
 // only a laser (an Anti-Nuke Laser or an Anti-Rocket wall) can try, and every such chance is five times smaller than against an Underground Nuke.
 static const float ISLAND_NUKE_SCALE = UNUKE_SCALE * 4.0f;   // share of a full warhead's blast AREA: radius twice an Underground Nuke's (NUKE_RADIUS * 6)
-static const float ISLAND_NUKE_DAMAGE = 2.4f;        // damage multiplier over a ramp's warhead (an Underground Nuke's is UNUKE_DAMAGE)
-static const float ISLAND_NUKE_FLIGHT = 2.6f;        // seconds from launch to impact (Sim::NUKE_FLIGHT for every other warhead)
+static const float ISLAND_NUKE_DAMAGE = 1.9f;        // damage multiplier over a ramp's warhead (weakened from 2.4x)
+static const float ISLAND_NUKE_FLIGHT = 3.2f;        // seconds from launch to impact (Sim::NUKE_FLIGHT for every other warhead)
 static const float ISLAND_NUKE_INTERCEPT_RESIST = UNUKE_INTERCEPT_RESIST / 5.0f;   // each laser's chance to shoot it down, as a share of its usual chance
-static const float ISLAND_NUKE_COOLDOWN = 300.0f;     // seconds between two launches of one launcher
+static const float ISLAND_NUKE_COOLDOWN = 360.0f;     // seconds between two launches of one launcher
 static const float ISLAND_NUKE_FALLOUT_R = 0.45f;    // its fallout zone's radius, as a share of the blast radius (the outer blast is a pressure wave, not a crater)
 static const Color ISLAND_NUKE_GLOW = rgb(255, 120, 210);   // the magenta-white of its warhead, fireball and radiation
 // Civilian areas: the towns and cities round the lake (Map::districts). Every one starts neutral; an infiltrator of any army takes the WHOLE area
@@ -845,10 +846,10 @@ static const float SUB_CRASH_DIVE = 1.2f;      // seconds: an emergency dive whe
 static const float SUB_EXPOSED = 10.0f;        // seconds after a launch before it may dive again (a warhead coming down on it overrides this)
 static const float SUB_IDLE_DIVE = 2.0f;       // seconds a surfaced submarine with nothing to do waits before it dives on its own
 static const float SUB_THREAT_R = 22.0f;       // tiles: how far round itself a surfaced submarine looks for what threatens it
-static const float SUB_NUKE_SCALE = 12.0f;     // its missile: share of a Nuke Ramp's blast AREA (radius NUKE_RADIUS * sqrt(12), wider than an Underground Nuke's)
-static const float SUB_NUKE_DAMAGE = 2.7f;     // damage multiplier over a ramp's warhead (an Underground Nuke's is UNUKE_DAMAGE)
-static const float SUB_NUKE_COOLDOWN = 360.0f;
-static const float SUB_NUKE_ARM = 120.0f;      // seconds after it is launched from the yard before its missile is ready
+static const float SUB_NUKE_SCALE = 9.0f;     // its missile: share of a Nuke Ramp's blast AREA (radius NUKE_RADIUS * sqrt(9), a little wider than an Underground Nuke's 6.25)
+static const float SUB_NUKE_DAMAGE = 2.0f;     // damage multiplier over a ramp's warhead (an Underground Nuke's is UNUKE_DAMAGE)
+static const float SUB_NUKE_COOLDOWN = 420.0f;
+static const float SUB_NUKE_ARM = 150.0f;      // seconds after it is launched from the yard before its missile is ready
 static const float SUB_ARMOR = 0.45f;          // its pressure hull: share of conventional damage it takes when surfaced
 static const float SUB_NUKE_CAP = 0.30f;       // hard ceiling: one warhead takes at most this share of its health
 // Sonar: a computer army's dived submarine is still found, but only by a HUMAN player's sonar (the human's ships, naval yards and aircraft). A computer
@@ -948,4 +949,4 @@ static const float AGENT_TNT_REVEAL = 1.0f;       // s the planting shows it to 
 
 
 // the radius of the heaviest non-ramp warheads (Ghost strikes, Bunker from Hell and the old super-scale blasts)
-inline float heavyStrikeScale() { return std::max(SUB_NUKE_SCALE * 4.0f, NUKEBOMBER_SCALE * 9.0f) * 1.35f; }
+inline float heavyStrikeScale() { return std::max(SUB_NUKE_SCALE * 2.0f, NUKEBOMBER_SCALE * 9.0f) * 0.8f; }

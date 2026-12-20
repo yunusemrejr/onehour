@@ -308,7 +308,7 @@ private:
     void drawRebuildCrew(const Entity& e, Vec2 p); // ui2.cpp: the townsfolk raising a razed block again / patching a damaged one
     void drawDistrictLabels();                     // ui2.cpp: each town's name, holder and state over its streets
     void drawBuildingDamage(const Entity& e, Vec2 p);
-    void drawIndestructible(const Entity& e, Vec2 p);   // island launcher / Bastion Wall: its flames (Entity.heat) and the launcher's live laser cage
+    void drawIndestructible(const Entity& e, Vec2 p);   // burning special structures: flames (Entity.heat) and the launcher's live laser cage
     void drawFx();
     void drawGroundLights();        // fx.cpp: at dusk, night and in storms, blasts, flashes, beams and burning structures light the ground round them
     void drawClouds();

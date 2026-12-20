@@ -35,20 +35,23 @@ static Ref placeNearC(int player, int type, Vec2 at) {
 
 static bool wallTest(u64 seed) {
     initC(seed);
-    Entity* mine = g_sim.get(placeNearC(0, B_C_FWALL, g_sim.players[0].basePos + Vec2(6 * TILE, 0)));
+    Entity* mine = g_sim.get(placeNearC(0, B_C_FWALL, g_sim.players[0].basePos + Vec2(24 * TILE, 0)));
     Entity* theirs = g_sim.get(placeNearC(1, B_K_FWALL, g_sim.players[1].basePos + Vec2(6 * TILE, 0)));
     CHECKC(mine && theirs, "could not place the Bastion Walls");
-    CHECKC(!g_sim.spyMayTake(1, *mine), "a computer army may take a human's Bastion Wall");
-    CHECKC(!g_sim.spyMayTake(0, *theirs), "a human's infiltrator may take an enemy's Bastion Wall");
+    CHECKC(g_sim.spyMayTake(1, *mine), "a computer army still cannot take a human's Bastion Wall");
+    CHECKC(g_sim.spyMayTake(0, *theirs), "a human's infiltrator still cannot take an enemy's Bastion Wall");
     theirs->owner = -1;
-    CHECKC(!g_sim.spyMayTake(1, *theirs), "a computer army may take a Bastion Wall nobody holds");
-    CHECKC(!g_sim.spyMayTake(0, *theirs), "a human's infiltrator may take a Bastion Wall nobody holds");
-    // a computer army's infiltrator next to the human's wall does not take it
+    CHECKC(g_sim.spyMayTake(1, *theirs), "a computer army still cannot take a neutral Bastion Wall");
+    CHECKC(g_sim.spyMayTake(0, *theirs), "a human's infiltrator still cannot take a neutral Bastion Wall");
+    CHECKC(!Sim::invulnerable(*mine), "the Bastion Wall is still flagged invulnerable");
+    float whp = mine->hp;
+    g_sim.applyDamagePublic(*mine, 200.0f, 1, NOREF);
+    CHECKC(mine->alive && mine->hp < whp, "the Bastion Wall is still indestructible");
+    // a computer army's infiltrator next to the human's wall now takes it
     Ref spy = g_sim.spawnUnit(U_K_SPY, 1, mine->pos + Vec2(2 * TILE, 0));
     g_sim.cmdCapture({spy}, g_sim.refOf(*mine));
-    runC(40);
-    CHECKC(mine->alive && mine->owner == 0, "a computer army's infiltrator took the human's Bastion Wall");
-    CHECKC(Sim::invulnerable(*mine), "the Bastion Wall is no longer indestructible");
+    runC(800);
+    CHECKC(mine->alive && mine->owner == 1, "a computer army's infiltrator could not take the human's Bastion Wall");
     return true;
 }
 

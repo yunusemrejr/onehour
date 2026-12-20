@@ -1,7 +1,7 @@
-// Storm Island: an indestructible Storm Core, four production bases and their garrison.
-// Capturing the core transfers every island structure and island-spawned unit to the capturer;
-// the four bases then produce continuously for that army (and its faction's full roster, including
-// snipers and special infantry) until someone else captures the core or the army is defeated.
+// Storm Island: a destructible, capturable Storm Core, four production bases and their garrison.
+// Capturing the core transfers every living island structure and island-spawned unit to the capturer;
+// each base also produces for its own owner (its faction's full roster, including snipers and special
+// infantry), and its production stops if the base is destroyed/disabled or captured away.
 #include "sim.h"
 #include <cmath>
 
@@ -107,43 +107,57 @@ void Sim::initStormIsland() {
 
 void Sim::updateStormIsland() {
     Entity* core = get(stormCore);
-    if (!core || !core->alive) return;
-    int want = core->owner;
-    if (want < 0 || want >= numPlayers) want = -1;
-    // The capturing army has been defeated (or surrendered): the island reverts to neutral and resumes producing hostile guards.
-    if (want >= 0 && (!players[want].alive || gameOver)) {
-        core->owner = -1;
-        want = -1;
+    const bool coreAlive = core && core->alive;
+    const Vec2 center = coreAlive ? core->pos : Vec2(STORM_ISLE_X * TILE, STORM_ISLE_Y * TILE);
+    // Core ownership only drives the island-wide handover while the Core stands. If the Core has been destroyed, the surviving
+    // production bases keep working for whoever owns them (or as neutral guards); destroying the Core never freezes the island.
+    if (coreAlive) {
+        int want = core->owner;
+        if (want < 0 || want >= numPlayers) want = -1;
+        // The capturing army has been defeated (or surrendered): the island reverts to neutral and resumes producing hostile guards.
+        if (want >= 0 && (!players[want].alive || gameOver)) {
+            core->owner = -1;
+            want = -1;
+        }
+        if (want != stormOwner) {
+            stormOwner = want;
+            const int unitOwner = want >= 0 ? want : RIOT_PLAYER;
+            for (int i = 0; i < STORM_BASE_SLOTS; ++i) {
+                Entity* b = get(stormBases[i]);
+                if (!b || !b->alive) continue;
+                b->owner = want;
+                b->attacker = NOREF; b->lastDamaged = -100; b->disabledUntil = -1;
+                for (float& d : b->detUntil) d = 0;
+            }
+            // Every island-spawned unit (initial garrison, reinforcements and all previously produced units) changes hands together.
+            for (auto& u : ents) {
+                if (!u.alive || !u.isUnit() || !u.stormUnit) continue;
+                u.owner = unitOwner;
+                islandGuardOrder(*this, u, center, u.ut().naval);
+            }
+            if (want >= 0) emit(EV_MSG, want, SND_BUILD_DONE, center, "Storm Island captured: all four bases now produce for us");
+            else {
+                // Tell every army that the island is hostile again (a defeated capturer's core reverted to neutral).
+                for (int p = 0; p < numPlayers; ++p) emit(EV_MSG, p, SND_NONE, center, "Storm Island is neutral again: its bases produce hostile guards");
+            }
+        }
     }
-    const Vec2 center = core->pos;
-    if (want != stormOwner) {
-        stormOwner = want;
-        const int unitOwner = want >= 0 ? want : RIOT_PLAYER;
-        for (int i = 0; i < STORM_BASE_SLOTS; ++i) {
-            Entity* b = get(stormBases[i]);
-            if (!b) continue;
-            b->owner = want;
-            b->attacker = NOREF; b->lastDamaged = -100; b->disabledUntil = -1;
-            for (float& d : b->detUntil) d = 0;
-        }
-        // Every island-spawned unit (initial garrison, reinforcements and all previously produced units) changes hands together.
-        for (auto& u : ents) {
-            if (!u.alive || !u.isUnit() || !u.stormUnit) continue;
-            u.owner = unitOwner;
-            islandGuardOrder(*this, u, center, u.ut().naval);
-        }
-        if (want >= 0) emit(EV_MSG, want, SND_BUILD_DONE, center, "Storm Island captured: all four bases now produce for us");
-        else {
-            // Tell every army that the island is hostile again (a defeated capturer's core reverted to neutral).
-            for (int p = 0; p < numPlayers; ++p) emit(EV_MSG, p, SND_NONE, center, "Storm Island is neutral again: its bases produce hostile guards");
-        }
-    }
-    const int unitOwner = want >= 0 ? want : RIOT_PLAYER;
-    const Faction fac = want >= 0 ? players[want].faction : F_CLANKER;
     for (int i = 0; i < STORM_BASE_SLOTS; ++i) {
         Entity* b = get(stormBases[i]);
         if (!b || !b->alive) continue;
+        // A base whose owner has been defeated reverts to neutral just like the Core does, instead of keeping a dead army's colours.
+        if (b->owner >= 0 && (b->owner >= numPlayers || !players[b->owner].alive || gameOver)) {
+            b->owner = -1;
+            b->attacker = NOREF; b->disabledUntil = -1;
+        }
+        if (b->disabledUntil > time) continue;   // a knocked-out production base stops producing until repaired
         if (time < stormProduceAt[i]) continue;
+        // Production follows each base's own owner: a base captured without the Core produces for its captor, while its neutral
+        // neighbours keep producing island guards. A defeated owner's base reverts to hostile neutral production.
+        int bOwner = b->owner;
+        const bool validOwner = bOwner >= 0 && bOwner < numPlayers && players[bOwner].alive;
+        const int unitOwner = validOwner ? bOwner : RIOT_PLAYER;
+        const Faction fac = validOwner ? players[bOwner].faction : F_CLANKER;
         const int type = stormUnitForSlot(i, fac, stormProduceIndex[i]);
         Vec2 at = b->pos;
         if (i == 0 || i == 1) at = unitExit(*b);

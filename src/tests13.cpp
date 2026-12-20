@@ -201,47 +201,44 @@ static bool patrolTest() {
     return true;
 }
 
-// ---- the indestructible Bastion Wall
+// ---- the Bastion Wall: damageable and capturable (no longer indestructible)
 static bool bastionTest() {
     Vec2 site = openGroundNear(g_sim.players[1].basePos + (g_sim.players[0].basePos - g_sim.players[1].basePos).norm() * (16.0f * TILE), 5);
     Ref w = g_sim.placeBuilding(B_K_FWALL, 1, tileOf(site.x), tileOf(site.y), true);
     Entity* we = g_sim.get(w);
     CHECK13(we, "could not place a Bastion Wall");
     float hp0 = we->hp;
-    // idle tanks beside it leave it alone (nothing aims at it on its own initiative)
+    // enemy tanks beside it engage and wear down its health now that it is a normal target
     std::vector<Ref> tanks;
     for (int i = 0; i < 4; i++) tanks.push_back(g_sim.spawnUnit(U_C_TANK, 0, g_map.nearestFree(we->pos + Vec2(-3.0f * TILE, (i - 1.5f) * 30.0f), 6)));
-    run13(4.0f);
-    we = g_sim.get(w);
-    CHECK13(we && we->heat < 0.01f, "idle units opened fire on a Bastion Wall by themselves");
-    // the computer never orders it either
-    g_sim.players[0].isAI = true;
     g_sim.cmdAttack(tanks, w);
-    run13(3.0f);
+    run13(2.0f);
     we = g_sim.get(w);
-    CHECK13(we && we->heat < 0.01f, "a computer army fired on an indestructible wall");
-    g_sim.players[0].isAI = false;
-    // a player's order: the tanks pour fire on it, it catches fire and loses nothing
-    g_sim.cmdAttack(tanks, w);
-    float hottest = 0;
-    for (int k = 0; k < 40; k++) { run13(0.5f); we = g_sim.get(w); if (we) hottest = std::max(hottest, we->heat); }
-    we = g_sim.get(w);
-    CHECK13(we && we->alive, "a Bastion Wall was destroyed by gunfire");
-    CHECK13(we->hp == hp0, "a Bastion Wall lost health to gunfire");
-    CHECK13(hottest > 0.15f, "a Bastion Wall under heavy fire did not catch fire");
-    // a warhead: still standing, still at full health, ablaze
+    CHECK13(we && we->alive, "a Bastion Wall was destroyed too quickly by four tanks");
+    CHECK13(we && we->hp < hp0, "a Bastion Wall lost no health to gunfire");
+    CHECK13(we && we->heat > 0.01f, "a Bastion Wall under fire did not heat up");
+    // a warhead damages it as well (it no longer ignores blasts)
+    float hpBeforeNuke = we->hp;
     Sim::Nuke n; n.from = we->pos; n.pos = we->pos; n.owner = 0; n.scale = 1.0f;
     g_sim.nukeBlastPublic(n);
     g_sim.fallouts.clear();
     we = g_sim.get(w);
-    CHECK13(we && we->hp == hp0 && we->heat >= 1.0f, "a warhead did more than set a Bastion Wall ablaze");
+    CHECK13(!we || we->hp < hpBeforeNuke, "a warhead did no damage to a Bastion Wall");
     clearUnits13();
-    // no infiltrator takes it, not even a human player's
+    // an infiltrator can capture a living Bastion Wall
+    Vec2 site2 = openGroundNear(g_sim.players[1].basePos + Vec2(12.0f * TILE, 12.0f * TILE), 5);
+    Ref w2 = g_sim.placeBuilding(B_K_FWALL, 1, tileOf(site2.x), tileOf(site2.y), true);
+    we = g_sim.get(w2);
+    CHECK13(we, "could not place a second Bastion Wall for the capture check");
     Ref spy = g_sim.spawnUnit(U_C_SPY, 0, g_map.nearestFree(we->pos + Vec2(-1.5f * TILE, 0), 4));
-    g_sim.cmdAttack({spy}, w);
-    run13(g_sim.captureTime(*we) + 6.0f);
-    we = g_sim.get(w);
-    CHECK13(we && we->owner == 1, "an infiltrator took a Bastion Wall");
+    g_sim.cmdAttack({spy}, w2);
+    run13(g_sim.captureTime(*we) + 4.0f);
+    we = g_sim.get(w2);
+    CHECK13(we && we->owner == 0, "an infiltrator could not capture a Bastion Wall");
+    // a human can also order it destroyed outright
+    g_sim.applyDamagePublic(*we, 1e6f, 1, NOREF);
+    we = g_sim.get(w2);
+    CHECK13(!we || !we->alive, "a Bastion Wall was indestructible");
     clearUnits13();
     return true;
 }

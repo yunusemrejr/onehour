@@ -32,7 +32,7 @@ bool agentTest(u64 seed) {
 
     // ---- the numbers the owner asked for
     CHECKA(HELL_MAX == 50, "the Bunker from Hell limit is not 50");
-    CHECKA(BUILDS[B_C_TECH].hp >= 70000 && BUILDS[B_K_TECH].hp >= 75000, "the tech structures do not hold ten times the old health");
+    CHECKA(BUILDS[B_C_TECH].hp >= 4000 && BUILDS[B_C_TECH].hp <= 8000 && BUILDS[B_K_TECH].hp >= 4000 && BUILDS[B_K_TECH].hp <= 8000, "the tech structures are outside the rebalanced health band");
     CHECKA(UNITS[U_C_AGENT].stealth == ST_AGENT && UNITS[U_K_AGENT].builtBy == BR_HQ && UNITS[U_C_AGENT].cost < UNITS[U_C_INF1].cost, "Agent Q is not a cheap Command Center unit with its own stealth class");
 
     const Vec2 mid = openGroundNear(Vec2(WORLD_W * 0.5f, WORLD_H * 0.5f), 12);
