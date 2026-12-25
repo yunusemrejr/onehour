@@ -71,6 +71,31 @@ bool saveTest(u64 seed) {
     if (f) { const char bad[] = "not a save file"; fwrite(bad, 1, sizeof bad, f); fclose(f); }
     if (!check(!g_game.loadAutosave(), "corrupt save accepted")) return false;
     if (!check(g_sim.time == liveTime, "corrupt load clobbered live state")) return false;
+    // Forged-header corruption (valid magic, version and FNV-1a checksum) with an oversized inner vector count:
+    // must be rejected by the byte-budget guard without OOM/abort and without touching the live match.
+    if (!g_game.saveAutosave()) return check(false, "re-save before forged corruption failed");
+    FILE* vf = fopen(path, "rb");
+    if (!vf) return check(false, "could not reopen autosave");
+    std::vector<u8> raw;
+    u8 chunk[65536]; size_t nr;
+    while ((nr = fread(chunk, 1, sizeof chunk, vf)) > 0) raw.insert(raw.end(), chunk, chunk + nr);
+    fclose(vf);
+    const u64 hdr = 8 + 4 + 8 + 8;
+    struct MetaMirror { u64 seed; float wallTime; Vec2 cam; float speed; MenuSettings menu; int colorSlot[MAX_PLAYERS]; };
+    size_t cntOff = (size_t)hdr + sizeof(MetaMirror) + sizeof(g_map.tiles) + sizeof(g_map.blocked) + sizeof(g_map.variant) + sizeof(g_map.bridge)
+        + sizeof(g_map.cdeck) + sizeof(g_map.wallMark) + sizeof(g_map.hazard) + sizeof(g_map.clearable);
+    if (raw.size() <= cntOff + 4) return check(false, "autosave smaller than expected layout");
+    u32 bigCount = 4000000u;
+    std::memcpy(raw.data() + cntOff, &bigCount, 4);   // overgrown vpod count: claims 4M bytes, remaining file is smaller
+    u64 sum = 1469598103934665603ull;
+    for (size_t i = hdr; i < raw.size(); ++i) { sum ^= raw[i]; sum *= 1099511628211ull; }
+    std::memcpy(raw.data() + hdr - 8, &sum, 8);
+    vf = fopen(path, "wb");
+    if (!vf || fwrite(raw.data(), 1, raw.size(), vf) != raw.size()) { if (vf) fclose(vf); return check(false, "could not write forged save"); }
+    fclose(vf);
+    const float liveTime2 = g_sim.time;
+    if (!check(!g_game.loadAutosave(), "forged oversized-vector autosave accepted")) return false;
+    if (!check(g_sim.time == liveTime2, "forged load clobbered live time")) return false;
     clearAutosave();
     if (!check(!autosaveExists(), "autosave not cleared")) return false;
     unsetenv("ONEHOUR_AUTOSAVE");

@@ -119,8 +119,9 @@ void Sim::bunkerStartGarrison(Entity& b) {
     if (b.owner < 0 || b.owner >= numPlayers || !b.isBuilding() || b.bt().role != BR_BUNKER || hellBunker(b.type)) return;   // a Bunker from Hell gets its own, larger garrison (sim_hell.cpp)
     const bool cyber = players[b.owner].faction == F_CYBER;
     const Ref bunker = refOf(b);
+    const int owner = b.owner; const Vec2 pos = b.pos;   // spawnUnit can reallocate ents and invalidate b
     for (int k = 0; k < BUNKER_START_SNIPERS + BUNKER_START_RIFLES; k++) {
-        Ref u = spawnUnit(k < BUNKER_START_SNIPERS ? (cyber ? U_C_SNIPER : U_K_SNIPER) : (cyber ? U_C_INF1 : U_K_INF1), b.owner, b.pos);
+        Ref u = spawnUnit(k < BUNKER_START_SNIPERS ? (cyber ? U_C_SNIPER : U_K_SNIPER) : (cyber ? U_C_INF1 : U_K_INF1), owner, pos);
         Entity* c = get(bunker); Entity* s = get(u);   // (spawning may move ents: look both up again)
         if (c && s) boardQuiet(*s, *c);
     }

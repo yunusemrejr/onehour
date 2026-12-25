@@ -77,14 +77,18 @@ bool Sim::chosenAct(Entity& e, Entity& t) {
         }
         std::vector<Ref> garrison = t.passengers;   // (a bunker's or stronghold's soldiers come out under the Chosen's eye: they change sides too)
         int from = t.owner;
-        captureBuilding(t, e);
-        if (from >= 0 && from < numPlayers) players[from].noteChosen(t.pos, time);
-        if (t.owner == e.owner) {
-            players[e.owner].chosenTaken++;
-            for (Ref r : garrison) if (Entity* g = get(r)) if (g->owner == from && mayConvert(e, *g)) convertUnit(*g, e.owner, &e);
-            fx.push_back({FX_BEAM, e.pos, t.pos, 0, 0.22f, rgb(236, 210, 255), 1.8f});
+        const Ref tref = refOf(t), eref = refOf(e);
+        captureBuilding(t, e);   // may spawn island units and reallocate ents
+        Entity* tp = get(tref); Entity* ep = get(eref);
+        if (!ep) return true;
+        if (tp && from >= 0 && from < numPlayers) players[from].noteChosen(tp->pos, time);
+        if (tp && tp->owner == ep->owner) {
+            players[ep->owner].chosenTaken++;
+            for (Ref r : garrison) if (Entity* g = get(r)) { Entity* e2 = get(eref); if (e2 && g->owner == from && mayConvert(*e2, *g)) convertUnit(*g, e2->owner, e2); }
+            tp = get(tref); ep = get(eref);
+            if (tp && ep) fx.push_back({FX_BEAM, ep->pos, tp->pos, 0, 0.22f, rgb(236, 210, 255), 1.8f});
         }
-        e.cooldown = CHOSEN_TAKE_GAP;
+        if (ep) ep->cooldown = CHOSEN_TAKE_GAP;
         return true;
     }
     if (!mayConvert(e, t)) return false;

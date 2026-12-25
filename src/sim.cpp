@@ -4073,14 +4073,14 @@ void Sim::runOrder(Entity& e, const UnitType& ut) {
             e.angle = e.turret = std::atan2(b->pos.y - e.pos.y, b->pos.x - e.pos.x);
             e.actionTimer += SIM_DT;
             if (tick % 5 == 0) fx.push_back({FX_SPARK, b->pos + Vec2(rng.f(-b->bt().w * 14.0f, b->bt().w * 14.0f), rng.f(-b->bt().h * 14.0f, b->bt().h * 14.0f)), Vec2(), 0, 0.25f, players[e.owner].faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), 3});
-            if (chosenType(e.type) && !isHq(*b)) { e.cooldown = 0; chosenAct(e, *b); e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos; break; }   // The Chosen: at once
+            if (chosenType(e.type) && !isHq(*b)) { Ref eref = refOf(e); e.cooldown = 0; chosenAct(e, *b); if (Entity* ep = get(eref)) { ep->order = O_IDLE; ep->targetEnt = NOREF; ep->actionTimer = 0; ep->guardPos = ep->pos; } break; }   // The Chosen: at once
             if (isHq(*b) && e.actionTimer <= SIM_DT * 1.5f) emit(EV_UNDER_ATTACK, b->owner, SND_ATTACKED, b->pos, "An infiltrator is at a command center: its snipers are firing on him");
             if (int ns = bunkerSnipers(*b)) {   // snipers in the bunker hold the shaft: they hear the intruder at the hatch, and every hit sets the work back
                 for (int q = 0; q < numPlayers; q++) if (players[q].team == players[b->owner].team) e.detUntil[q] = std::max(e.detUntil[q], time + 0.6f);
                 if (e.lastDamaged > e.capHit) { e.capHit = e.lastDamaged; e.actionTimer *= BUNKER_SNIPER_SETBACK; }
                 if (e.actionTimer <= SIM_DT * 1.5f) emit(EV_UNDER_ATTACK, b->owner, SND_ATTACKED, b->pos, ns > 1 ? "An infiltrator is breaking into a bunker: its snipers are holding the shaft" : "An infiltrator is breaking into a bunker: its sniper is holding the shaft");
             }
-            if (e.actionTimer >= captureTime(*b, e)) { Ref bref = refOf(*b); captureBuilding(*b, e); if (chosenType(e.type) && b->owner == e.owner) players[e.owner].chosenTaken++; e.order = O_IDLE; e.targetEnt = NOREF; e.actionTimer = 0; e.guardPos = e.pos; (void)bref; }
+            if (e.actionTimer >= captureTime(*b, e)) { Ref bref = refOf(*b), eref = refOf(e); captureBuilding(*b, e); Entity* b2 = get(bref); Entity* ep = get(eref); if (b2 && ep) { if (chosenType(ep->type) && b2->owner == ep->owner) players[ep->owner].chosenTaken++; ep->order = O_IDLE; ep->targetEnt = NOREF; ep->actionTimer = 0; ep->guardPos = ep->pos; } }
         } else {
             e.actionTimer = 0;
             if (e.pathIdx >= e.path.size() || (e.repathTimer <= 0 && dist(e.path.back(), b->pos) > b->radius() + 60)) requestSidePath(e, *b);
@@ -4147,22 +4147,26 @@ void Sim::finishBuilding(Entity& b) {
         updatePower();
         return;
     }
+    const Ref bref = refOf(b);   // spawning a bunker garrison can reallocate ents: re-fetch before touching b again
     b.constructed = true; b.progress = 1; b.hp = std::max(b.hp, b.maxHp);
     if (b.district >= 0) return;   // a town block raised again from its ruins: no fanfare (see updateDistrictBlock)
     if (b.bt().role == BR_RELICSILO) b.siloTimer = time + RELIC_SILO_ARM;
     if (b.bt().role == BR_HQ) hqArm(b);
     if (b.bt().role == BR_BUNKER) { b.hatchMax = b.hatch = BUNKER_HATCH_HP; b.siloTimer = time + MINI_NUKE_ARM; bunkerStartGarrison(b); }
-    if (b.bt().role == BR_UNUKE) b.hatchMax = b.hatch = UNUKE_DOOR_HP;
-    emit(EV_BUILD_DONE, b.owner, SND_BUILD_DONE, b.pos, b.bt().name);
-    b.actionTimer = 0;
-    if (b.bt().role == BR_NUKE) b.actionTimer = time + 60.0f;   // arming time for the first warhead
-    if (b.bt().role == BR_UNUKE) b.actionTimer = time + UNUKE_ARM;
-    if (b.bt().role == BR_CIVIC) b.dozerAt = time + CIVICS[civicKind(b.type)].dozerEvery;
-    if (b.bt().role == BR_HQ && b.owner >= 0) {
+    Entity* b2p = get(bref);
+    if (!b2p || !b2p->alive) return;
+    Entity& b2 = *b2p;
+    if (b2.bt().role == BR_UNUKE) b2.hatchMax = b2.hatch = UNUKE_DOOR_HP;
+    emit(EV_BUILD_DONE, b2.owner, SND_BUILD_DONE, b2.pos, b2.bt().name);
+    b2.actionTimer = 0;
+    if (b2.bt().role == BR_NUKE) b2.actionTimer = time + 60.0f;   // arming time for the first warhead
+    if (b2.bt().role == BR_UNUKE) b2.actionTimer = time + UNUKE_ARM;
+    if (b2.bt().role == BR_CIVIC) b2.dozerAt = time + CIVICS[civicKind(b2.type)].dozerEvery;
+    if (b2.bt().role == BR_HQ && b2.owner >= 0) {
         // a rebuilt Command Core becomes the home base again when no other one stands (camera Home key, AI base layout)
         bool other = false;
-        for (auto& e : ents) if (e.alive && &e != &b && e.isBuilding() && e.owner == b.owner && e.constructed && e.bt().role == BR_HQ) other = true;
-        if (!other) players[b.owner].basePos = b.pos;
+        for (auto& e : ents) if (e.alive && &e != &b2 && e.isBuilding() && e.owner == b2.owner && e.constructed && e.bt().role == BR_HQ) other = true;
+        if (!other) players[b2.owner].basePos = b2.pos;
     }
     updatePower();
 }
@@ -5083,34 +5087,38 @@ void Sim::captureBuilding(Entity& b, Entity& spy) {
     float oldMax = b.maxHp;
     b.takenFrom = from; b.takenByChosen = spy.isUnit() && chosenType(spy.type);
     b.owner = to;
+    const Ref bref = refOf(b);   // updateStormIsland can spawn island reinforcements and reallocate ents
     if (isStormCore(b)) updateStormIsland();
-    if (isHq(b)) { b.hqEmergency = 0; b.hqDome = 0; hqArm(b); }   // Standard mode, and the new crew needs its time
-    if (b.bt().role == BR_ISLANDNUKE) { b.siloTimer = std::max(b.siloTimer, time + ISLAND_NUKE_ARM); players[to].launchersTaken++; }   // the new crew needs a while to take over the launch codes
-    if (b.bt().role == BR_RELICSILO) b.siloTimer = std::max(b.siloTimer, time + RELIC_SILO_ARM);   // (and the Hydra's old launch codes take a while to crack)
-    if (b.secret) for (int q = 0; q < numPlayers; q++) if (players[q].team == players[to].team) b.discovered |= (u8)(1u << q);
-    b.relicPay = time + RELIC_INCOME_INTERVAL;
-    b.maxHp = b.bt().hp * (!noArmyUpgrades(b.bt()) && hasUpgrade(to, UPG_RUGGED) ? RUGGED_HP : 1.0f) * (bunkerHas(b, BU_SHELL) ? BUNKER_SHELL_HP : 1.0f);   // (a bunker's own upgrades stay with it)
-    b.hp = std::max(1.0f, b.hp * (b.maxHp / std::max(1.0f, oldMax)));
-    b.disabledUntil = std::max(b.disabledUntil, time + 3.0f);
-    b.attacker = NOREF; b.lastDamaged = -100;
-    for (int q = 0; q < MAX_PLAYERS; q++) b.detUntil[q] = 0;
-    { Ref bref = refOf(b); for (auto& u : ents) if (u.alive && u.isUnit() && u.home == bref) u.home = NOREF; }   // aircraft based here must find another airfield: they never land on an enemy pad
+    Entity* bap = get(bref);
+    if (!bap || !bap->alive) return;
+    Entity& ba = *bap;
+    if (isHq(ba)) { ba.hqEmergency = 0; ba.hqDome = 0; hqArm(ba); }   // Standard mode, and the new crew needs its time
+    if (ba.bt().role == BR_ISLANDNUKE) { ba.siloTimer = std::max(ba.siloTimer, time + ISLAND_NUKE_ARM); players[to].launchersTaken++; }   // the new crew needs a while to take over the launch codes
+    if (ba.bt().role == BR_RELICSILO) ba.siloTimer = std::max(ba.siloTimer, time + RELIC_SILO_ARM);   // (and the Hydra's old launch codes take a while to crack)
+    if (ba.secret) for (int q = 0; q < numPlayers; q++) if (players[q].team == players[to].team) ba.discovered |= (u8)(1u << q);
+    ba.relicPay = time + RELIC_INCOME_INTERVAL;
+    ba.maxHp = ba.bt().hp * (!noArmyUpgrades(ba.bt()) && hasUpgrade(to, UPG_RUGGED) ? RUGGED_HP : 1.0f) * (bunkerHas(ba, BU_SHELL) ? BUNKER_SHELL_HP : 1.0f);   // (a bunker's own upgrades stay with it)
+    ba.hp = std::max(1.0f, ba.hp * (ba.maxHp / std::max(1.0f, oldMax)));
+    ba.disabledUntil = std::max(ba.disabledUntil, time + 3.0f);
+    ba.attacker = NOREF; ba.lastDamaged = -100;
+    for (int q = 0; q < MAX_PLAYERS; q++) ba.detUntil[q] = 0;
+    for (auto& u : ents) if (u.alive && u.isUnit() && u.home == bref) u.home = NOREF;   // aircraft based here must find another airfield: they never land on an enemy pad
     const bool ally = from >= 0 && !enemies(to, from);   // a human's infiltrator took an ally's structure (see allyTakeable)
     if (from >= 0 && !ally) { players[to].structuresKilled++; players[from].structuresLost++; }
-    for (int k = 0; k < 10; k++) fx.push_back({FX_SPARK, b.pos + Vec2(rng.f(-b.radius(), b.radius()), rng.f(-b.radius(), b.radius())), Vec2(), -rng.f(0, 0.4f), 0.5f, players[to].faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), 5});
-    fx.push_back({FX_RING, b.pos, b.pos, 0, 0.9f, players[to].faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), b.radius() * 1.3f});
+    for (int k = 0; k < 10; k++) fx.push_back({FX_SPARK, ba.pos + Vec2(rng.f(-ba.radius(), ba.radius()), rng.f(-ba.radius(), ba.radius())), Vec2(), -rng.f(0, 0.4f), 0.5f, players[to].faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), 5});
+    fx.push_back({FX_RING, ba.pos, ba.pos, 0, 0.9f, players[to].faction == F_CYBER ? rgb(120, 236, 255) : rgb(255, 214, 120), ba.radius() * 1.3f});
     char msg[96];
-    snprintf(msg, sizeof msg, ally ? "Took over an ally's %s" : from >= 0 ? (b.takenByChosen ? "The Chosen took an enemy %s" : "Captured an enemy %s") : "Captured the %s", b.bt().name);
-    emit(EV_MSG, to, SND_NONE, b.pos, msg);
-    emit(EV_SOUND, to, SND_BUILD_DONE, b.pos);
+    snprintf(msg, sizeof msg, ally ? "Took over an ally's %s" : from >= 0 ? (ba.takenByChosen ? "The Chosen took an enemy %s" : "Captured an enemy %s") : "Captured the %s", ba.bt().name);
+    emit(EV_MSG, to, SND_NONE, ba.pos, msg);
+    emit(EV_SOUND, to, SND_BUILD_DONE, ba.pos);
     if (ally) {   // an ally loses it to its own side: no alarm, just word of it
-        snprintf(msg, sizeof msg, "Our ally's infiltrator took over our %s", b.bt().name);
-        emit(EV_MSG, from, SND_NONE, b.pos, msg);
+        snprintf(msg, sizeof msg, "Our ally's infiltrator took over our %s", ba.bt().name);
+        emit(EV_MSG, from, SND_NONE, ba.pos, msg);
     } else {
-        snprintf(msg, sizeof msg, b.takenByChosen ? "Something unseen took our %s: only a helicopter can find it" : "A spy captured our %s", b.bt().name);
-        if (from >= 0) emit(EV_UNDER_ATTACK, from, SND_ATTACKED, b.pos, msg);
-        snprintf(msg, sizeof msg, "A spy captured your ally's %s", b.bt().name);
-        if (from >= 0) for (int q = 0; q < numPlayers; q++) if (q != from && players[q].team == players[from].team) emit(EV_UNDER_ATTACK, q, SND_ATTACKED, b.pos, msg);
+        snprintf(msg, sizeof msg, ba.takenByChosen ? "Something unseen took our %s: only a helicopter can find it" : "A spy captured our %s", ba.bt().name);
+        if (from >= 0) emit(EV_UNDER_ATTACK, from, SND_ATTACKED, ba.pos, msg);
+        snprintf(msg, sizeof msg, "A spy captured your ally's %s", ba.bt().name);
+        if (from >= 0) for (int q = 0; q < numPlayers; q++) if (q != from && players[q].team == players[from].team) emit(EV_UNDER_ATTACK, q, SND_ATTACKED, ba.pos, msg);
     }
     updatePower();
 }

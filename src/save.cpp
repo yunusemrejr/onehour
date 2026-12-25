@@ -56,7 +56,9 @@ struct Reader {
         return true;
     }
     template <class T> bool vpod(std::vector<T>& v, size_t maxCount = 4000000) {
-        u32 cnt = 0; if (!pod(cnt) || cnt > maxCount) { ok = false; return false; }
+        u32 cnt = 0;
+        // Validate remaining byte budget BEFORE resize: with -fno-exceptions an oversized resize on a corrupt file aborts the process.
+        if (!pod(cnt) || cnt > maxCount || off > n || (size_t)cnt > (n - off) / sizeof(T)) { ok = false; return false; }
         v.resize(cnt);
         if (cnt && !bytes(v.data(), (size_t)cnt * sizeof(T))) return false;
         return true;
@@ -88,7 +90,7 @@ bool readEntity(Reader& r, Entity& e) {
     Entity raw;
     if (!r.pod(raw)) return false;
     std::vector<Vec2> path; std::vector<int> queue; std::vector<Ref> passengers; std::vector<float> deck; std::vector<Ref> siteQueue;
-    if (!r.vpod(path) || !r.vpod(queue) || !r.vpod(passengers) || !r.vpod(deck) || !r.vpod(siteQueue)) return false;
+    if (!r.vpod(path, 1000000) || !r.vpod(queue, 65536) || !r.vpod(passengers, 4096) || !r.vpod(deck, 4096) || !r.vpod(siteQueue, 65536)) return false;
     e = raw;
     e.path = std::move(path); e.queue = std::move(queue); e.passengers = std::move(passengers);
     e.deck = std::move(deck); e.siteQueue = std::move(siteQueue);

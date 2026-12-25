@@ -164,6 +164,18 @@ static bool bunkerCrewTest(u64 seed) {
     int helis = 0;
     for (auto& e : g_sim.ents) if (e.alive && e.isUnit() && e.owner == 0 && e.type == U_C_HELI) helis++;
     CHECKC(helis == 2 * DROP_ESCORT_HELIS, "the drop escorts did not fly in");
+    // Regression: finishing a bunker must survive ents reallocation during garrison spawns.
+    // Force push_back (empty freeList + exact capacity) and give the post-spawn writes a sentinel actionTimer.
+    g_sim.freeList.clear();
+    g_sim.ents.shrink_to_fit();
+    b = g_sim.get(B);
+    CHECKC(b, "bunker lost before realloc test");
+    b->constructed = false; b->actionTimer = 55.0f; b->passengers.clear();
+    g_sim.finishBuildingPublic(*b);
+    b = g_sim.get(B);
+    CHECKC(b && b->constructed && b->actionTimer == 0.0f, "bunker finish after ents reallocation left stale fields (dangling ref)");
+    CHECKC(b->passengers.size() == (size_t)(BUNKER_START_SNIPERS + BUNKER_START_RIFLES) && g_sim.bunkerSnipers(*b) == BUNKER_START_SNIPERS,
+           "bunker garrison incomplete after ents reallocation");
     printf("callstest: bunker garrison %zu (%d snipers), %d escort gunships\n", b->passengers.size(), g_sim.bunkerSnipers(*b), helis);
     return true;
 }
