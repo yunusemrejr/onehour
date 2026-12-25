@@ -14,6 +14,7 @@
 #include <chrono>
 #include <thread>
 bool mapLayoutsTest();
+bool visualDetailTest();
 bool signalTest();
 
 static void usage() {
@@ -27,6 +28,7 @@ static void usage() {
            "  --home CORNER    nw, ne, sw, se or random\n"
            "  --inputtest      run the UI suite with sampled rendering during long waits\n"
            "  --maptest        check all layouts and starting positions\n"
+           "  --visualdetailtest check the baked terrain's colour detail is deterministic and render-only\n"
            "  --tempesttest, --stormislandtest, --armyislandtest   quakes, alliances, Storm Island, colonies and learning\n"
            "  --gallery DIR    render the setup, game and overlay states to BMPs\n"
            "  --selftest [T]   run an AI-only game headless for T seconds of sim time and report\n"
@@ -3255,6 +3257,7 @@ int main(int argc, char** argv) {
         else if (a == "--savetest") return saveTest(seed) ? 0 : 1;
         else if (a == "--tempesttest") return tempestTest(seed) ? 0 : 1;
         else if (a == "--maptest") return mapLayoutsTest() ? 0 : 1;
+        else if (a == "--visualdetailtest") return visualDetailTest() ? 0 : 1;
         else if (a == "--gallery" && i+1 < argc) { gallery = argv[++i]; headless = software = true; }
         else if (a == "--software") software = true;
         else if (a == "--selftest") { selftestSecs = 600; if (i + 1 < argc && argv[i + 1][0] != '-') selftestSecs = atoi(argv[++i]); }

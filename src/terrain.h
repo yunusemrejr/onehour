@@ -23,3 +23,5 @@ bool terrainRepaint(const std::vector<int>& cleared, int& x, int& y, int& w, int
 const std::vector<u8>& terrainWaterCover(int& w, int& h, u32& stamp);
 // Runs f(y0, y1) over [0, rows) split across the machine's cores (the bake's helper, shared)
 void bakeRows(int rows, const std::function<void(int, int)>& f);
+// Counts of the six newer landmark kinds (sunflowers, bushes, apiaries, scarecrows, containers, wells) placed by the last bake.
+void terrainDetailCounts(int out[6]);

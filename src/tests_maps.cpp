@@ -1,6 +1,8 @@
 #include "sim.h"
+#include "terrain.h"
 #include <cstring>
 #include <memory>
+#include <set>
 
 namespace {
 bool check(bool passed, MapLayout layout, const char* reason) {
@@ -178,4 +180,58 @@ bool mapLayoutsTest() {
     if (!check(owner.money == money && owner.spentOn[U_C_DOZER] == 0, g_map.layout, "unbuilt order counted after refund")) return false;
     puts("maptest: distinct layouts, deterministic regeneration, balanced reachable supplies, four starting bases and eight standing bridges");
     return true;
+}
+
+// The decorated world bake is cosmetic only: it must leave every gameplay field of the map untouched, repeat bit for bit, and actually
+// carry the newer colour detail (sunflowers, blossom shrubs, meadow washes) instead of silently painting none.
+bool visualDetailTest() {
+    struct Fingerprint { u64 hash; size_t pixels; size_t gold; size_t blush; size_t teal; size_t landmarks; int counts[6]; };
+    auto bake = [](MapLayout layout, bool check) -> Fingerprint {
+        g_map.generate(layout);
+        std::vector<u8> tiles(g_map.tiles, g_map.tiles + MAP_W * MAP_H);
+        std::vector<u8> blocked(g_map.blocked, g_map.blocked + MAP_W * MAP_H);
+        std::vector<u8> bridge(g_map.bridge, g_map.bridge + MAP_W * MAP_H);
+        std::vector<int> clearable(g_map.clearable, g_map.clearable + MAP_W * MAP_H);
+        std::vector<StartSpot> starts = g_map.starts;
+        std::vector<SupplySpot> supplies = g_map.supplies;
+        Fingerprint fp{ 1469598103934665603ull, 0, 0, 0, 0, 0, {} };
+        std::vector<u8> half(MAP_W * MAP_H, 0);
+        terrainBake(half, [&](const Canvas& band, int) {
+            for (u32 v : band.px) {
+                fp.hash ^= v; fp.hash *= 1099511628211ull; fp.pixels++;
+                Color c = Canvas::unpack(v);
+                if (c.r > 215 && c.g > 150 && c.b < 90) fp.gold++;                       // sunflower petals and straw washes
+                if (c.r > 205 && c.g < 155 && c.b > 125) fp.blush++;                    // heather haze and blossom
+                if (c.r < 95 && c.g > 100 && c.b > 105) fp.teal++;                      // bloomed vehicle teal and sea current
+            }
+        });
+        int counts[6] = {};
+        terrainDetailCounts(counts);
+        if (check) {
+            check = check && std::equal(tiles.begin(), tiles.end(), g_map.tiles) && std::equal(blocked.begin(), blocked.end(), g_map.blocked) &&
+                    std::equal(bridge.begin(), bridge.end(), g_map.bridge) && std::equal(clearable.begin(), clearable.end(), g_map.clearable) &&
+                    g_map.starts.size() == starts.size() && std::equal(starts.begin(), starts.end(), g_map.starts.begin(), [](const StartSpot& a, const StartSpot& b) { return a.tx == b.tx && a.ty == b.ty; }) &&
+                    g_map.supplies.size() == supplies.size() && std::equal(supplies.begin(), supplies.end(), g_map.supplies.begin(), [](const SupplySpot& a, const SupplySpot& b) { return a.tx == b.tx && a.ty == b.ty && a.amount == b.amount; });
+            if (!check) { fprintf(stderr, "visualdetailtest layout %d: terrain bake altered map state\n", (int)layout); exit(1); }
+        }
+        fp.landmarks = 0;
+        for (int i = 0; i < 6; i++) { fp.landmarks += (size_t)counts[i]; fp.counts[i] = counts[i]; }
+        return fp;
+    };
+    bool ok = true;
+    const size_t world = (size_t)WORLD_W * WORLD_H;
+    for (MapLayout layout : { MAP_LAKESIDE, MAP_CROSSROADS, MAP_TIMBERLINE }) {
+        Fingerprint a = bake(layout, true);
+        if (!check(a.pixels == world, layout, "bake did not emit the whole world")) return false;
+        if (!check(a.gold > 1500 && a.blush > 1500, layout, "meadow colour washes are missing from the baked world")) return false;
+        // Each of the six newer landmark kinds must actually be placed by every layout's bake.
+        for (int k = 0; k < 6; k++) if (!check(a.counts[k] > 0, layout, "a new landmark kind was not placed by the bake")) return false;
+        if (!check(a.landmarks >= 20, layout, "too few new landmarks placed")) return false;
+        printf("visualdetailtest layout %d: %zu px, gold %zu, pink %zu, landmarks %zu (sunflower %d, bush %d, apiary %d, scarecrow %d, container %d, well %d), hash %016llx\n",
+               (int)layout, a.pixels, a.gold, a.blush, a.landmarks, a.counts[0], a.counts[1], a.counts[2], a.counts[3], a.counts[4], a.counts[5], (unsigned long long)a.hash);
+        Fingerprint b = bake(layout, false);
+        if (!check(a.hash == b.hash && a.gold == b.gold && a.blush == b.blush && a.landmarks == b.landmarks, layout, "terrain bake is not deterministic")) return false;
+    }
+    puts("visualdetailtest: terrain bake is deterministic, cosmetic-only, and carries the new meadow and prop colour detail");
+    return ok;
 }

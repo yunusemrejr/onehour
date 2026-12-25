@@ -127,6 +127,9 @@ F3 openSeaColor(float x, float y, const Noise& nz, float sea) {
     float d = clampf(1.0f + (nz.v(x * 0.10f + 17, y * 0.10f + 28) - 0.5f) * 0.10f + (nz.v(x * 0.35f, y * 0.35f) - 0.5f) * 0.03f, 0, 1);
     F3 col = lerp3(WATER_MID, WATER_DEEP, d);
     col = lerp3(col, OCEAN_ABYSS, sstep(SEA_OPEN, 22.0f, sea) * 0.88f);
+    // Long current bands of lighter turquoise keep the far water from reading as one flat navy slab.
+    const float current = sstep(0.52f, 0.86f, nz.v(x * 0.006f + 91, y * 0.007f + 14));
+    col = lerp3(col, f3(22, 104, 138), current * 0.24f);
     float n2 = nz.v(x * 0.17f + 5, y * 0.17f + 9);
     // the same two crossed swells as the lake, so open water has one sea on it: their west faces are lit, their troughs hold a deeper blue (the
     // cosines are shaded through their own gradient rather than as bands, so there is no contour line to read as a map symbol)
@@ -139,6 +142,9 @@ F3 openSeaColor(float x, float y, const Noise& nz, float sea) {
     float glit = clampf(1.0f - std::abs((x - 2.0f * y) * 0.4472f - 260.0f * std::sin(x * 0.0007f)) / 440.0f, 0, 1);
     float th = 0.994f - 0.012f * glit;
     if (nz.v(x * 1.3f + 13, y * 1.3f + 7) > th) col = add3(col, mul3(f3(90, 110, 104), 0.35f + 0.65f * glit));
+    // Broken whitecaps on the crest of the main swell, the pale caps the old sea never had at this scale.
+    float cap = sstep(0.70f, 0.84f, ch) * sstep(0.50f, 0.80f, sl1);
+    col = lerp3(col, f3(186, 224, 226), cap * 0.42f);
     return col;
 }
 
@@ -171,6 +177,15 @@ F3 grassMaterial(F3 lushA, F3 lushB, float x, float y, const Noise& nz, float ma
     const float dry = sstep(0.48f, 0.86f, broad);
     field = lerp3(field, DRY, dry * 0.60f);
     field = lerp3(field, GRASS_DEEP, sstep(0.44f, 0.14f, broad) * 0.34f);
+    // Colour washes across the open meadow: clover, heather haze and sunlit straw so wide fields read as places, not a flat fill.
+    {
+        const float clover = sstep(0.54f, 0.86f, nz.v(x * 0.0047f + 73, y * 0.0051f + 19));
+        const float heath = sstep(0.60f, 0.90f, nz.v(x * 0.0083f + 11, y * 0.0071f + 57));
+        const float straw = sstep(0.56f, 0.86f, nz.v(x * 0.0061f + 29, y * 0.0049f + 83));
+        field = lerp3(field, f3(112, 166, 66), clover * 0.62f);
+        field = lerp3(field, f3(186, 112, 178), heath * 0.52f);
+        field = lerp3(field, f3(214, 174, 78), straw * 0.46f);
+    }
 
     const float cx = x * 0.093f - y * 0.028f, cy = y * 0.070f + x * 0.014f;
     const float h0 = nz.v(cx, cy), h1 = nz.v(cx + 0.53f, cy + 0.27f);
@@ -483,7 +498,7 @@ Canvas makeProp(int kind, float R, u32 seed) {
         for (int i = 0; i <= 14; i++) { float t = notch + 0.35f + i * (6.28f - 0.7f) / 14.0f; v.push_back({cx + std::cos(t) * rr, cy + std::sin(t) * rr * 0.8f}); }
         a.poly(v, g, 1.4f, 0.5f);
         a.line(cx, cy, cx + std::cos(notch + 3.14f) * rr * 0.8f, cy + std::sin(notch + 3.14f) * rr * 0.6f, 0.4f, rgba(rgb(34, 84, 40), 160));
-        if (r.f() < 0.4f) { a.dot(cx + 1, cy - 1, rr * 0.35f, rgb(246, 232, 236)); a.dot(cx + 1, cy - 1, rr * 0.16f, rgb(244, 200, 80)); }
+        if (r.f() < 0.55f) { a.dot(cx + 1, cy - 1, rr * 0.38f, rgb(250, 196, 214)); a.dot(cx + 1, cy - 1, rr * 0.2f, rgb(244, 200, 80)); }
         break;
     }
     case 5: {   // broken pillar on a square base
@@ -716,6 +731,103 @@ Canvas makeProp(int kind, float R, u32 seed) {
         }
         break;
     }
+    case 20: {   // a drift of sunflowers: leafy stalks, dark seed discs ringed with bright petals
+        int n = 5 + r.range(0, 3);
+        std::vector<P> pts;
+        for (int i = 0; i < n; i++) { float an = r.f(0, 6.2832f), d = std::sqrt(r.f()) * R * 0.8f; pts.push_back(P{ cx + std::cos(an) * d, cy + std::sin(an) * d * 0.75f }); }
+        for (size_t i = 1; i < pts.size(); i++) for (size_t j = i; j > 0 && pts[j].y < pts[j - 1].y; j--) std::swap(pts[j], pts[j - 1]);
+        for (auto& p : pts) {
+            float h = r.f(R * 0.4f, R * 0.7f);
+            a.shadowCircle(p.x, p.y + 1, R * 0.16f, 2.5f, 2.5f, 2.0f, 70);
+            a.cap(p.x, p.y, p.x + r.f(-1.5f, 1.5f), p.y - h, 0.7f, rgb(72, 112, 46), 0.8f, 0.4f);
+            for (int l = 0; l < 3; l++) {
+                float ly = p.y - h * r.f(0.25f, 0.8f), sd = (l & 1) ? 1.0f : -1.0f;
+                a.ell(p.x + sd * R * 0.16f, ly, R * 0.16f, R * 0.08f, shade(rgb(82, 128, 52), r.f(0.9f, 1.1f)), 1.0f, 0.4f);
+            }
+            float hx = p.x + r.f(-1.5f, 1.5f), hy = p.y - h;
+            Color petal = shade(rgb(250, 202, 44), r.f(0.9f, 1.06f));
+            for (int k = 0; k < 10; k++) { float t = k * 0.6283f + r.f(-0.1f, 0.1f); a.dot(hx + std::cos(t) * R * 0.17f, hy + std::sin(t) * R * 0.17f * 0.85f, R * 0.075f, petal); }
+            a.dot(hx, hy, R * 0.115f, rgb(84, 54, 28));
+            a.dot(hx - 0.4f, hy - 0.4f, R * 0.04f, rgb(126, 86, 40));
+        }
+        break;
+    }
+    case 21: {   // a scarecrow in a patched flannel shirt: cross pole, straw hands and hem, brimmed hat
+        float h = R * 1.1f;
+        Color pole = shade(rgb(122, 88, 56), r.f(0.92f, 1.06f));
+        a.shadowCircle(cx, cy + R * 0.3f, R * 0.4f, R * 0.45f, R * 0.35f, 4.0f, 70);
+        a.cap(cx, cy + h * 0.55f, cx, cy - h * 0.15f, R * 0.07f, pole, 1.0f, 0.5f);
+        a.cap(cx - R * 0.72f, cy - h * 0.18f, cx + R * 0.72f, cy - h * 0.18f, R * 0.065f, pole, 1.0f, 0.5f);
+        Color shirt = shade(rgb(190, 74, 48), r.f(0.9f, 1.08f));
+        a.box(cx, cy - h * 0.2f, R * 0.26f, R * 0.34f, R * 0.08f, shirt, 2.0f, 0.4f);
+        for (int k = 0; k < 3; k++) a.dot(cx + ((k & 1) ? R * 0.12f : -R * 0.08f), cy - h * 0.34f + k * R * 0.18f, R * 0.035f, rgb(226, 206, 168));
+        for (int sd = -1; sd <= 1; sd += 2) for (int k = 0; k < 4; k++) { float t = r.f(-0.5f, 0.5f); a.line(cx + sd * R * 0.62f, cy - h * 0.18f, cx + sd * (R * 0.82f + std::cos(t) * 2), cy - h * 0.18f + std::sin(t) * R * 0.18f, 0.5f, rgba(rgb(218, 186, 92), 230)); }
+        for (int k = 0; k < 7; k++) { float x = cx + r.f(-R * 0.22f, R * 0.22f); a.line(x, cy - h * 0.12f + R * 0.3f, x + r.f(-1.5f, 1.5f), cy - h * 0.12f + R * 0.55f, 0.5f, rgba(rgb(214, 182, 88), 230)); }
+        float hy = cy - h * 0.18f - R * 0.46f;
+        a.circle(cx, hy, R * 0.2f, rgb(206, 178, 128), 1.6f, 0.4f);
+        a.dot(cx - R * 0.07f, hy - R * 0.02f, 0.8f, rgb(44, 34, 26));
+        a.dot(cx + R * 0.07f, hy - R * 0.02f, 0.8f, rgb(44, 34, 26));
+        a.line(cx - R * 0.07f, hy + R * 0.08f, cx + R * 0.07f, hy + R * 0.08f, 0.6f, rgb(72, 46, 32));
+        a.ell(cx, hy - R * 0.16f, R * 0.36f, R * 0.1f, rgb(164, 128, 68), 1.4f, 0.4f);
+        a.ell(cx, hy - R * 0.26f, R * 0.2f, R * 0.14f, rgb(182, 144, 78), 1.6f, 0.5f);
+        break;
+    }
+    case 22: {   // two freight containers in weathered oxide red and teal, ribbed walls and a door bar
+        Color cc[2] = { shade(rgb(172, 72, 52), r.f(0.92f, 1.06f)), shade(rgb(46, 132, 138), r.f(0.92f, 1.06f)) };
+        float hw = R * 0.9f, hh = R * 0.5f;
+        for (int i = 0; i < 2; i++) {
+            float ox = i ? R * 0.34f : -R * 0.3f, oy = i ? -R * 0.3f : R * 0.22f;
+            a.shadowRect(cx + ox - hw, cy + oy - hh, hw * 2, hh * 2, 2.4f, 2.8f, 2.6f, 90);
+            a.rect(cx + ox - hw, cy + oy - hh, hw * 2, hh * 2, 1.0f, cc[i], 2.2f, 0.5f);
+            for (float x = -hw + 4; x < hw - 2; x += 3.2f) a.line(cx + ox + x, cy + oy - hh + 2.0f, cx + ox + x, cy + oy + hh - 2.0f, 0.5f, rgba(shade(cc[i], 0.72f), 180));
+            a.line(cx + ox - hw + 1.5f, cy + oy, cx + ox + hw - 1.5f, cy + oy, 0.7f, rgba(shade(cc[i], 1.18f), 190));
+            a.box(cx + ox + hw - 2.5f, cy + oy, 1.2f, hh * 0.5f, 0.4f, shade(cc[i], 0.8f), 0.8f, 0.3f);
+        }
+        for (int k = 0; k < 5; k++) a.dot(cx + r.f(-R * 0.7f, R * 0.7f), cy + r.f(-R * 0.45f, R * 0.5f), r.f(0.5f, 1.2f), rgba(rgb(92, 60, 40), 170));
+        break;
+    }
+    case 23: {   // a flowering shrub: layered green crown studded with bright blossom drifts
+        static const Color BLOOM[4] = { rgb(232, 108, 164), rgb(248, 212, 92), rgb(176, 132, 226), rgb(244, 240, 226) };
+        Color bl = BLOOM[r.range(0, 3)];
+        float rr = R * 0.75f;
+        a.shadowCircle(cx, cy + 1, rr, 2.5f, 3.0f, 2.4f, 85);
+        for (int i = 0; i < 7; i++) { float an = r.f(0, 6.2832f), d = r.f(0, rr * 0.45f); a.circle(cx + std::cos(an) * d, cy + std::sin(an) * d * 0.8f, rr * r.f(0.4f, 0.62f), shade(rgb(48, 94, 46), r.f(0.85f, 1.2f)), 1.8f, 0.5f); }
+        for (int i = 0; i < 22; i++) { float an = r.f(0, 6.2832f), d = std::sqrt(r.f()) * rr * 0.85f; float bx = cx + std::cos(an) * d, by = cy + std::sin(an) * d * 0.75f - rr * 0.12f; a.dot(bx + 0.8f, by + 0.8f, 1.5f, rgba(rgb(28, 48, 28), 130)); a.dot(bx, by, r.f(1.2f, 2.1f), shade(bl, r.f(0.9f, 1.1f))); a.dot(bx, by, 0.6f, shade(bl, 1.25f)); }
+        break;
+    }
+    case 24: {   // a stone well: round wall, dark water, two posts and a shingled roof with a bucket
+        float rr = R * 0.55f;
+        a.shadowCircle(cx, cy + 2, rr * 1.1f, 5, 5, 4, 80);
+        a.ring(cx, cy, rr, rr * 0.42f, shade(rgb(154, 148, 136), r.f(0.92f, 1.06f)), 2.4f, 0.5f);
+        for (int i = 0; i < 9; i++) { float t = i * 0.698f + 0.3f; a.dot(cx + std::cos(t) * rr, cy + std::sin(t) * rr * 0.9f, 1.0f, rgba(rgb(104, 100, 92), 180)); }
+        a.ell(cx, cy, rr * 0.62f, rr * 0.5f, rgb(24, 52, 74), 1.2f, 0.2f);
+        a.ell(cx - rr * 0.15f, cy - rr * 0.12f, rr * 0.25f, rr * 0.12f, rgba(rgb(128, 186, 196), 180), 0.8f, 0);
+        Color wood = shade(rgb(124, 88, 54), r.f(0.92f, 1.06f));
+        a.cap(cx - rr * 0.82f, cy + rr * 0.2f, cx - rr * 0.82f, cy - rr * 1.3f, R * 0.085f, wood, 1.4f, 0.5f);
+        a.cap(cx + rr * 0.82f, cy + rr * 0.2f, cx + rr * 0.82f, cy - rr * 1.3f, R * 0.085f, wood, 1.4f, 0.5f);
+        a.cap(cx - rr * 0.9f, cy - rr * 0.95f, cx + rr * 0.9f, cy - rr * 0.95f, R * 0.06f, shade(wood, 0.8f), 1.0f, 0.4f);
+        Color tile = shade(rgb(176, 88, 54), r.f(0.92f, 1.06f));
+        a.poly({ {cx - rr * 1.18f, cy - rr * 1.05f}, {cx, cy - rr * 1.95f}, {cx + rr * 1.18f, cy - rr * 1.05f}, {cx, cy - rr * 0.78f} }, tile, 2.2f, 0.55f);
+        for (int k = 1; k < 3; k++) { float t = k / 3.0f; a.line(cx - rr * 1.1f * (1 - t * 0.8f), cy - rr * (1.02f - 0.22f * t), cx + rr * 1.1f * (1 - t * 0.8f), cy - rr * (1.02f - 0.22f * t), 0.5f, rgba(rgb(118, 54, 34), 170)); }
+        a.line(cx + rr * 0.1f, cy - rr * 0.95f, cx + rr * 0.1f, cy - rr * 0.5f, 0.4f, rgba(rgb(206, 190, 150), 220));
+        a.rect(cx + rr * 0.1f - 2.4f, cy - rr * 0.5f, 4.8f, 5.6f, 0.8f, rgb(122, 94, 62), 1.4f, 0.5f);
+        break;
+    }
+    case 25: {   // a painted apiary: three hive boxes on a plank stand with lavender tufts below
+        Color paints[3] = { rgb(246, 226, 168), rgb(126, 178, 226), rgb(236, 176, 92) };
+        Color wood = shade(rgb(116, 84, 54), r.f(0.92f, 1.06f));
+        a.shadowRect(cx - R * 0.92f, cy - R * 0.3f, R * 1.84f, R * 0.95f, 2.2f, 2.6f, 2.2f, 85);
+        a.rect(cx - R * 0.95f, cy + R * 0.24f, R * 1.9f, R * 0.18f, 0.6f, wood, 1.4f, 0.4f);
+        for (int i = 0; i < 3; i++) {
+            float bx = cx + (i - 1) * R * 0.6f, bw = R * 0.42f, bh = R * 0.52f + (i & 1) * R * 0.12f;
+            a.box(bx, cy + R * 0.1f - bh * 0.5f, bw, bh * 0.5f, 0.8f, shade(paints[i], r.f(0.94f, 1.04f)), 2.0f, 0.45f);
+            a.line(bx - bw + 1.2f, cy + R * 0.1f - bh * 0.36f, bx + bw - 1.2f, cy + R * 0.1f - bh * 0.36f, 0.6f, rgba(shade(paints[i], 0.72f), 190));
+            a.line(bx - bw + 1.2f, cy + R * 0.1f - bh * 0.62f, bx + bw - 1.2f, cy + R * 0.1f - bh * 0.62f, 0.6f, rgba(shade(paints[i], 0.72f), 160));
+            a.rect(bx - bw * 0.5f, cy + R * 0.1f - 2.2f, bw, 2.0f, 0.4f, rgb(44, 36, 28), 0.5f, 0.2f);
+        }
+        for (int k = 0; k < 8; k++) { float px = cx + r.f(-R * 0.9f, R * 0.9f), py = cy + r.f(R * 0.18f, R * 0.46f); a.dot(px, py - 1.5f, 1.1f, rgb(150, 108, 206)); a.dot(px, py - 3.2f, 0.9f, rgb(176, 138, 224)); a.line(px, py, px, py + 2.2f, 0.45f, rgba(rgb(72, 104, 46), 220)); }
+        break;
+    }
     default: {   // stump
         a.shadowCircle(cx, cy, R * 0.5f, 2, 3, 3, 70);
         a.ell(cx, cy + 1, R * 0.4f, R * 0.3f, rgb(84, 60, 40), 2, 0.7f);
@@ -803,6 +915,8 @@ F3 gradeGround(F3 col, float x, float y, const Noise& nz) {
 // ================================================================= bake
 static std::vector<u8> g_waterCover; static int g_wcW = 0, g_wcH = 0; static u32 g_wcStamp = 0;
 const std::vector<u8>& terrainWaterCover(int& w, int& h, u32& stamp) { w = g_wcW; h = g_wcH; stamp = g_wcStamp; return g_waterCover; }
+static int g_detailCounts[6];
+void terrainDetailCounts(int out[6]) { for (int i = 0; i < 6; i++) out[i] = g_detailCounts[i]; }
 
 namespace {
 // The world is painted one band of rows at a time (TERRAIN_BAND tall, a chunk row of the renderer): a 32-bit copy of the whole world was the
@@ -867,6 +981,7 @@ template <class B> void drawReeds(B& b, Rng& r, int tx, int ty) {
 }  // namespace
 
 void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(const Canvas& band, int y0)>& emit) {
+    for (int i = 0; i < 6; i++) g_detailCounts[i] = 0;
     // ONEHOUR_BAKETIME=1: where the bake's time goes (milliseconds per phase, summed over the bands)
     static const bool timing = getenv("ONEHOUR_BAKETIME") != nullptr;
     double tPh[12] = {}; u64 tMark = SDL_GetPerformanceCounter();
@@ -1121,6 +1236,7 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
     // ---- props (their sprites live until the bake is done: the plan points at them)
     std::vector<Canvas> logs, walls, stones, hulks, pads, pillars, stumps;
     std::vector<Canvas> hay, fence, wildflowers, mossy, camp, crates, driftwood, boats, signs, cattails, rings, bones, wheat;
+    std::vector<Canvas> sunflowers, scarecrows, containers, bushes, wells, apiaries;
     std::vector<Canvas> boulder, basalt;
     {
         for (int i = 0; i < 5; i++) logs.push_back(makeProp(0, 16.0f + i * 2, 7100u + i));
@@ -1206,6 +1322,12 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
         for (int i = 0; i < 3; i++) rings.push_back(makeProp(17, 10.0f + i * 1.5f, 9100u + i));
         for (int i = 0; i < 3; i++) bones.push_back(makeProp(18, 12.0f + i * 2.0f, 9200u + i));
         for (int i = 0; i < 3; i++) wheat.push_back(makeProp(19, 14.0f + i * 2.0f, 9300u + i));
+        for (int i = 0; i < 3; i++) sunflowers.push_back(makeProp(20, 17.0f + i * 2.0f, 9400u + i));
+        for (int i = 0; i < 3; i++) scarecrows.push_back(makeProp(21, 18.0f + i * 1.5f, 9500u + i));
+        for (int i = 0; i < 2; i++) containers.push_back(makeProp(22, 26.0f + i * 2.0f, 9600u + i));
+        for (int i = 0; i < 3; i++) bushes.push_back(makeProp(23, 14.0f + i * 1.5f, 9700u + i));
+        for (int i = 0; i < 2; i++) wells.push_back(makeProp(24, 20.0f + i * 2.0f, 9800u + i));
+        for (int i = 0; i < 2; i++) apiaries.push_back(makeProp(25, 19.0f + i * 2.0f, 9900u + i));
         Rng mr(6161);
         // a candidate spot is taken if it lies within minD of a spot already taken by the same kind
         auto spaced = [](const std::vector<P>& pts, float x, float y, float minD) { for (const P& p : pts) if (hyp(p.x - x, p.y - y) < minD) return false; return true; };
@@ -1229,10 +1351,11 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
         };
         auto grassAt = [&](float x, float y) { int t = tileAt(x, y); return t == T_GRASS || t == T_GRASS2; };
         auto apart = [&](float x, float y) { return stormIslandInland(tileOf(x), tileOf(y)) <= -1.0f && clearOf(x, y, 7, 70) && !g_map.overgrownAt(tileOf(x), tileOf(y)); };   // clear of the bases and supply piles (and of the jungle: no hay or fences in it)
+        auto apartNear = [&](float x, float y) { return stormIslandInland(tileOf(x), tileOf(y)) <= -1.0f && clearOf(x, y, 4, 70) && !g_map.overgrownAt(tileOf(x), tileOf(y)); };   // the newer landmarks stand closer to a base so they greet the opening view
         // hay and wheat lie in meadow drifts, flowers in their own drifts, the rest by what they stand on
         scatter(decorCount(9000), decorCount(90), 44, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apart(x, y) && nz.v(x * 0.008f + 61, y * 0.008f + 44) > 0.5f; },
                 [&](float x, float y) { put(hay[mr.range(0, 3)], x, y); });
-        scatter(decorCount(16000), decorCount(170), 30, [&](float x, float y) { return grassAt(x, y) && apart(x, y) && nz.v(x * 0.011f + 50, y * 0.011f + 17) > 0.6f; },
+        scatter(decorCount(16000), decorCount(260), 28, [&](float x, float y) { return grassAt(x, y) && apart(x, y) && nz.v(x * 0.011f + 50, y * 0.011f + 17) > 0.55f; },
                 [&](float x, float y) { put(wildflowers[mr.range(0, 3)], x, y); });
         scatter(decorCount(14000), decorCount(12), 130, [&](float x, float y) { return flat(x, y) && apart(x, y); },
                 [&](float x, float y) { put(camp[mr.range(0, 2)], x, y); });
@@ -1256,6 +1379,19 @@ void terrainBake(const std::vector<u8>& halfTiles, const std::function<void(cons
                 [&](float x, float y) { put(bones[mr.range(0, 2)], x, y); });
         scatter(decorCount(16000), decorCount(30), 110, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apart(x, y) && nz.v(x * 0.006f + 12, y * 0.006f + 71) > 0.55f; },
                 [&](float x, float y) { put(wheat[mr.range(0, 2)], x, y); });
+        // The newer landmarks: sunflower drifts, flowering shrubs, apiaries and scarecrows in the meadows; freight and wells by the roads.
+        scatter(decorCount(20000), decorCount(120), 38, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apartNear(x, y) && nz.v(x * 0.009f + 47, y * 0.009f + 23) > 0.48f; },
+                [&](float x, float y) { g_detailCounts[0]++; put(sunflowers[mr.range(0, 2)], x, y); });
+        scatter(decorCount(20000), decorCount(130), 30, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apartNear(x, y) && nz.v(x * 0.007f + 91, y * 0.008f + 13) > 0.45f; },
+                [&](float x, float y) { g_detailCounts[1]++; put(bushes[mr.range(0, 2)], x, y); });
+        scatter(decorCount(14000), decorCount(16), 130, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apartNear(x, y) && nz.v(x * 0.005f + 33, y * 0.005f + 67) > 0.45f; },
+                [&](float x, float y) { g_detailCounts[2]++; put(apiaries[mr.range(0, 1)], x, y); });
+        scatter(decorCount(14000), decorCount(22), 120, [&](float x, float y) { return grassAt(x, y) && flat(x, y) && apartNear(x, y); },
+                [&](float x, float y) { g_detailCounts[3]++; put(scarecrows[mr.range(0, 2)], x, y); });
+        scatter(decorCount(14000), decorCount(18), 120, [&](float x, float y) { return flat(x, y) && apartNear(x, y) && nearTile(x, y, T_ROAD, 2); },
+                [&](float x, float y) { g_detailCounts[4]++; put(containers[mr.range(0, 1)], x, y); });
+        scatter(decorCount(14000), decorCount(14), 140, [&](float x, float y) { return flat(x, y) && apartNear(x, y) && nearTile(x, y, T_ROAD, 2); },
+                [&](float x, float y) { g_detailCounts[5]++; put(wells[mr.range(0, 1)], x, y); });
 
         // Clustered, fractured basalt columns. Keep the yard and approaches
         // clear, and anchor the tallest silhouettes on actual impassable rock.

@@ -31,6 +31,16 @@ Showcase: `ONEHOUR_TEMPEST=storm ONEHOUR_WEATHER=storm --shot out.bmp --ticks 90
 
 Computer commanders use spare builders delivered by aid flights, clear trees with Waymakers, and build up island bases while the home army keeps working. Find and Destroy splits hunters across targets. Nuclear Warfare checks allies in the blast area and reserves locations already under attack. Switching to Protect Us ends Nuclear Warfare.
 
+## The Meadow & Landmarks update: richer fields, new map objects and living seas
+
+The baked world now carries colour across its open ground: soft drifts of clover green, heather pink-violet and sunlit straw wash the meadows under the clumps, so large grass fields read as changing places. Wildflower drifts are denser and the lily pads on fresh water bloom more often.
+
+Six new render-only landmarks are scattered deterministically by map seed, keeping clear of bases, supply piles and roads: **sunflower drifts** in meadow patches, **flowering shrubs** in bright pink, gold, violet and white, **painted apiaries** (three hive boxes with lavender), **scarecrows** in patched flannel, **oxide-red and teal freight containers** beside roads, and **roofed stone wells** by the roads. They are painted into the terrain texture once during the bake, so they add no per-frame cost, no collision and no simulation state.
+
+The open sea gains long turquoise current bands and pale broken whitecaps along the main swell, while the far water keeps its deep navy.
+
+Check: `./build/onehour --visualdetailtest` bakes Lakeside, Crossroads and Timberline, verifies each bake emits the whole world, leaves every gameplay field (tiles, blocked, bridges, clearable, starts, supplies) untouched, places every new landmark kind, repeats bit-for-bit on every layout, and reports the baked gold and pink pixel counts with the placement count of each landmark kind. Before/after renders use the same seed, map, ticks and fixed sky: `ONEHOUR_WEATHER="day,storm" ./build/onehour --shot out.bmp --ticks 600 --map crossroads --seed 1` (saved as `docs/before.png` and `docs/after.png`). Existing `--maptest`, `--uitest` and `--selftest 20` still pass; terrain changes are bake-time only.
+
 ## Latest pass: balance, destructible structures, dozers, movement and performance
 
 - **No indestructible or uncapturable structures.** Island Nuke Launchers, Bastion Walls, Storm Island core and all four Storm production bases are now damageable and capturable; Storm bases are captured and destroyed individually and produce for their owner. Walls and ordinary bunkers can be captured too, with a short 0.9 s wall capture so an infiltrator can slip through a sentry laser. Agent Q keeps its documented exclusions (Command structures, tech structures, walls and the Bunker from Hell).
